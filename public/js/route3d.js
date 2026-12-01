@@ -1,62 +1,77 @@
 /* ===================================================================
    KARGADA — 3D route engine
 
-   A neon wireframe world built from the real route geometry:
-     · an infinite grid plane with a scanning sweep
-     · the route as a glowing tube with a brighter core
-     · chevron arrows streaming along the path to show direction
-     · waypoint pillars with steady beacons and rotating reticles
-     · the booked vehicle driving the route, with a follow camera
+   A naturalistic city built from the real route geometry: extruded
+   blocks arranged on a street lattice, a glowing route ribbon laid on
+   the asphalt, atmospheric haze toward the horizon, and the booked
+   vehicle driving the line.
 
-   Everything is drawn with plain three.js primitives so it needs no
-   post-processing passes, loaders or external assets.
+   Realism comes from filmic tone mapping, physically-based materials,
+   real shadows and depth fog rather than from any post-processing pass,
+   so it stays dependency-free.
    =================================================================== */
 (function (global) {
   'use strict';
 
   const PALETTES = {
     dark: {
-      bg: 0x04080e, fog: 0x04080e,
-      grid: 0x0e3348, gridHot: 0x1b6c93,
-      route: 0x00d8ff, routeGlow: 0x0a6f96,
-      pickup: 0xffffff, drop: 0x00d8ff, truckAccent: 0x00d8ff,
-      body: 0x202b36, cargo: 0x2a3844, glass: 0x061018,
-      building: 0x0b1a26, buildingEdge: 0x1d6a8e,
-      arrow: 0xaff4ff, text: 0xeaf6ff,
-      hemiSky: 0x1d3b52, hemiGround: 0x04080e, hemi: 0.9, dir: 1.2, glowOpacity: 0.36
+      skyTop: '#0a1119', skyBottom: '#1d2a36',
+      fog: 0x131c25, fogNear: 55, fogFar: 240,
+      ground: 0x161c23, asphalt: 0x232b34, kerb: 0x2c343e,
+      buildingLo: 0x2e3741, buildingHi: 0x5d6a77,
+      windowGlow: 0xffd9a0, windowChance: 0.34,
+      route: 0x27c8ff, routeCore: 0xdff6ff,
+      pickup: 0x45e39a, drop: 0x27c8ff,
+      body: 0xdfe6ec, cargo: 0xeef2f6, glass: 0x1b242e, truckAccent: 0x27c8ff,
+      arrow: 0xffffff,
+      hemiSky: 0x89a6c4, hemiGround: 0x141a21, hemi: 1.15,
+      sun: 0xdbe8ff, sunInt: 1.7, exposure: 1.18
     },
     light: {
-      bg: 0xe6eef5, fog: 0xe6eef5,
-      grid: 0xb3c6d4, gridHot: 0x7aa8c4,
-      route: 0x0077a8, routeGlow: 0x4fb3d4,
-      pickup: 0x27323c, drop: 0x0077a8, truckAccent: 0x0077a8,
-      body: 0xffffff, cargo: 0xf3f7fa, glass: 0x44525f,
-      building: 0xd3dde6, buildingEdge: 0x9ab4c6,
-      arrow: 0x0077a8, text: 0x16222c,
-      hemiSky: 0xffffff, hemiGround: 0xbecad5, hemi: 1.5, dir: 1.9, glowOpacity: 0.22
+      skyTop: '#b9cfe2', skyBottom: '#e8eef4',
+      fog: 0xdbe5ee, fogNear: 70, fogFar: 280,
+      ground: 0xcdd6de, asphalt: 0xb8c2cb, kerb: 0xdce3ea,
+      buildingLo: 0xcfd7de, buildingHi: 0xf2f5f8,
+      windowGlow: 0x8fa6bb, windowChance: 0.12,
+      route: 0x0a84c8, routeCore: 0x9fe4ff,
+      pickup: 0x12a16a, drop: 0x0a84c8,
+      body: 0xffffff, cargo: 0xf4f7fa, glass: 0x4a5a69, truckAccent: 0x0a84c8,
+      arrow: 0x0a5f8f,
+      hemiSky: 0xffffff, hemiGround: 0xaab6c2, hemi: 1.1,
+      sun: 0xfff6e8, sunInt: 2.0, exposure: 1.0
     }
   };
 
-  const WORLD = 52;   // route is normalised into a box of this size
+  const WORLD = 56;        // route normalised into a box of this size
+  const BLOCK = 8.5;       // city block pitch
+  const STREET = 2.6;      // carriageway width between blocks
+  const CORRIDOR = 7.5;    // clearance kept either side of the route
 
-  /**
-   * Projects lat/lng pairs into centred, Y-up scene coordinates.
-   * Equirectangular is accurate enough over a single delivery route.
-   */
+  /** Equirectangular projection, centred and scaled into scene units. */
   function project(points) {
     const lat0 = points.reduce((s, p) => s + p[0], 0) / points.length;
     const lng0 = points.reduce((s, p) => s + p[1], 0) / points.length;
     const kx = Math.cos((lat0 * Math.PI) / 180);
-
     const raw = points.map((p) => [(p[1] - lng0) * kx, p[0] - lat0]);
     let maxAbs = 0;
-    raw.forEach(([x, z]) => {
-      maxAbs = Math.max(maxAbs, Math.abs(x), Math.abs(z));
-    });
+    raw.forEach(([x, z]) => { maxAbs = Math.max(maxAbs, Math.abs(x), Math.abs(z)); });
     const scale = maxAbs > 0 ? (WORLD / 2) / maxAbs : 1;
-
-    // Negate Z so north points away from the camera.
     return raw.map(([x, z]) => ({ x: x * scale, z: -z * scale }));
+  }
+
+  /** Vertical gradient used as the sky dome / background. */
+  function skyTexture(THREE, top, bottom) {
+    const c = document.createElement('canvas');
+    c.width = 4; c.height = 256;
+    const g = c.getContext('2d');
+    const grad = g.createLinearGradient(0, 0, 0, 256);
+    grad.addColorStop(0, top);
+    grad.addColorStop(1, bottom);
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 4, 256);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
   }
 
   function create(canvas, options) {
@@ -71,59 +86,58 @@
 
     let renderer;
     try {
-      renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, alpha: false });
+      renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true });
     } catch (e) { return null; }
 
     let P = PALETTES[opts.theme === 'light' ? 'light' : 'dark'];
 
     renderer.setPixelRatio(Math.min(global.devicePixelRatio || 1, 2));
-    renderer.shadowMap.enabled = false;
+    // Filmic response + correct colour space is most of what reads as "real".
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = P.exposure;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(P.bg);
-    scene.fog = new THREE.Fog(P.fog, 60, 190);
+    scene.background = skyTexture(THREE, P.skyTop, P.skyBottom);
+    scene.fog = new THREE.Fog(P.fog, P.fogNear, P.fogFar);
 
-    const camera = new THREE.PerspectiveCamera(46, 16 / 9, 0.1, 700);
+    const camera = new THREE.PerspectiveCamera(38, 16 / 9, 0.5, 900);
 
     // ----------------------------------------------------------- lights --
     const hemi = new THREE.HemisphereLight(P.hemiSky, P.hemiGround, P.hemi);
     scene.add(hemi);
-    const key = new THREE.DirectionalLight(0xffffff, P.dir);
-    key.position.set(-30, 50, 24);
-    scene.add(key);
-    const fill = new THREE.PointLight(P.route, 2.4, 170);
-    fill.position.set(0, 18, 0);
-    scene.add(fill);
 
-    // ------------------------------------------------------------- grid --
-    const gridGroup = new THREE.Group();
-    scene.add(gridGroup);
+    const ambient = new THREE.AmbientLight(0xffffff, 0.22);
+    scene.add(ambient);
 
-    const grid = new THREE.GridHelper(260, 65, P.gridHot, P.grid);
-    grid.material.transparent = true;
-    grid.material.opacity = 0.42;
-    gridGroup.add(grid);
+    const sun = new THREE.DirectionalLight(P.sun, P.sunInt);
+    sun.position.set(-48, 70, 38);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.camera.near = 10;
+    sun.shadow.camera.far = 210;
+    sun.shadow.camera.left = -WORLD;
+    sun.shadow.camera.right = WORLD;
+    sun.shadow.camera.top = WORLD;
+    sun.shadow.camera.bottom = -WORLD;
+    sun.shadow.bias = -0.0012;
+    sun.shadow.normalBias = 0.03;
+    scene.add(sun);
+    scene.add(sun.target);
 
-    const grid2 = new THREE.GridHelper(260, 13, P.gridHot, P.gridHot);
-    grid2.material.transparent = true;
-    grid2.material.opacity = 0.2;
-    grid2.position.y = 0.01;
-    gridGroup.add(grid2);
-
-    // Radar sweep: a bright ring that expands outward and restarts.
-    const sweepMat = new THREE.MeshBasicMaterial({
-      color: P.route, transparent: true, opacity: 0.3,
-      side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false
-    });
-    // A static horizon ring frames the grid.
-    const sweep = new THREE.Mesh(new THREE.RingGeometry(46, 46.6, 128), sweepMat);
-    sweep.rotation.x = -Math.PI / 2;
-    sweep.position.y = 0.04;
-    gridGroup.add(sweep);
+    // ------------------------------------------------------------ ground --
+    const groundMat = new THREE.MeshStandardMaterial({ color: P.ground, roughness: 0.96, metalness: 0 });
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(760, 760), groundMat);
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    scene.add(ground);
 
     // --------------------------------------------------- dynamic layers --
     const routeGroup = new THREE.Group();
     scene.add(routeGroup);
+
     let curve = null;
     let arrows = [];
     let beacons = [];
@@ -134,7 +148,7 @@
     let routeLength = 1;
     let disposables = [];
 
-    function track(obj) { disposables.push(obj); return obj; }
+    const track = (o) => { disposables.push(o); return o; };
 
     function clearRoute() {
       routeGroup.clear();
@@ -152,130 +166,177 @@
       curve = null;
     }
 
-    /**
-     * Scatters low-poly blocks either side of the corridor so the route
-     * reads as running through a city rather than empty space. Instanced
-     * so a few hundred blocks cost two draw calls.
-     */
-    function buildCity(pts) {
-      const COUNT = 150;
-      const bodyGeo = track(new THREE.BoxGeometry(1, 1, 1));
-      const bodyMat = track(new THREE.MeshStandardMaterial({
-        color: P.building, roughness: 0.85, metalness: 0.1
-      }));
-      const roofGeo = track(new THREE.BoxGeometry(1, 1, 1));
-      const roofMat = track(new THREE.MeshBasicMaterial({
-        color: P.buildingEdge, transparent: true, opacity: 0.75
-      }));
+    /* --------------------------------------------------------------------
+       City: a street lattice with blocks of buildings, skipping the strip
+       the route runs through so the carriageway stays legible.
+       ----------------------------------------------------------------- */
+    function buildCity(samples) {
+      const half = WORLD * 0.95;
+      const pitch = BLOCK + STREET;
 
-      const bodies = new THREE.InstancedMesh(bodyGeo, bodyMat, COUNT);
-      const roofs = new THREE.InstancedMesh(roofGeo, roofMat, COUNT);
-      bodies.instanceMatrix.setUsage(THREE.StaticDrawUsage);
-      roofs.instanceMatrix.setUsage(THREE.StaticDrawUsage);
-
-      const m = new THREE.Matrix4();
-      const q = new THREE.Quaternion();
-      const up = new THREE.Vector3(0, 1, 0);
-
-      // Deterministic pseudo-random so the skyline is stable across redraws.
-      let seed = 1337;
+      // Deterministic noise so the skyline is identical between redraws.
+      let seed = 20261202;
       const rnd = () => {
         seed = (seed * 1664525 + 1013904223) % 4294967296;
         return seed / 4294967296;
       };
 
-      for (let i = 0; i < COUNT; i++) {
-        const u = rnd();
-        const centre = curve.getPointAt(u);
-        const tan = curve.getTangentAt(u);
-        const side = rnd() < 0.5 ? -1 : 1;
-        const right = new THREE.Vector3().crossVectors(tan, up).normalize();
+      const nearRoute = (x, z, limit) => {
+        for (let i = 0; i < samples.length; i++) {
+          const dx = samples[i].x - x;
+          const dz = samples[i].z - z;
+          if (dx * dx + dz * dz < limit * limit) return true;
+        }
+        return false;
+      };
 
-        // Keep a clear corridor either side of the carriageway.
-        const offset = 11 + rnd() * 30;
-        const along = (rnd() - 0.5) * 9;
+      // --- asphalt lattice ---------------------------------------------
+      const roadMat = track(new THREE.MeshStandardMaterial({
+        color: P.asphalt, roughness: 0.92, metalness: 0
+      }));
+      const roadGeo = track(new THREE.PlaneGeometry(1, 1));
+      const roadCount = Math.ceil((half * 2) / pitch) + 1;
+      const roads = new THREE.InstancedMesh(roadGeo, roadMat, roadCount * 2);
+      roads.receiveShadow = true;
+      const rm = new THREE.Matrix4();
+      const flat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+      let ri = 0;
+      for (let k = 0; k < roadCount; k++) {
+        const o = -half + k * pitch;
+        rm.compose(new THREE.Vector3(o, 0.02, 0), flat, new THREE.Vector3(STREET, half * 2, 1));
+        roads.setMatrixAt(ri++, rm);
+        const flatZ = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, Math.PI / 2));
+        rm.compose(new THREE.Vector3(0, 0.02, o), flatZ, new THREE.Vector3(STREET, half * 2, 1));
+        roads.setMatrixAt(ri++, rm);
+      }
+      roads.count = ri;
+      roads.instanceMatrix.needsUpdate = true;
+      track(roads);
+      routeGroup.add(roads);
 
-        const x = centre.x + right.x * offset * side + tan.x * along;
-        const z = centre.z + right.z * offset * side + tan.z * along;
-
-        const w = 1.3 + rnd() * 2.6;
-        const d = 1.3 + rnd() * 2.6;
-        const h = 0.8 + Math.pow(rnd(), 2.6) * 6.5;
-        const rot = Math.atan2(tan.x, tan.z);
-
-        q.setFromAxisAngle(up, rot);
-        m.compose(new THREE.Vector3(x, h / 2, z), q, new THREE.Vector3(w, h, d));
-        bodies.setMatrixAt(i, m);
-
-        m.compose(new THREE.Vector3(x, h + 0.06, z), q, new THREE.Vector3(w * 1.02, 0.12, d * 1.02));
-        roofs.setMatrixAt(i, m);
+      // --- blocks --------------------------------------------------------
+      const cells = [];
+      for (let x = -half; x <= half; x += pitch) {
+        for (let z = -half; z <= half; z += pitch) {
+          if (nearRoute(x, z, CORRIDOR)) continue;
+          cells.push([x, z]);
+        }
       }
 
-      bodies.instanceMatrix.needsUpdate = true;
-      roofs.instanceMatrix.needsUpdate = true;
-      track(bodies);
-      track(roofs);
-      routeGroup.add(bodies);
-      routeGroup.add(roofs);
+      const MAX = Math.min(900, cells.length * 2);
+      const bGeo = track(new THREE.BoxGeometry(1, 1, 1));
+      const bMat = track(new THREE.MeshStandardMaterial({ roughness: 0.78, metalness: 0.04 }));
+      const buildings = new THREE.InstancedMesh(bGeo, bMat, MAX);
+      buildings.castShadow = true;
+      buildings.receiveShadow = true;
+      buildings.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 3), 3);
+
+      const lo = new THREE.Color(P.buildingLo);
+      const hi = new THREE.Color(P.buildingHi);
+      const col = new THREE.Color();
+      const m = new THREE.Matrix4();
+      const noRot = new THREE.Quaternion();
+      let bi = 0;
+
+      for (const [cx, cz] of cells) {
+        if (bi >= MAX) break;
+        // Two or three masses per block, inset from the kerb.
+        const per = 1 + Math.floor(rnd() * 2.6);
+        for (let n = 0; n < per && bi < MAX; n++) {
+          const w = BLOCK * (0.28 + rnd() * 0.4);
+          const d = BLOCK * (0.28 + rnd() * 0.4);
+          const ox = (rnd() - 0.5) * (BLOCK - w);
+          const oz = (rnd() - 0.5) * (BLOCK - d);
+          const x = cx + ox;
+          const z = cz + oz;
+          if (nearRoute(x, z, CORRIDOR * 0.8)) continue;
+
+          // Taller toward the middle of the map: a plausible downtown.
+          const distN = Math.min(1, Math.hypot(x, z) / half);
+          const bias = 1 - distN;
+          const h = 1.6 + Math.pow(rnd(), 2.1) * (4 + bias * 13);
+
+          m.compose(new THREE.Vector3(x, h / 2, z), noRot, new THREE.Vector3(w, h, d));
+          buildings.setMatrixAt(bi, m);
+
+          col.copy(lo).lerp(hi, rnd() * 0.85 + bias * 0.15);
+          buildings.setColorAt(bi, col);
+          bi++;
+        }
+      }
+      buildings.count = bi;
+      buildings.instanceMatrix.needsUpdate = true;
+      if (buildings.instanceColor) buildings.instanceColor.needsUpdate = true;
+      track(buildings);
+      routeGroup.add(buildings);
+    }
+
+    /* --------------------------------------------------------------------
+       Route ribbon: a flat band on the asphalt with a brighter core and a
+       soft additive bloom, which is how navigation routes read in the
+       reference material.
+       ----------------------------------------------------------------- */
+    function buildRibbon(seg) {
+      const band = (width, y, colour, opacity, additive) => {
+        const mat = track(new THREE.MeshBasicMaterial({
+          color: colour,
+          transparent: opacity < 1,
+          opacity: opacity,
+          blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+          depthWrite: !additive,
+          side: THREE.DoubleSide,
+          toneMapped: false
+        }));
+        // A very flat tube makes a ribbon that follows the road's curve.
+        const geo = track(new THREE.TubeGeometry(curve, seg, width, 3, false));
+        geo.scale(1, 0.02, 1);
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.y = y;
+        track(mesh);
+        routeGroup.add(mesh);
+        return mesh;
+      };
+
+      band(2.6, 0.04, P.route, 0.16, true);   // outer haze
+      band(1.35, 0.06, P.route, 0.5, true);   // glow
+      band(0.75, 0.085, P.route, 1, false);   // body
+      band(0.26, 0.1, P.routeCore, 1, false); // hot core
     }
 
     /**
      * @param {Array<[number,number]>} latlngs  ordered route geometry
-     * @param {object} meta  { stops: [{index, kind, label}], icon }
+     * @param {object} meta  { stops:[{index,kind,label}], icon }
      */
     function setRoute(latlngs, meta) {
       clearRoute();
       if (!latlngs || latlngs.length < 2) return;
 
-      const pts = project(latlngs).map((p) => new THREE.Vector3(p.x, 0.5, p.z));
-      curve = new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0.3);
+      const pts = project(latlngs).map((p) => new THREE.Vector3(p.x, 0, p.z));
+      curve = new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0.25);
       routeLength = curve.getLength();
 
-      // --- route tube: a solid core inside a soft additive shell ---------
-      const seg = Math.min(420, Math.max(80, pts.length * 5));
+      const seg = Math.min(500, Math.max(120, pts.length * 6));
+      const samples = curve.getSpacedPoints(Math.min(260, Math.max(60, Math.round(routeLength))));
 
-      const coreMat = track(new THREE.MeshBasicMaterial({ color: P.route }));
-      const core = new THREE.Mesh(new THREE.TubeGeometry(curve, seg, 0.3, 10, false), coreMat);
-      track(core);
-      routeGroup.add(core);
+      buildCity(samples);
+      buildRibbon(seg);
 
-      const glowMat = track(new THREE.MeshBasicMaterial({
-        color: P.routeGlow, transparent: true, opacity: P.glowOpacity,
-        blending: THREE.AdditiveBlending, depthWrite: false
-      }));
-      const glow = new THREE.Mesh(new THREE.TubeGeometry(curve, seg, 1.05, 10, false), glowMat);
-      track(glow);
-      routeGroup.add(glow);
-
-      // Ground shadow of the route, so the path reads against the grid.
-      const shadowMat = track(new THREE.MeshBasicMaterial({
-        color: P.route, transparent: true, opacity: 0.16, depthWrite: false
-      }));
-      const shadowPts = pts.map((v) => new THREE.Vector3(v.x, 0.03, v.z));
-      const shadowCurve = new THREE.CatmullRomCurve3(shadowPts, false, 'catmullrom', 0.3);
-      const routeShadow = new THREE.Mesh(
-        new THREE.TubeGeometry(shadowCurve, seg, 0.5, 6, false), shadowMat
-      );
-      track(routeShadow);
-      routeGroup.add(routeShadow);
-
-      buildCity(pts);
-
-      // --- direction chevrons streaming along the path -------------------
-      const arrowGeo = track(new THREE.ConeGeometry(0.42, 1.1, 4));
+      // --- direction chevrons -------------------------------------------
+      const arrowGeo = track(new THREE.ConeGeometry(0.3, 0.82, 3));
       const arrowMat = track(new THREE.MeshBasicMaterial({
         color: P.arrow, transparent: true, opacity: 0.9,
-        blending: THREE.AdditiveBlending, depthWrite: false
+        depthWrite: false, toneMapped: false
       }));
-      const arrowCount = Math.min(34, Math.max(8, Math.round(routeLength / 3.2)));
+      const arrowCount = Math.min(40, Math.max(10, Math.round(routeLength / 3)));
       for (let i = 0; i < arrowCount; i++) {
         const a = new THREE.Mesh(arrowGeo, arrowMat);
         a.userData.offset = i / arrowCount;
+        a.scale.set(1, 0.18, 1);
         routeGroup.add(a);
         arrows.push(a);
       }
 
-      // --- waypoint pillars, beacons and reticles ------------------------
+      // --- waypoint markers ---------------------------------------------
       const stops = (meta && meta.stops) || [
         { index: 0, kind: 'pickup' },
         { index: latlngs.length - 1, kind: 'drop' }
@@ -288,67 +349,44 @@
         const node = new THREE.Group();
         node.position.set(base.x, 0, base.z);
 
-        // Vertical light beam
-        const beamMat = track(new THREE.MeshBasicMaterial({
-          color: colour, transparent: true, opacity: 0.22,
-          blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
+        const glowMat = track(new THREE.MeshBasicMaterial({
+          color: colour, transparent: true, opacity: 0.3,
+          blending: THREE.AdditiveBlending, depthWrite: false,
+          side: THREE.DoubleSide, toneMapped: false
         }));
-        const beam = new THREE.Mesh(track(new THREE.CylinderGeometry(0.16, 0.5, 18, 12, 1, true)), beamMat);
-        beam.position.y = 9;
-        node.add(beam);
 
-        // Blinking core
-        const coreM = track(new THREE.MeshBasicMaterial({ color: colour }));
-        const orb = new THREE.Mesh(track(new THREE.SphereGeometry(0.62, 18, 14)), coreM);
-        orb.position.y = 1.5;
-        node.add(orb);
-
-        const haloMat = track(new THREE.MeshBasicMaterial({
-          color: colour, transparent: true, opacity: 0.26,
-          blending: THREE.AdditiveBlending, depthWrite: false
-        }));
-        const halo = new THREE.Mesh(track(new THREE.SphereGeometry(1.15, 18, 14)), haloMat);
-        halo.position.y = 1.5;
+        // Ground halo
+        const halo = new THREE.Mesh(track(new THREE.CircleGeometry(2.6, 48)), glowMat);
+        halo.rotation.x = -Math.PI / 2;
+        halo.position.y = 0.05;
         node.add(halo);
 
-        // Ground pulse ring
-        const pulseMat = track(new THREE.MeshBasicMaterial({
-          color: colour, transparent: true, opacity: 0.34, side: THREE.DoubleSide,
-          blending: THREE.AdditiveBlending, depthWrite: false
+        // Soft column of light
+        const beam = new THREE.Mesh(
+          track(new THREE.CylinderGeometry(0.5, 0.5, 14, 16, 1, true)), glowMat
+        );
+        beam.position.y = 7;
+        node.add(beam);
+
+        // Teardrop pin
+        const pinMat = track(new THREE.MeshStandardMaterial({
+          color: colour, roughness: 0.3, metalness: 0.1,
+          emissive: new THREE.Color(colour), emissiveIntensity: 0.9
         }));
-        const pulse = new THREE.Mesh(track(new THREE.RingGeometry(1.15, 1.4, 48)), pulseMat);
-        pulse.rotation.x = -Math.PI / 2;
-        pulse.position.y = 0.06;
-        node.add(pulse);
-
-        // Crosshair reticle: two counter-rotating broken rings + ticks
-        const reticleMat = track(new THREE.MeshBasicMaterial({
-          color: colour, transparent: true, opacity: 0.85,
-          blending: THREE.AdditiveBlending, depthWrite: false
-        }));
-        const ringA = new THREE.Mesh(track(new THREE.TorusGeometry(2.0, 0.045, 6, 48, Math.PI * 1.25)), reticleMat);
-        ringA.rotation.x = -Math.PI / 2;
-        ringA.position.y = 0.1;
-        node.add(ringA);
-
-        const ringB = new THREE.Mesh(track(new THREE.TorusGeometry(2.6, 0.035, 6, 48, Math.PI * 0.75)), reticleMat);
-        ringB.rotation.x = -Math.PI / 2;
-        ringB.position.y = 0.1;
-        node.add(ringB);
-
-        const tickGeo = track(new THREE.BoxGeometry(0.07, 0.07, 0.75));
-        [0, Math.PI / 2, Math.PI, -Math.PI / 2].forEach((ang) => {
-          const tick = new THREE.Mesh(tickGeo, reticleMat);
-          tick.position.set(Math.sin(ang) * 3.1, 0.1, Math.cos(ang) * 3.1);
-          tick.rotation.y = ang;
-          node.add(tick);
-        });
+        const head = new THREE.Mesh(track(new THREE.SphereGeometry(0.85, 24, 18)), pinMat);
+        head.position.y = 3.4;
+        head.castShadow = true;
+        node.add(head);
+        const stem = new THREE.Mesh(track(new THREE.ConeGeometry(0.42, 2.1, 20)), pinMat);
+        stem.position.y = 2.0;
+        stem.rotation.x = Math.PI;
+        node.add(stem);
 
         routeGroup.add(node);
-        beacons.push({ node, orb, halo, pulse, ringA, ringB, beam, phase: Math.random() * Math.PI * 2 });
+        beacons.push({ node, halo });
       });
 
-      // --- the vehicle ---------------------------------------------------
+      // --- vehicle --------------------------------------------------------
       if (global.KargadaTruck3D) {
         const built = global.KargadaTruck3D.buildTruck(THREE, (meta && meta.icon) || 'closedvan', {
           body: P.body, cargo: P.cargo, accent: P.truckAccent, glass: P.glass
@@ -356,30 +394,25 @@
         truck = built.group;
         truckWheels = built.wheels;
         truckWheelR = built.wheelR;
-        built.materials.forEach((m) => disposables.push({ material: m }));
-        // Scale the unit so a long wing van still reads on a short route.
-        const s = Math.max(0.7, Math.min(2.2, routeLength / 60));
+        built.materials.forEach((mm) => disposables.push({ material: mm }));
+        truck.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+        const s = Math.max(0.8, Math.min(2.0, routeLength / 70));
         truck.scale.setScalar(s);
         truckLen = built.length * s;
         routeGroup.add(truck);
       }
 
-      frameRoute();
+      sun.target.position.set(0, 0, 0);
       setProgress(progress);
     }
 
     // ----------------------------------------------------------- camera --
-    let camMode = opts.cameraMode || 'orbit';   // 'orbit' | 'follow'
-    let orbitAngle = 0.6;
+    let camMode = opts.cameraMode || 'orbit';
+    let orbitAngle = 0.7;
     let orbitDist = WORLD * 1.25;
-    let orbitHeight = WORLD * 0.62;
+    let orbitHeight = WORLD * 1.02;
     let userAngle = null;
     let progress = 0;
-
-    function frameRoute() {
-      orbitDist = WORLD * 1.15;
-      orbitHeight = WORLD * 0.78;
-    }
 
     function updateCamera(dt) {
       if (camMode === 'follow' && curve && truck) {
@@ -388,30 +421,25 @@
         const tangent = curve.getTangentAt(at);
         if (!here || !tangent) return;
         const back = tangent.clone().multiplyScalar(-1);
-        // Sit off to one side so the unit reads in three-quarter view
-        // instead of hiding directly behind its own tail.
         const right = new THREE.Vector3()
           .crossVectors(tangent, new THREE.Vector3(0, 1, 0))
           .normalize()
-          .multiplyScalar(truckLen * 0.75 + 3);
+          .multiplyScalar(truckLen * 0.55 + 2.5);
         const pos = here.clone()
-          .add(back.multiplyScalar(truckLen * 1.35 + 6))
+          .add(back.multiplyScalar(truckLen * 1.5 + 6))
           .add(right)
-          .add(new THREE.Vector3(0, truckLen * 0.42 + 3.6, 0));
-        camera.position.lerp(pos, Math.min(1, dt * 2.2));
-
-        // Aim a little further down the route so the road leads the eye.
-        const ahead = curve.getPointAt(Math.min(1, at + 0.035)) || here;
-        camera.lookAt(ahead.x, ahead.y + truckLen * 0.18, ahead.z);
+          .add(new THREE.Vector3(0, truckLen * 0.5 + 4, 0));
+        camera.position.lerp(pos, Math.min(1, dt * 2.4));
+        const ahead = curve.getPointAt(Math.min(1, at + 0.04)) || here;
+        camera.lookAt(ahead.x, ahead.y + truckLen * 0.14, ahead.z);
         return;
       }
-      if (userAngle === null) orbitAngle += dt * 0.085;
+      if (userAngle === null) orbitAngle += dt * 0.055;
       const a = userAngle !== null ? userAngle : orbitAngle;
       camera.position.set(Math.sin(a) * orbitDist, orbitHeight, Math.cos(a) * orbitDist);
       camera.lookAt(0, 0, 0);
     }
 
-    // Drag to spin, wheel to zoom.
     let dragging = false;
     let lastX = 0;
     canvas.addEventListener('pointerdown', (e) => {
@@ -430,8 +458,8 @@
     });
     canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
-      orbitDist = Math.max(18, Math.min(150, orbitDist + Math.sign(e.deltaY) * 4));
-      orbitHeight = orbitDist * 0.5;
+      orbitDist = Math.max(16, Math.min(160, orbitDist + Math.sign(e.deltaY) * 4));
+      orbitHeight = orbitDist * 0.82;
     }, { passive: false });
 
     // -------------------------------------------------------- progress --
@@ -441,8 +469,8 @@
       const pos = curve.getPointAt(progress);
       const tan = curve.getTangentAt(progress);
       if (!pos || !tan) return;
-      truck.position.set(pos.x, 0.08, pos.z);
-      truck.lookAt(pos.x + tan.x, 0.08, pos.z + tan.z);
+      truck.position.set(pos.x, 0.02, pos.z);
+      truck.lookAt(pos.x + tan.x, 0.02, pos.z + tan.z);
     }
 
     // ------------------------------------------------------- animation --
@@ -467,30 +495,19 @@
       last = now;
       resize();
 
-      // Chevrons flow toward the destination
       if (curve) {
         for (const a of arrows) {
-          a.userData.offset = (a.userData.offset + dt * 0.055) % 1;
+          a.userData.offset = (a.userData.offset + dt * 0.05) % 1;
           const u = a.userData.offset;
           const p = curve.getPointAt(u);
           const tan = curve.getTangentAt(u);
           if (!p || !tan) continue;
-          a.position.copy(p).setY(p.y + 0.05);
-          a.lookAt(p.x + tan.x, p.y + 0.05 + tan.y, p.z + tan.z);
+          a.position.set(p.x, 0.13, p.z);
+          a.lookAt(p.x + tan.x, 0.13, p.z + tan.z);
           a.rotateX(Math.PI / 2);
-          // Fade in and out at the ends of the run
-          a.material.opacity = 0.9;
-          a.scale.setScalar(0.8 + Math.sin(u * Math.PI) * 0.35);
         }
       }
 
-      // Beacons hold a steady glow; only the reticles rotate.
-      for (const b of beacons) {
-        b.ringA.rotation.z += dt * 0.35;
-        b.ringB.rotation.z -= dt * 0.25;
-      }
-
-      // Wheels turn with travel
       if (truckWheels.length && speedScale > 0) {
         const spin = (speedScale * routeLength * dt) / Math.max(0.1, truckWheelR);
         for (const w of truckWheels) w.rotation.x -= spin * 0.05;
@@ -507,29 +524,29 @@
     raf = requestAnimationFrame(frame);
 
     // ---------------------------------------------------------- theming --
+    let lastRoute = null;
+
     function setTheme(name) {
       P = PALETTES[name === 'light' ? 'light' : 'dark'];
-      scene.background = new THREE.Color(P.bg);
+      scene.background = skyTexture(THREE, P.skyTop, P.skyBottom);
       scene.fog.color = new THREE.Color(P.fog);
+      scene.fog.near = P.fogNear;
+      scene.fog.far = P.fogFar;
+      groundMat.color = new THREE.Color(P.ground);
       hemi.color = new THREE.Color(P.hemiSky);
       hemi.groundColor = new THREE.Color(P.hemiGround);
       hemi.intensity = P.hemi;
-      key.intensity = P.dir;
-      fill.color = new THREE.Color(P.route);
-      grid.material.color = new THREE.Color(P.grid);
-      grid2.material.color = new THREE.Color(P.gridHot);
-      sweepMat.color = new THREE.Color(P.route);
+      sun.color = new THREE.Color(P.sun);
+      sun.intensity = P.sunInt;
+      renderer.toneMappingExposure = P.exposure;
       if (lastRoute) setRoute(lastRoute.latlngs, lastRoute.meta);
     }
 
-    let lastRoute = null;
-    function setRouteCached(latlngs, meta) {
-      lastRoute = { latlngs: latlngs, meta: meta };
-      setRoute(latlngs, meta);
-    }
-
     return {
-      setRoute: setRouteCached,
+      setRoute(latlngs, meta) {
+        lastRoute = { latlngs: latlngs, meta: meta };
+        setRoute(latlngs, meta);
+      },
       setProgress,
       setSpeed(v) { speedScale = Math.max(0, Math.min(1, Number(v) || 0)); },
       setCameraMode(mode) {
@@ -546,7 +563,7 @@
         scene.traverse((o) => {
           if (o.geometry) o.geometry.dispose();
           if (o.material) {
-            (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => m.dispose());
+            (Array.isArray(o.material) ? o.material : [o.material]).forEach((mm) => mm.dispose());
           }
         });
         renderer.dispose();

@@ -34,15 +34,15 @@
 
     const mat = (m) => { materials.push(m); return m; };
 
-    const bodyMat = mat(new THREE.MeshStandardMaterial({ color: c.body, roughness: 0.38, metalness: 0.25 }));
+    const bodyMat = mat(new THREE.MeshStandardMaterial({ color: c.body, roughness: 0.45, metalness: 0.2 }));
     const cargoMat = mat(new THREE.MeshStandardMaterial({ color: c.cargo, roughness: 0.55, metalness: 0.1 }));
     const glassMat = mat(new THREE.MeshStandardMaterial({
-      color: c.glass, roughness: 0.1, metalness: 0.9,
+      color: c.glass, roughness: 0.08, metalness: 0.95,
       emissive: new THREE.Color(c.accent), emissiveIntensity: 0.12
     }));
     const trimMat = mat(new THREE.MeshStandardMaterial({
       color: c.accent, roughness: 0.3, metalness: 0.5,
-      emissive: new THREE.Color(c.accent), emissiveIntensity: 0.65
+      emissive: new THREE.Color(c.accent), emissiveIntensity: 0.3
     }));
     const tyreMat = mat(new THREE.MeshStandardMaterial({ color: 0x0d0d12, roughness: 0.95 }));
     const hubMat = mat(new THREE.MeshStandardMaterial({

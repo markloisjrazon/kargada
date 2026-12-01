@@ -886,7 +886,7 @@ body::after {
   background: repeating-linear-gradient(
     180deg, transparent 0 2px, color-mix(in srgb, var(--accent) 5%, transparent) 2px 3px
   );
-  opacity: .5; mix-blend-mode: overlay;
+  opacity: .22; mix-blend-mode: overlay;
 }
 
 /* Vertical accent rule beside section headings. */
