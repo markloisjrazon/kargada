@@ -1,0 +1,17 @@
+{
+  "name": "kargada",
+  "version": "1.0.0",
+  "description": "KARGADA — full-service FTL trucking and delivery booking platform with instant quotations, route mapping and professional invoicing.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/pricing.test.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": ["logistics", "trucking", "ftl", "delivery", "philippines", "booking", "invoicing"],
+  "license": "MIT",
+  "private": true,
+  "dependencies": {}
+}
