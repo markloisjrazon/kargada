@@ -905,6 +905,100 @@
     });
   }
 
+  // --------------------------------------------------------- dashboard --
+  /** Aggregates the booking history into the command-deck tiles. */
+  function renderDashboard(bookings) {
+    const list = bookings || [];
+    const totalSpend = list.reduce((t, b) => t + b.quote.total, 0);
+    const totalKm = list.reduce((t, b) => t + b.quote.distanceKm, 0);
+    const active = list.filter((b) => b.status === 'CONFIRMED').length;
+
+    const tiles = [
+      { label: 'Active dispatches', value: active, meta: 'Awaiting or in transit', hot: true },
+      { label: 'Total shipments', value: list.length, meta: 'All time' },
+      { label: 'Distance moved', value: totalKm.toFixed(0), unit: 'km', meta: 'Across all routes' },
+      { label: 'Logistics spend', value: peso(totalSpend).replace('₱', ''), unit: '₱', meta: 'VAT inclusive' }
+    ];
+
+    $('#statGrid').innerHTML = tiles
+      .map(
+        (t) => `
+      <div class="stat-tile hud-frame${t.hot ? ' hot' : ''}">
+        <span class="stat-label">${t.label}</span>
+        <span class="stat-value">${t.unit === '₱' ? '₱' : ''}${t.value}${
+          t.unit && t.unit !== '₱' ? `<small>${t.unit}</small>` : ''
+        }</span>
+        <span class="stat-meta">${t.meta}</span>
+      </div>`
+      )
+      .join('');
+
+    // Most recent booking becomes the active shipment panel.
+    const latest = list[0];
+    if (latest) {
+      $('#activeStatus').textContent = latest.status;
+      $('#activeShipment').innerHTML = `
+        <div class="route-strip">
+          <span class="pin">P</span>
+          <span class="leg"><b>${latest.pickup.label.split(',')[0]}</b>
+            <span class="stat-meta">${latest.pickup.label}</span></span>
+          <span class="arrow">→</span>
+          <span class="leg"><b>${latest.destinations[0].label.split(',')[0]}</b>
+            <span class="stat-meta">${latest.destinations[0].label}</span></span>
+        </div>
+        <div class="track-bar slim"><i style="width:18%"></i></div>
+        <div class="conf-row"><span>Reference</span><span>${latest.id}</span></div>
+        <div class="conf-row"><span>Vehicle</span><span>${latest.quote.vehicle.name}</span></div>
+        <div class="conf-row"><span>Distance</span><span>${latest.quote.distanceKm.toFixed(2)} km</span></div>
+        <div class="conf-row"><span>Total</span><span>${peso(latest.quote.total)}</span></div>
+        <button class="btn primary" data-track="${latest.id}">Track in 3D</button>`;
+
+      $('#activeShipment').querySelector('[data-track]').addEventListener('click', () => {
+        openTracking(latest);
+      });
+    } else {
+      $('#activeStatus').textContent = 'Standby';
+      $('#activeShipment').innerHTML =
+        '<p class="muted">No dispatches yet. Plot a route to bring the deck online.</p>';
+    }
+
+    // Fleet readiness: how often each class has been used.
+    const counts = {};
+    list.forEach((b) => {
+      counts[b.quote.vehicle.name] = (counts[b.quote.vehicle.name] || 0) + 1;
+    });
+    const top = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 5);
+    const max = top.length ? top[0][1] : 1;
+    $('#readiness').innerHTML = top.length
+      ? top
+          .map(
+            ([name, n]) => `
+        <div class="ready-row">
+          <span>${name}</span><span class="n">${n}×</span>
+          <span class="ready-bar"><i style="width:${Math.round((n / max) * 100)}%"></i></span>
+        </div>`
+          )
+          .join('')
+      : '<p class="muted">Fleet idle. All 12 classes available for dispatch.</p>';
+
+    $('#dashBookings').innerHTML = list.length
+      ? list
+          .slice(0, 6)
+          .map(
+            (b) => `
+        <div class="dash-row">
+          <span class="ref">${b.id}</span>
+          <span class="path">${b.pickup.label.split(',')[0]} → ${b.destinations
+              .map((d) => d.label.split(',')[0])
+              .join(' → ')}</span>
+          <span class="amt">${peso(b.quote.total)}</span>
+          <a class="link-btn" href="/invoice/${b.id}" target="_blank" rel="noopener">Invoice</a>
+        </div>`
+          )
+          .join('')
+      : '<p class="muted">No manifest entries yet.</p>';
+  }
+
   // ------------------------------------------------------------ pages --
   function renderFleetPage() {
     $('#fleetGrid').innerHTML = state.config.fleet
@@ -932,6 +1026,7 @@
   async function loadBookings() {
     try {
       const data = await api('/api/bookings');
+      renderDashboard(data.bookings);
       const list = $('#bookingsList');
       if (!data.bookings.length) {
         list.innerHTML = '<div class="empty">No bookings yet. Your confirmed bookings will appear here.</div>';
@@ -1076,15 +1171,25 @@
       })
     );
 
+    const showView = (name) => {
+      $$('.nav-link').forEach((l) => l.classList.toggle('active', l.dataset.view === name));
+      $$('.view').forEach((v) => v.classList.remove('active'));
+      const target = $('#view-' + name);
+      if (target) target.classList.add('active');
+      if (name === 'bookings' || name === 'dash') loadBookings();
+      if (name === 'book') {
+        if (map && map.resize) setTimeout(() => map.resize(), 60);
+        if (route3d) setTimeout(() => route3d.resize(), 60);
+      }
+    };
+
     $$('.nav-link').forEach((link) =>
-      link.addEventListener('click', () => {
-        $$('.nav-link').forEach((l) => l.classList.remove('active'));
-        link.classList.add('active');
-        $$('.view').forEach((v) => v.classList.remove('active'));
-        $('#view-' + link.dataset.view).classList.add('active');
-        if (link.dataset.view === 'bookings') loadBookings();
-        if (link.dataset.view === 'book' && map && map.resize) setTimeout(() => map.resize(), 60);
-      })
+      link.addEventListener('click', () => showView(link.dataset.view))
+    );
+
+    $('#dashNewBooking').addEventListener('click', () => showView('book'));
+    $$('[data-view-jump]').forEach((b) =>
+      b.addEventListener('click', () => showView(b.dataset.viewJump))
     );
 
     $$('.map-mode').forEach((btn) =>

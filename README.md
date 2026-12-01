@@ -13,11 +13,13 @@ driver preferences and professional VAT-inclusive invoicing.
 
 | | |
 |---|---|
+| **Command Deck** | A dashboard landing view: active dispatches, total distance and spend, the live shipment, fleet readiness and the recent manifest. |
+| **HUD interface** | Neon-blue console styling — clipped corners, corner bracket frames, glass panels, wide-tracked uppercase labelling, in light and dark. |
 | **Guided booking** | A persistent guide prompt coaches the user through every step and changes with context. |
 | **3-step flow** | Route → Services → Summary, with validation before each step. |
 | **12 vehicle types** | Sedan through to a 40ft / 28-ton wing van, each with its own base fare and per-km rate. |
 | **Vehicle Recommender** | Describe the load; the engine picks the smallest — therefore cheapest — unit that fits. |
-| **3D route world** | A three.js scene built from the real route: neon grid, a glowing route tube, chevrons streaming toward the destination, and waypoint pillars with light beams and rotating reticles. Drag to orbit, scroll to zoom. |
+| **3D route world** | A three.js scene built from the real route: a procedural city either side of the corridor, a glowing route tube, chevrons streaming toward the destination, and waypoint pillars with light beams and rotating reticles. Drag to orbit, scroll to zoom. |
 | **2D vector map** | MapLibre GL with OpenFreeMap vector tiles — no API key, no request limits — switchable from the 3D view. |
 | **Live tracking** | A chase camera follows the booked unit along the route through its delivery phases, with a synchronised marker on the 2D map. |
 | **Light & dark themes** | Champagne on obsidian, or ink on bone. Follows the system preference and remembers the choice. |

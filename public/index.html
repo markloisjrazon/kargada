@@ -30,9 +30,10 @@
   </div>
 
   <nav class="topnav">
-    <button class="nav-link active" data-view="book">Book</button>
-    <button class="nav-link" data-view="fleet">Fleet &amp; Prices</button>
-    <button class="nav-link" data-view="bookings">Bookings</button>
+    <button class="nav-link active" data-view="dash">Dashboard</button>
+    <button class="nav-link" data-view="book">Dispatch</button>
+    <button class="nav-link" data-view="fleet">Fleet</button>
+    <button class="nav-link" data-view="bookings">Manifest</button>
   </nav>
 
   <div class="topbar-right">
@@ -49,8 +50,52 @@
   </div>
 </header>
 
+
+<!-- =================================================== DASHBOARD VIEW ==== -->
+<main id="view-dash" class="view active">
+  <div class="page">
+
+    <header class="dash-head">
+      <div>
+        <span class="eyebrow">Operations console</span>
+        <h2 class="page-title">Command Deck</h2>
+      </div>
+      <button class="btn primary" id="dashNewBooking">New Dispatch</button>
+    </header>
+
+    <section class="stat-grid" id="statGrid"></section>
+
+    <section class="dash-split">
+      <div class="dash-panel hud-frame">
+        <div class="dash-panel-head">
+          <span class="eyebrow">Active shipment</span>
+          <span class="hud-tag" id="activeStatus">Standby</span>
+        </div>
+        <div class="dash-active" id="activeShipment"></div>
+      </div>
+
+      <div class="dash-panel hud-frame">
+        <div class="dash-panel-head">
+          <span class="eyebrow">Fleet readiness</span>
+          <span class="hud-tag">12 classes</span>
+        </div>
+        <div class="readiness" id="readiness"></div>
+      </div>
+    </section>
+
+    <section class="dash-panel hud-frame">
+      <div class="dash-panel-head">
+        <span class="eyebrow">Recent manifest</span>
+        <button class="link-btn" data-view-jump="bookings">View all</button>
+      </div>
+      <div class="dash-list" id="dashBookings"></div>
+    </section>
+
+  </div>
+</main>
+
 <!-- ===================================================== BOOKING VIEW ==== -->
-<main id="view-book" class="view active">
+<main id="view-book" class="view">
 
   <aside class="guide" id="guide">
     <div class="guide-head">

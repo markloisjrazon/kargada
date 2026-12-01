@@ -16,22 +16,24 @@
 
   const PALETTES = {
     dark: {
-      bg: 0x08080a, fog: 0x08080a,
-      grid: 0x2a1016, gridHot: 0x5e1a24,
-      route: 0xff1f2d, routeGlow: 0xb00c18,
-      pickup: 0xf4f6f8, drop: 0xff1f2d, truckAccent: 0xff1f2d,
-      body: 0x2b2e36, cargo: 0x363a44, glass: 0x05060a,
-      arrow: 0xffffff, text: 0xf0f2f5,
-      hemiSky: 0x2a2f3a, hemiGround: 0x08080a, hemi: 0.85, dir: 1.25, glowOpacity: 0.34
+      bg: 0x04080e, fog: 0x04080e,
+      grid: 0x0e3348, gridHot: 0x1b6c93,
+      route: 0x00d8ff, routeGlow: 0x0a6f96,
+      pickup: 0xffffff, drop: 0x00d8ff, truckAccent: 0x00d8ff,
+      body: 0x202b36, cargo: 0x2a3844, glass: 0x061018,
+      building: 0x0b1a26, buildingEdge: 0x1d6a8e,
+      arrow: 0xaff4ff, text: 0xeaf6ff,
+      hemiSky: 0x1d3b52, hemiGround: 0x04080e, hemi: 0.9, dir: 1.2, glowOpacity: 0.36
     },
     light: {
-      bg: 0xeceef2, fog: 0xeceef2,
-      grid: 0xc9ccd4, gridHot: 0xd8a2a8,
-      route: 0xc70a18, routeGlow: 0xe8616c,
-      pickup: 0x2b2f38, drop: 0xc70a18, truckAccent: 0xc70a18,
-      body: 0xffffff, cargo: 0xf5f6f9, glass: 0x48505e,
-      arrow: 0xc70a18, text: 0x1a1d24,
-      hemiSky: 0xffffff, hemiGround: 0xc3c7cf, hemi: 1.5, dir: 1.9, glowOpacity: 0.2
+      bg: 0xe6eef5, fog: 0xe6eef5,
+      grid: 0xb3c6d4, gridHot: 0x7aa8c4,
+      route: 0x0077a8, routeGlow: 0x4fb3d4,
+      pickup: 0x27323c, drop: 0x0077a8, truckAccent: 0x0077a8,
+      body: 0xffffff, cargo: 0xf3f7fa, glass: 0x44525f,
+      building: 0xd3dde6, buildingEdge: 0x9ab4c6,
+      arrow: 0x0077a8, text: 0x16222c,
+      hemiSky: 0xffffff, hemiGround: 0xbecad5, hemi: 1.5, dir: 1.9, glowOpacity: 0.22
     }
   };
 
@@ -151,6 +153,73 @@
     }
 
     /**
+     * Scatters low-poly blocks either side of the corridor so the route
+     * reads as running through a city rather than empty space. Instanced
+     * so a few hundred blocks cost two draw calls.
+     */
+    function buildCity(pts) {
+      const COUNT = 150;
+      const bodyGeo = track(new THREE.BoxGeometry(1, 1, 1));
+      const bodyMat = track(new THREE.MeshStandardMaterial({
+        color: P.building, roughness: 0.85, metalness: 0.1
+      }));
+      const roofGeo = track(new THREE.BoxGeometry(1, 1, 1));
+      const roofMat = track(new THREE.MeshBasicMaterial({
+        color: P.buildingEdge, transparent: true, opacity: 0.75
+      }));
+
+      const bodies = new THREE.InstancedMesh(bodyGeo, bodyMat, COUNT);
+      const roofs = new THREE.InstancedMesh(roofGeo, roofMat, COUNT);
+      bodies.instanceMatrix.setUsage(THREE.StaticDrawUsage);
+      roofs.instanceMatrix.setUsage(THREE.StaticDrawUsage);
+
+      const m = new THREE.Matrix4();
+      const q = new THREE.Quaternion();
+      const up = new THREE.Vector3(0, 1, 0);
+
+      // Deterministic pseudo-random so the skyline is stable across redraws.
+      let seed = 1337;
+      const rnd = () => {
+        seed = (seed * 1664525 + 1013904223) % 4294967296;
+        return seed / 4294967296;
+      };
+
+      for (let i = 0; i < COUNT; i++) {
+        const u = rnd();
+        const centre = curve.getPointAt(u);
+        const tan = curve.getTangentAt(u);
+        const side = rnd() < 0.5 ? -1 : 1;
+        const right = new THREE.Vector3().crossVectors(tan, up).normalize();
+
+        // Keep a clear corridor either side of the carriageway.
+        const offset = 11 + rnd() * 30;
+        const along = (rnd() - 0.5) * 9;
+
+        const x = centre.x + right.x * offset * side + tan.x * along;
+        const z = centre.z + right.z * offset * side + tan.z * along;
+
+        const w = 1.3 + rnd() * 2.6;
+        const d = 1.3 + rnd() * 2.6;
+        const h = 0.8 + Math.pow(rnd(), 2.6) * 6.5;
+        const rot = Math.atan2(tan.x, tan.z);
+
+        q.setFromAxisAngle(up, rot);
+        m.compose(new THREE.Vector3(x, h / 2, z), q, new THREE.Vector3(w, h, d));
+        bodies.setMatrixAt(i, m);
+
+        m.compose(new THREE.Vector3(x, h + 0.06, z), q, new THREE.Vector3(w * 1.02, 0.12, d * 1.02));
+        roofs.setMatrixAt(i, m);
+      }
+
+      bodies.instanceMatrix.needsUpdate = true;
+      roofs.instanceMatrix.needsUpdate = true;
+      track(bodies);
+      track(roofs);
+      routeGroup.add(bodies);
+      routeGroup.add(roofs);
+    }
+
+    /**
      * @param {Array<[number,number]>} latlngs  ordered route geometry
      * @param {object} meta  { stops: [{index, kind, label}], icon }
      */
@@ -166,7 +235,7 @@
       const seg = Math.min(420, Math.max(80, pts.length * 5));
 
       const coreMat = track(new THREE.MeshBasicMaterial({ color: P.route }));
-      const core = new THREE.Mesh(new THREE.TubeGeometry(curve, seg, 0.22, 10, false), coreMat);
+      const core = new THREE.Mesh(new THREE.TubeGeometry(curve, seg, 0.3, 10, false), coreMat);
       track(core);
       routeGroup.add(core);
 
@@ -174,7 +243,7 @@
         color: P.routeGlow, transparent: true, opacity: P.glowOpacity,
         blending: THREE.AdditiveBlending, depthWrite: false
       }));
-      const glow = new THREE.Mesh(new THREE.TubeGeometry(curve, seg, 0.75, 10, false), glowMat);
+      const glow = new THREE.Mesh(new THREE.TubeGeometry(curve, seg, 1.05, 10, false), glowMat);
       track(glow);
       routeGroup.add(glow);
 
@@ -189,6 +258,8 @@
       );
       track(routeShadow);
       routeGroup.add(routeShadow);
+
+      buildCity(pts);
 
       // --- direction chevrons streaming along the path -------------------
       const arrowGeo = track(new THREE.ConeGeometry(0.42, 1.1, 4));
@@ -306,8 +377,8 @@
     let progress = 0;
 
     function frameRoute() {
-      orbitDist = WORLD * 1.2;
-      orbitHeight = WORLD * 0.6;
+      orbitDist = WORLD * 1.15;
+      orbitHeight = WORLD * 0.78;
     }
 
     function updateCamera(dt) {
