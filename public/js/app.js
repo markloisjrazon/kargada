@@ -69,10 +69,54 @@
       return;
     }
     map = L.map('map', { zoomControl: true, attributionControl: true }).setView([14.83, 120.9], 10);
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 18,
-      attribution: '&copy; OpenStreetMap contributors'
-    }).addTo(map);
+    addTileLayer(0);
+
+    // Leaflet measures the container on creation. If the pane or window is
+    // resized afterwards, tell it to re-measure or the map stays grey.
+    if (typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(() => map.invalidateSize()).observe(document.getElementById('map'));
+    }
+    window.addEventListener('resize', () => map.invalidateSize());
+  }
+
+  // Some networks and content blockers filter individual tile hosts, so fall
+  // through a list of mirrors before giving up.
+  const TILE_SOURCES = [
+    { url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', attribution: '&copy; OpenStreetMap contributors' },
+    { url: 'https://tile.openstreetmap.de/{z}/{x}/{y}.png', attribution: '&copy; OpenStreetMap contributors' },
+    { url: 'https://tile.openstreetmap.bzh/br/{z}/{x}/{y}.png', attribution: '&copy; OpenStreetMap contributors' }
+  ];
+
+  let tileLayer = null;
+
+  function addTileLayer(index) {
+    const source = TILE_SOURCES[index];
+    if (!source) {
+      $('#mapBadge').textContent = 'Map tiles blocked on this network';
+      return;
+    }
+
+    let errors = 0;
+    let ok = false;
+
+    if (tileLayer) map.removeLayer(tileLayer);
+    tileLayer = L.tileLayer(source.url, { maxZoom: 18, attribution: source.attribution });
+
+    tileLayer.on('tileload', () => {
+      ok = true;
+      $('#mapBadge').textContent = '2D Route Map';
+    });
+
+    tileLayer.on('tileerror', () => {
+      errors++;
+      // A handful of failures with nothing loading means this host is blocked.
+      if (!ok && errors >= 4) {
+        tileLayer.off();
+        addTileLayer(index + 1);
+      }
+    });
+
+    tileLayer.addTo(map);
   }
 
   function markerIcon(label, isDrop) {
