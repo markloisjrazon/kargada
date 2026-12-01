@@ -16,22 +16,22 @@
 
   const PALETTES = {
     dark: {
-      bg: 0x05060a, fog: 0x05060a,
-      grid: 0x1b3550, gridHot: 0x2d6ea8,
-      route: 0x2de2e6, routeGlow: 0x1b6f87,
-      pickup: 0x39ff88, drop: 0xffb020, truckAccent: 0x2de2e6,
-      body: 0xe9edf2, cargo: 0xf4f7fa, glass: 0x0d1b2a,
-      arrow: 0x7df9ff, text: 0xcfe9ff,
-      hemiSky: 0x24304a, hemiGround: 0x05060a, hemi: 0.8, dir: 1.1, glowOpacity: 0.3
+      bg: 0x08080a, fog: 0x08080a,
+      grid: 0x2a1016, gridHot: 0x5e1a24,
+      route: 0xff1f2d, routeGlow: 0xb00c18,
+      pickup: 0xf4f6f8, drop: 0xff1f2d, truckAccent: 0xff1f2d,
+      body: 0x2b2e36, cargo: 0x363a44, glass: 0x05060a,
+      arrow: 0xffffff, text: 0xf0f2f5,
+      hemiSky: 0x2a2f3a, hemiGround: 0x08080a, hemi: 0.85, dir: 1.25, glowOpacity: 0.34
     },
     light: {
-      bg: 0xeef1f6, fog: 0xeef1f6,
-      grid: 0xb9c6d6, gridHot: 0x7d9ab8,
-      route: 0x0f8ea3, routeGlow: 0x6fc9d8,
-      pickup: 0x129a5a, drop: 0xc8780c, truckAccent: 0x0f8ea3,
-      body: 0xffffff, cargo: 0xf7f9fc, glass: 0x51637a,
-      arrow: 0x0b7c8f, text: 0x203040,
-      hemiSky: 0xffffff, hemiGround: 0xc3cedb, hemi: 1.5, dir: 1.9, glowOpacity: 0.18
+      bg: 0xeceef2, fog: 0xeceef2,
+      grid: 0xc9ccd4, gridHot: 0xd8a2a8,
+      route: 0xc70a18, routeGlow: 0xe8616c,
+      pickup: 0x2b2f38, drop: 0xc70a18, truckAccent: 0xc70a18,
+      body: 0xffffff, cargo: 0xf5f6f9, glass: 0x48505e,
+      arrow: 0xc70a18, text: 0x1a1d24,
+      hemiSky: 0xffffff, hemiGround: 0xc3c7cf, hemi: 1.5, dir: 1.9, glowOpacity: 0.2
     }
   };
 
@@ -89,8 +89,8 @@
     const key = new THREE.DirectionalLight(0xffffff, P.dir);
     key.position.set(-30, 50, 24);
     scene.add(key);
-    const fill = new THREE.PointLight(P.route, 1.2, 160);
-    fill.position.set(0, 26, 0);
+    const fill = new THREE.PointLight(P.route, 2.4, 170);
+    fill.position.set(0, 18, 0);
     scene.add(fill);
 
     // ------------------------------------------------------------- grid --
@@ -317,9 +317,16 @@
         const tangent = curve.getTangentAt(at);
         if (!here || !tangent) return;
         const back = tangent.clone().multiplyScalar(-1);
+        // Sit off to one side so the unit reads in three-quarter view
+        // instead of hiding directly behind its own tail.
+        const right = new THREE.Vector3()
+          .crossVectors(tangent, new THREE.Vector3(0, 1, 0))
+          .normalize()
+          .multiplyScalar(truckLen * 0.75 + 3);
         const pos = here.clone()
-          .add(back.multiplyScalar(truckLen * 1.7 + 7))
-          .add(new THREE.Vector3(0, truckLen * 0.55 + 4.5, 0));
+          .add(back.multiplyScalar(truckLen * 1.35 + 6))
+          .add(right)
+          .add(new THREE.Vector3(0, truckLen * 0.42 + 3.6, 0));
         camera.position.lerp(pos, Math.min(1, dt * 2.2));
 
         // Aim a little further down the route so the road leads the eye.

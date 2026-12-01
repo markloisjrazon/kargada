@@ -33,6 +33,10 @@
   const iconFor = (v) => (window.KARGADA_ICONS && window.KARGADA_ICONS[v.icon]) || '';
 
   // ------------------------------------------------------------ theme --
+  function currentThemeIsLight() {
+    return document.documentElement.getAttribute('data-theme') === 'light';
+  }
+
   function currentTheme() {
     return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
   }
@@ -41,7 +45,7 @@
     document.documentElement.setAttribute('data-theme', name);
     try { localStorage.setItem('kargada-theme', name); } catch (e) {}
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', name === 'light' ? '#f6f4f0' : '#0a0a0c');
+    if (meta) meta.setAttribute('content', name === 'light' ? '#f4f5f7' : '#08080a');
     if (tracker) tracker.setTheme(name);
     if (route3d) route3d.setTheme(name);
     if (map && map.setStyle) {
@@ -71,7 +75,7 @@
   // --------------------------------------------------------------- map --
   let map, markers = [];
   let mapStyleReady = false;
-  const ROUTE_COLOUR = '#2de2e6';
+  const ROUTE_COLOUR = currentThemeIsLight() ? '#c70a18' : '#ff1f2d';
   let route3d = null;       // 3D engine behind the map pane
   let tracker = null;       // 3D engine inside the tracking sheet
   let trackTimer = null;    // tracking animation frame
