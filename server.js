@@ -4,6 +4,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
+const crypto = require('crypto');
 const { URL } = require('url');
 
 const fleet = require('./lib/fleet');
@@ -265,15 +266,27 @@ function serveStatic(req, res, pathname) {
       // Single-page fallback.
       return fs.readFile(path.join(PUBLIC_DIR, 'index.html'), (e2, html) => {
         if (e2) return sendText(res, 404, 'Not found');
-        res.writeHead(200, { 'Content-Type': MIME['.html'] });
+        res.writeHead(200, { 'Content-Type': MIME['.html'], 'Cache-Control': 'no-cache' });
         res.end(html);
       });
     }
 
     const ext = path.extname(filePath).toLowerCase();
+
+    // Content-derived ETag with revalidation: the browser keeps the file but
+    // always checks, so a deploy is visible immediately and an unchanged
+    // asset still costs only a 304. A long max-age here previously left
+    // clients pinned to stale JS after a deploy.
+    const etag = '"' + crypto.createHash('sha1').update(data).digest('base64').slice(0, 20) + '"';
+    if (req.headers['if-none-match'] === etag) {
+      res.writeHead(304, { ETag: etag, 'Cache-Control': 'no-cache' });
+      return res.end();
+    }
+
     const headers = {
       'Content-Type': MIME[ext] || 'application/octet-stream',
-      'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=86400'
+      'Cache-Control': 'no-cache',
+      ETag: etag
     };
 
     // The vendored libraries are large; gzip keeps them cheap to fetch.

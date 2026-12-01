@@ -192,37 +192,6 @@
     wrap.classList.add('mode-3d');
   }
 
-  /** Pushes the current route geometry into the 3D scene. */
-  function syncRoute3D() {
-    if (!route3d || !state.geometry || state.geometry.length < 2) return;
-    const stops = [{ index: 0, kind: 'pickup' }];
-    // Mark each destination at its nearest point on the drawn geometry.
-    const dests = state.destinations.filter(Boolean);
-    dests.forEach((d, i) => {
-      let best = 0;
-      let bestDist = Infinity;
-      state.geometry.forEach((g, gi) => {
-        const dist = (g[0] - d.lat) ** 2 + (g[1] - d.lng) ** 2;
-        if (dist < bestDist) { bestDist = dist; best = gi; }
-      });
-      stops.push({ index: best, kind: 'drop', label: d.label });
-    });
-
-    const vehicle = state.vehicleId
-      ? state.config.fleet.find((v) => v.id === state.vehicleId)
-      : null;
-
-    const avgKph = state.durationMin > 0 ? state.distanceKm / (state.durationMin / 60) : 0;
-    stops[0].label = state.pickup ? state.pickup.label : '';
-    route3d.setRoute(state.geometry, {
-      stops,
-      icon: vehicle ? vehicle.icon : 'closedvan',
-      distanceKm: state.distanceKm,
-      avgKph
-    });
-    route3d.setProgress(0);
-    $('#hudRoute').textContent = state.distanceKm.toFixed(1) + ' km · ' + stops.length + ' nodes';
-  }
 
   /**
    * Tile providers, tried in order.
@@ -389,6 +358,15 @@
   }
 
   // -------------------------------------------------------- route calc --
+  /** Runs a renderer, reporting rather than swallowing any fault. */
+  function safely(what, fn) {
+    try {
+      fn();
+    } catch (err) {
+      console.error('[kargada] ' + what + ' failed:', err);
+    }
+  }
+
   async function refreshRoute() {
     const points = [state.pickup, ...state.destinations].filter(Boolean);
     drawRoute();
@@ -412,12 +390,17 @@
       $('#routeHint').textContent =
         `Route found: ${data.distanceKm.toFixed(2)} km · about ${data.durationMin} min` +
         (data.provider === 'estimate' ? ' (estimated)' : '');
-      drawRoute();
-      syncRoute3D();
-      renderTelemetry();
     } catch (err) {
+      console.error('[kargada] route lookup failed', err);
       $('#routeHint').textContent = 'Could not calculate the route. Please re-select your points.';
+      return;
     }
+
+    // Each renderer is isolated: a fault in the 2D map must not stop the 3D
+    // world or the telemetry panel, and vice versa.
+    safely('2D map', drawRoute);
+    safely('3D route', syncRoute3D);
+    safely('telemetry', renderTelemetry);
 
     await refreshQuote();
     updateGuide();
