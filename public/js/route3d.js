@@ -323,12 +323,60 @@
     }
 
     /* --------------------------------------------------------------------
-       Route ribbon: a flat band on the asphalt with a brighter core and a
-       soft additive bloom, which is how navigation routes read in the
-       reference material.
+       Route ribbon.
+
+       Built as a flat triangle strip rather than a tube: for each sample we
+       step left and right of the tangent in the ground plane, so the band
+       always lies perfectly flat and bends smoothly. A squashed tube — the
+       previous approach — shears into visible facets on every curve.
        ----------------------------------------------------------------- */
-    function buildRibbon(seg) {
-      const band = (width, y, colour, opacity, additive) => {
+    function ribbonGeometry(samples, halfWidth, y) {
+      const pts = curve.getSpacedPoints(samples);
+      const n = pts.length;
+      const position = new Float32Array(n * 2 * 3);
+      const uv = new Float32Array(n * 2 * 2);
+      const index = [];
+      const up = new THREE.Vector3(0, 1, 0);
+      const tan = new THREE.Vector3();
+      const right = new THREE.Vector3();
+
+      for (let i = 0; i < n; i++) {
+        const p = pts[i];
+        const a = pts[Math.max(0, i - 1)];
+        const b = pts[Math.min(n - 1, i + 1)];
+        tan.set(b.x - a.x, 0, b.z - a.z);
+        if (tan.lengthSq() < 1e-9) tan.set(0, 0, 1);
+        tan.normalize();
+        right.crossVectors(tan, up).normalize().multiplyScalar(halfWidth);
+
+        const o = i * 6;
+        position[o]     = p.x + right.x;
+        position[o + 1] = y;
+        position[o + 2] = p.z + right.z;
+        position[o + 3] = p.x - right.x;
+        position[o + 4] = y;
+        position[o + 5] = p.z - right.z;
+
+        const v = i / (n - 1);
+        const q = i * 4;
+        uv[q] = 0; uv[q + 1] = v; uv[q + 2] = 1; uv[q + 3] = v;
+
+        if (i < n - 1) {
+          const k = i * 2;
+          index.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
+        }
+      }
+
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(position, 3));
+      g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+      g.setIndex(index);
+      g.computeVertexNormals();
+      return g;
+    }
+
+    function buildRibbon(samples) {
+      const band = (halfWidth, y, colour, opacity, additive) => {
         const mat = track(new THREE.MeshBasicMaterial({
           color: colour,
           transparent: opacity < 1,
@@ -338,22 +386,19 @@
           side: THREE.DoubleSide,
           toneMapped: false
         }));
-        // A very flat tube makes a ribbon that follows the road's curve.
-        const geo = track(new THREE.TubeGeometry(curve, seg, width, 3, false));
-        geo.scale(1, 0.02, 1);
-        const mesh = new THREE.Mesh(geo, mat);
-        mesh.position.y = y;
+        const mesh = new THREE.Mesh(track(ribbonGeometry(samples, halfWidth, y)), mat);
         track(mesh);
         routeGroup.add(mesh);
-        return mesh;
       };
 
-      band(2.6, 0.04, P.route, 0.16, true);   // outer haze
-      band(1.35, 0.06, P.route, 0.5, true);   // glow
-      band(0.75, 0.085, P.route, 1, false);   // body
-      band(0.26, 0.1, P.routeCore, 1, false); // hot core
+      // Widths scale with the map so a 1,300 km haul is not drawn as a
+      // motorway-wide slab.
+      const w = WORLD * 0.011;
+      band(w * 3.4, 0.035, P.route, 0.12, true);   // outer haze
+      band(w * 1.9, 0.055, P.route, 0.34, true);   // glow
+      band(w * 1.0, 0.08, P.route, 1, false);      // body
+      band(w * 0.34, 0.1, P.routeCore, 1, false);  // hot core
     }
-
 
     /**
      * Distance ticks, kilometre callouts and target rings — the route
@@ -361,12 +406,12 @@
      */
     function instrumentRoute(totalKm, avgKph) {
       const km = totalKm > 0 ? totalKm : routeLength;
-      // Aim for 5–8 callouts whatever the trip length.
       const stepKm = Math.max(5, Math.round(km / 4 / 5) * 5);
       const tickMat = track(new THREE.MeshBasicMaterial({
         color: P.routeCore, transparent: true, opacity: 0.85, toneMapped: false
       }));
-      const tickGeo = track(new THREE.BoxGeometry(0.1, 0.02, 3.4));
+      const tickW = WORLD * 0.06;
+      const tickGeo = track(new THREE.BoxGeometry(0.1, 0.02, tickW));
 
       for (let d = stepKm; d < km - stepKm * 0.4; d += stepKm) {
         const u = d / km;
@@ -389,18 +434,17 @@
         const right = new THREE.Vector3()
           .crossVectors(tan, new THREE.Vector3(0, 1, 0))
           .normalize()
-          .multiplyScalar(4.4);
-        label.position.set(p.x + right.x, 3.2, p.z + right.z);
+          .multiplyScalar(WORLD * 0.08);
+        label.position.set(p.x + right.x, WORLD * 0.06, p.z + right.z);
         track(label);
         routeGroup.add(label);
 
-        // Leader line from the route up to its callout.
         const leadMat = track(new THREE.LineBasicMaterial({
           color: P.route, transparent: true, opacity: 0.5, toneMapped: false
         }));
         const leadGeo = track(new THREE.BufferGeometry().setFromPoints([
           new THREE.Vector3(p.x, 0.12, p.z),
-          new THREE.Vector3(p.x + right.x, 2.8, p.z + right.z)
+          new THREE.Vector3(p.x + right.x, WORLD * 0.05, p.z + right.z)
         ]));
         const lead = new THREE.Line(leadGeo, leadMat);
         track(lead);
@@ -411,28 +455,28 @@
     /** Concentric target rings, as on a plotting console. */
     function targetRings(x, z, colour) {
       const g = new THREE.Group();
-      [3.4, 5.0, 6.8].forEach((r, i) => {
+      const r0 = WORLD * 0.06;
+      [r0, r0 * 1.45, r0 * 2.0].forEach((r, i) => {
         const mat = track(new THREE.MeshBasicMaterial({
           color: colour, transparent: true, opacity: 0.4 - i * 0.1,
           side: THREE.DoubleSide, toneMapped: false
         }));
-        const ring = new THREE.Mesh(track(new THREE.RingGeometry(r, r + 0.07, 72)), mat);
+        const ring = new THREE.Mesh(track(new THREE.RingGeometry(r, r + r * 0.02, 72)), mat);
         ring.rotation.x = -Math.PI / 2;
         ring.position.y = 0.07;
         g.add(ring);
       });
-      // Cross hairs
       const cmat = track(new THREE.MeshBasicMaterial({
         color: colour, transparent: true, opacity: 0.55, toneMapped: false
       }));
-      const cgeo = track(new THREE.BoxGeometry(0.08, 0.02, 2.2));
+      const cgeo = track(new THREE.BoxGeometry(0.08, 0.02, r0 * 0.65));
       [0, Math.PI / 2].forEach((a) => {
         const bar = new THREE.Mesh(cgeo, cmat);
-        bar.position.set(Math.sin(a) * 7.8, 0.08, Math.cos(a) * 7.8);
+        bar.position.set(Math.sin(a) * r0 * 2.3, 0.08, Math.cos(a) * r0 * 2.3);
         bar.rotation.y = a;
         g.add(bar);
         const bar2 = bar.clone();
-        bar2.position.set(-Math.sin(a) * 7.8, 0.08, -Math.cos(a) * 7.8);
+        bar2.position.set(-Math.sin(a) * r0 * 2.3, 0.08, -Math.cos(a) * r0 * 2.3);
         g.add(bar2);
       });
       g.position.set(x, 0, z);
@@ -456,7 +500,7 @@
       const samples = curve.getSpacedPoints(Math.min(260, Math.max(60, Math.round(routeLength))));
 
       buildCity(samples);
-      buildRibbon(seg);
+      buildRibbon(Math.min(900, Math.max(160, pts.length * 3)));
       instrumentRoute((meta && meta.distanceKm) || 0, (meta && meta.avgKph) || 0);
 
       // --- direction chevrons -------------------------------------------
@@ -554,6 +598,12 @@
         truckLen = built.length * s;
         routeGroup.add(truck);
       }
+
+      // Frame on the route's actual extent rather than a fixed distance.
+      let radius = 1;
+      pts.forEach((p) => { radius = Math.max(radius, Math.hypot(p.x, p.z)); });
+      orbitDist = Math.max(26, radius * 2.15);
+      orbitHeight = orbitDist * 0.78;
 
       sun.target.position.set(0, 0, 0);
       setProgress(progress);
