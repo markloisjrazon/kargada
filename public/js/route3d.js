@@ -74,6 +74,57 @@
     return tex;
   }
 
+
+  /** Canvas-texture sprite used for in-world telemetry labels. */
+  function makeLabel(THREE, text, colour, sub) {
+    const pad = 12, fs = 40, subFs = 24;
+    const c = document.createElement('canvas');
+    const g = c.getContext('2d');
+    g.font = `600 ${fs}px "Oswald", system-ui, sans-serif`;
+    const w = Math.ceil(g.measureText(text).width);
+    let sw = 0;
+    if (sub) {
+      g.font = `500 ${subFs}px "Oswald", system-ui, sans-serif`;
+      sw = Math.ceil(g.measureText(sub).width);
+    }
+    c.width = Math.max(w, sw) + pad * 2 + 8;
+    c.height = fs + (sub ? subFs + 6 : 0) + pad * 2;
+
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = 'rgba(6,12,18,0.82)';
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.strokeStyle = colour;
+    ctx.lineWidth = 3;
+    ctx.globalAlpha = 0.9;
+    // Corner ticks rather than a full border.
+    const t = 14;
+    ctx.beginPath();
+    ctx.moveTo(1, t); ctx.lineTo(1, 1); ctx.lineTo(t, 1);
+    ctx.moveTo(c.width - t, c.height - 1); ctx.lineTo(c.width - 1, c.height - 1);
+    ctx.lineTo(c.width - 1, c.height - t);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+
+    ctx.fillStyle = colour;
+    ctx.font = `600 ${fs}px "Oswald", system-ui, sans-serif`;
+    ctx.textBaseline = 'top';
+    ctx.fillText(text, pad + 4, pad - 2);
+    if (sub) {
+      ctx.fillStyle = 'rgba(220,236,248,0.72)';
+      ctx.font = `500 ${subFs}px "Oswald", system-ui, sans-serif`;
+      ctx.fillText(sub, pad + 4, pad + fs + 2);
+    }
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const spr = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: tex, transparent: true, depthTest: false, depthWrite: false, toneMapped: false
+    }));
+    spr.scale.set(c.width / 40, c.height / 40, 1);
+    spr.userData.ratio = c.height / c.width;
+    return spr;
+  }
+
   function create(canvas, options) {
     const opts = options || {};
     if (typeof global.THREE === 'undefined') return null;
@@ -303,6 +354,92 @@
       band(0.26, 0.1, P.routeCore, 1, false); // hot core
     }
 
+
+    /**
+     * Distance ticks, kilometre callouts and target rings — the route
+     * reads as an instrumented track rather than a plain line.
+     */
+    function instrumentRoute(totalKm, avgKph) {
+      const km = totalKm > 0 ? totalKm : routeLength;
+      // Aim for 5–8 callouts whatever the trip length.
+      const stepKm = Math.max(5, Math.round(km / 4 / 5) * 5);
+      const tickMat = track(new THREE.MeshBasicMaterial({
+        color: P.routeCore, transparent: true, opacity: 0.85, toneMapped: false
+      }));
+      const tickGeo = track(new THREE.BoxGeometry(0.1, 0.02, 3.4));
+
+      for (let d = stepKm; d < km - stepKm * 0.4; d += stepKm) {
+        const u = d / km;
+        const p = curve.getPointAt(u);
+        const tan = curve.getTangentAt(u);
+        if (!p || !tan) continue;
+
+        const tick = new THREE.Mesh(tickGeo, tickMat);
+        tick.position.set(p.x, 0.12, p.z);
+        tick.lookAt(p.x + tan.x, 0.12, p.z + tan.z);
+        track(tick);
+        routeGroup.add(tick);
+
+        const label = makeLabel(
+          THREE,
+          d.toFixed(0) + ' KM',
+          '#' + new THREE.Color(P.route).getHexString(),
+          avgKph ? Math.round((d / Math.max(avgKph, 1)) * 60) + ' MIN' : null
+        );
+        const right = new THREE.Vector3()
+          .crossVectors(tan, new THREE.Vector3(0, 1, 0))
+          .normalize()
+          .multiplyScalar(4.4);
+        label.position.set(p.x + right.x, 3.2, p.z + right.z);
+        track(label);
+        routeGroup.add(label);
+
+        // Leader line from the route up to its callout.
+        const leadMat = track(new THREE.LineBasicMaterial({
+          color: P.route, transparent: true, opacity: 0.5, toneMapped: false
+        }));
+        const leadGeo = track(new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(p.x, 0.12, p.z),
+          new THREE.Vector3(p.x + right.x, 2.8, p.z + right.z)
+        ]));
+        const lead = new THREE.Line(leadGeo, leadMat);
+        track(lead);
+        routeGroup.add(lead);
+      }
+    }
+
+    /** Concentric target rings, as on a plotting console. */
+    function targetRings(x, z, colour) {
+      const g = new THREE.Group();
+      [3.4, 5.0, 6.8].forEach((r, i) => {
+        const mat = track(new THREE.MeshBasicMaterial({
+          color: colour, transparent: true, opacity: 0.4 - i * 0.1,
+          side: THREE.DoubleSide, toneMapped: false
+        }));
+        const ring = new THREE.Mesh(track(new THREE.RingGeometry(r, r + 0.07, 72)), mat);
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.y = 0.07;
+        g.add(ring);
+      });
+      // Cross hairs
+      const cmat = track(new THREE.MeshBasicMaterial({
+        color: colour, transparent: true, opacity: 0.55, toneMapped: false
+      }));
+      const cgeo = track(new THREE.BoxGeometry(0.08, 0.02, 2.2));
+      [0, Math.PI / 2].forEach((a) => {
+        const bar = new THREE.Mesh(cgeo, cmat);
+        bar.position.set(Math.sin(a) * 7.8, 0.08, Math.cos(a) * 7.8);
+        bar.rotation.y = a;
+        g.add(bar);
+        const bar2 = bar.clone();
+        bar2.position.set(-Math.sin(a) * 7.8, 0.08, -Math.cos(a) * 7.8);
+        g.add(bar2);
+      });
+      g.position.set(x, 0, z);
+      track(g);
+      return g;
+    }
+
     /**
      * @param {Array<[number,number]>} latlngs  ordered route geometry
      * @param {object} meta  { stops:[{index,kind,label}], icon }
@@ -320,6 +457,7 @@
 
       buildCity(samples);
       buildRibbon(seg);
+      instrumentRoute((meta && meta.distanceKm) || 0, (meta && meta.avgKph) || 0);
 
       // --- direction chevrons -------------------------------------------
       const arrowGeo = track(new THREE.ConeGeometry(0.3, 0.82, 3));
@@ -381,6 +519,21 @@
         stem.position.y = 2.0;
         stem.rotation.x = Math.PI;
         node.add(stem);
+
+        node.add(targetRings(0, 0, colour));
+
+        // Waypoint callout: name and leg distance.
+        if (stop.label) {
+          const tag = makeLabel(
+            THREE,
+            stop.kind === 'pickup' ? 'ORIGIN' : 'DESTINATION',
+            '#' + new THREE.Color(colour).getHexString(),
+            stop.label
+          );
+          tag.position.set(0, 7.4, 0);
+          track(tag);
+          node.add(tag);
+        }
 
         routeGroup.add(node);
         beacons.push({ node, halo });

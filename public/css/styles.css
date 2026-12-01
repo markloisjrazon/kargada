@@ -1042,3 +1042,56 @@ body::after {
   .showcase-section.flip .showcase-copy { order: 0; }
   .showcase-title { font-size: 25px; }
 }
+
+/* ===================================================================
+   ROUTE TELEMETRY PANEL
+   =================================================================== */
+.telemetry {
+  position: absolute; z-index: 600; right: 14px; top: 56px;
+  width: 268px; max-height: calc(100% - 110px); overflow-y: auto;
+  padding: 14px 15px;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  backdrop-filter: blur(16px) saturate(130%);
+  border: 1px solid var(--line-strong);
+  clip-path: polygon(12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 12px);
+}
+.telemetry[hidden] { display: none; }
+.telemetry-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; padding-bottom: 10px; margin-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.telemetry-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--line); }
+.tel-cell { background: var(--surface-2); padding: 9px 10px; }
+.tel-cell.full { grid-column: 1 / -1; }
+.tel-k {
+  display: block; font-family: var(--font-display); font-size: 8.5px;
+  letter-spacing: .2em; text-transform: uppercase; color: var(--muted); font-weight: 500;
+}
+.tel-v {
+  display: block; margin-top: 4px; font-family: var(--font-display);
+  font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.1;
+}
+.tel-v small { font-size: 10px; color: var(--muted); margin-left: 3px; }
+.tel-v.accent { color: var(--accent); }
+
+.telemetry-legs { margin-top: 12px; }
+.tel-leg {
+  display: grid; grid-template-columns: 16px 1fr auto; gap: 9px; align-items: start;
+  padding: 9px 0; border-bottom: 1px dashed var(--line);
+  font-size: 11.5px;
+}
+.tel-leg:last-child { border-bottom: 0; }
+.tel-node {
+  width: 14px; height: 14px; border-radius: 50%; display: grid; place-items: center;
+  font-size: 7.5px; font-weight: 700; color: var(--accent-ink); background: var(--accent);
+}
+.tel-node.drop { background: var(--ink-2); color: var(--surface); }
+.tel-leg .lbl { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; }
+.tel-leg .lbl small { display: block; color: var(--muted); font-size: 10px; margin-top: 2px; }
+.tel-leg .km {
+  font-family: var(--font-display); font-weight: 600; font-size: 12.5px;
+  white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 1200px) { .telemetry { display: none; } }

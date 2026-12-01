@@ -165,7 +165,14 @@
       ? state.config.fleet.find((v) => v.id === state.vehicleId)
       : null;
 
-    route3d.setRoute(state.geometry, { stops, icon: vehicle ? vehicle.icon : 'closedvan' });
+    const avgKph = state.durationMin > 0 ? state.distanceKm / (state.durationMin / 60) : 0;
+    stops[0].label = state.pickup ? state.pickup.label : '';
+    route3d.setRoute(state.geometry, {
+      stops,
+      icon: vehicle ? vehicle.icon : 'closedvan',
+      distanceKm: state.distanceKm,
+      avgKph
+    });
     route3d.setProgress(0);
     $('#hudRoute').textContent = state.distanceKm.toFixed(1) + ' km · ' + stops.length + ' nodes';
   }
@@ -205,7 +212,14 @@
       ? state.config.fleet.find((v) => v.id === state.vehicleId)
       : null;
 
-    route3d.setRoute(state.geometry, { stops, icon: vehicle ? vehicle.icon : 'closedvan' });
+    const avgKph = state.durationMin > 0 ? state.distanceKm / (state.durationMin / 60) : 0;
+    stops[0].label = state.pickup ? state.pickup.label : '';
+    route3d.setRoute(state.geometry, {
+      stops,
+      icon: vehicle ? vehicle.icon : 'closedvan',
+      distanceKm: state.distanceKm,
+      avgKph
+    });
     route3d.setProgress(0);
     $('#hudRoute').textContent = state.distanceKm.toFixed(1) + ' km · ' + stops.length + ' nodes';
   }
@@ -394,11 +408,13 @@
       state.distanceKm = data.distanceKm;
       state.durationMin = data.durationMin;
       state.geometry = data.geometry;
+      state.routeProvider = data.provider;
       $('#routeHint').textContent =
         `Route found: ${data.distanceKm.toFixed(2)} km · about ${data.durationMin} min` +
         (data.provider === 'estimate' ? ' (estimated)' : '');
       drawRoute();
       syncRoute3D();
+      renderTelemetry();
     } catch (err) {
       $('#routeHint').textContent = 'Could not calculate the route. Please re-select your points.';
     }
@@ -523,6 +539,7 @@
         closeSheet($('#vehicleSheet'));
         syncRoute3D();
         await refreshQuote();
+        renderTelemetry();
         updateGuide();
       });
     });
@@ -903,6 +920,139 @@
         toast(err.message, true);
       }
     });
+  }
+
+  // -------------------------------------------------------- telemetry --
+  /** Great-circle distance in km between two [lat,lng] pairs. */
+  function haversineKm(a, b) {
+    const R = 6371, toRad = (d) => (d * Math.PI) / 180;
+    const dLat = toRad(b[0] - a[0]), dLng = toRad(b[1] - a[1]);
+    const h = Math.sin(dLat / 2) ** 2 +
+      Math.cos(toRad(a[0])) * Math.cos(toRad(b[0])) * Math.sin(dLng / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(h));
+  }
+
+  function bearing(a, b) {
+    const toRad = (d) => (d * Math.PI) / 180;
+    const y = Math.sin(toRad(b[1] - a[1])) * Math.cos(toRad(b[0]));
+    const x = Math.cos(toRad(a[0])) * Math.sin(toRad(b[0])) -
+      Math.sin(toRad(a[0])) * Math.cos(toRad(b[0])) * Math.cos(toRad(b[1] - a[1]));
+    return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+  }
+
+  const COMPASS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE',
+                   'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
+
+  /**
+   * Splits the drawn geometry at each waypoint to give per-leg distances,
+   * then derives the figures a dispatcher actually needs.
+   */
+  function routeTelemetry() {
+    const geo = state.geometry || [];
+    const dests = state.destinations.filter(Boolean);
+    if (!state.pickup || !dests.length || geo.length < 2) return null;
+
+    // Index of the geometry vertex nearest each waypoint.
+    const nearest = (pt) => {
+      let bi = 0, bd = Infinity;
+      geo.forEach((g, i) => {
+        const d = (g[0] - pt.lat) ** 2 + (g[1] - pt.lng) ** 2;
+        if (d < bd) { bd = d; bi = i; }
+      });
+      return bi;
+    };
+
+    // Cumulative geometric length, used to apportion the routed distance.
+    const cum = [0];
+    for (let i = 1; i < geo.length; i++) cum.push(cum[i - 1] + haversineKm(geo[i - 1], geo[i]));
+    const geoTotal = cum[cum.length - 1] || 1;
+    const scale = state.distanceKm / geoTotal;   // keep legs summing to the routed total
+
+    const marks = [0].concat(dests.map((d) => nearest(d)));
+    const legs = [];
+    for (let i = 1; i < marks.length; i++) {
+      const from = marks[i - 1], to = Math.max(marks[i], from);
+      legs.push({
+        label: dests[i - 1].label,
+        km: Math.max(0, (cum[to] - cum[from]) * scale)
+      });
+    }
+
+    const durationMin = state.durationMin || 0;
+    const avgKph = durationMin > 0 ? (state.distanceKm / (durationMin / 60)) : 0;
+    const last = dests[dests.length - 1];
+    const brg = bearing([state.pickup.lat, state.pickup.lng], [last.lat, last.lng]);
+    const eta = new Date(Date.now() + durationMin * 60000);
+
+    return {
+      distanceKm: state.distanceKm,
+      durationMin,
+      avgKph,
+      bearing: brg,
+      compass: COMPASS[Math.round(brg / 22.5) % 16],
+      legs,
+      stops: dests.length,
+      eta,
+      vertices: geo.length
+    };
+  }
+
+  /** Paints the telemetry panel beside the map. */
+  function renderTelemetry() {
+    const t = routeTelemetry();
+    const panel = $('#telemetry');
+    if (!t) { panel.hidden = true; return; }
+    panel.hidden = false;
+
+    const q = state.quote;
+    const v = q ? q.vehicle : null;
+    const fmt = (n, d) => Number(n).toFixed(d === undefined ? 1 : d);
+    const hhmm = t.eta.toLocaleTimeString('en-PH', { hour: '2-digit', minute: '2-digit' });
+
+    const cells = [
+      ['Total distance', fmt(t.distanceKm, 2), 'km', true],
+      ['Transit time', String(t.durationMin), 'min'],
+      ['Average speed', fmt(t.avgKph, 0), 'km/h'],
+      ['Heading', fmt(t.bearing, 0) + '°', t.compass],
+      ['Waypoints', String(t.stops + 1), 'nodes'],
+      ['Arrival', hhmm, 'ETA']
+    ];
+
+    if (v) {
+      cells.push(['Unit', v.name, '', false, true]);
+      cells.push(['Rate', '₱' + v.perKm, '/km beyond ' + v.baseKm + ' km', false, true]);
+      cells.push(['Chargeable', fmt(q.chargeableKm, 1), 'km']);
+      cells.push(['Payload', v.capacityKg.toLocaleString(), 'kg max']);
+    }
+
+    $('#telSource').textContent = state.routeProvider === 'osrm' ? 'OSRM' : 'ESTIMATE';
+
+    $('#telGrid').innerHTML = cells
+      .map(
+        ([k, val, unit, accent, full]) => `
+      <div class="tel-cell${full ? ' full' : ''}">
+        <span class="tel-k">${k}</span>
+        <span class="tel-v${accent ? ' accent' : ''}">${val}${unit ? `<small>${unit}</small>` : ''}</span>
+      </div>`
+      )
+      .join('');
+
+    $('#telLegs').innerHTML = `
+      <div class="tel-leg">
+        <span class="tel-node">P</span>
+        <span class="lbl">Origin<small>${state.pickup.label}</small></span>
+        <span class="km">0.0</span>
+      </div>` +
+      t.legs
+        .map(
+          (leg, i) => `
+      <div class="tel-leg">
+        <span class="tel-node drop">${i + 1}</span>
+        <span class="lbl">Leg ${i + 1}<small>${leg.label}</small></span>
+        <span class="km">${fmt(leg.km, 1)}</span>
+      </div>`
+        )
+        .join('');
   }
 
   // --------------------------------------------------------- dashboard --
