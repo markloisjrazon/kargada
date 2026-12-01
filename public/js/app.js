@@ -1241,6 +1241,9 @@
     renderServices();
     renderDriverPrefs();
     renderFleetPage();
+    if (window.KargadaShowcase) {
+      window.KargadaShowcase.render($('#showcaseBody'), state.config.fleet);
+    }
     renderBreakdown();
     wireUI();
     updateGuide();
