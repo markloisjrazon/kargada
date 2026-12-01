@@ -3,6 +3,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const zlib = require('zlib');
 const { URL } = require('url');
 
 const fleet = require('./lib/fleet');
@@ -93,6 +94,21 @@ async function fetchWithTimeout(url, options = {}) {
 function apiConfig(res) {
   sendJson(res, 200, {
     app: { name: 'KARGADA', tagline: 'Freight, quoted in seconds.', currency: 'PHP' },
+    map: {
+      // OpenStreetMap's own tile servers are volunteer-run and reject
+      // application traffic, so the default is CARTO's dark basemap.
+      // Point TILE_URL at a keyed provider (MapTiler, Stadia, Mapbox) as
+      // traffic grows.
+      tileUrl:
+        process.env.TILE_URL ||
+        'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
+      attribution:
+        process.env.TILE_ATTRIBUTION ||
+        '&copy; OpenStreetMap contributors &copy; CARTO',
+      subdomains: process.env.TILE_SUBDOMAINS || 'abcd',
+      dark: process.env.TILE_DARK ? process.env.TILE_DARK === 'true' : true,
+      maxZoom: Number(process.env.TILE_MAX_ZOOM) || 19
+    },
     fleet: fleet.FLEET,
     services: fleet.SERVICES,
     driverPreferences: fleet.DRIVER_PREFERENCES,
@@ -239,6 +255,8 @@ function apiCreateBooking(res, body) {
 
 // ------------------------------------------------------------ static files --
 
+const COMPRESSIBLE = new Set(['.html', '.css', '.js', '.json', '.svg', '.webmanifest']);
+
 function serveStatic(req, res, pathname) {
   let rel = pathname === '/' ? '/index.html' : pathname;
   rel = decodeURIComponent(rel);
@@ -257,11 +275,29 @@ function serveStatic(req, res, pathname) {
         res.end(html);
       });
     }
+
     const ext = path.extname(filePath).toLowerCase();
-    res.writeHead(200, {
+    const headers = {
       'Content-Type': MIME[ext] || 'application/octet-stream',
-      'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=3600'
-    });
+      'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=86400'
+    };
+
+    // The vendored libraries are large; gzip keeps them cheap to fetch.
+    const accepts = String(req.headers['accept-encoding'] || '');
+    if (COMPRESSIBLE.has(ext) && /\bgzip\b/.test(accepts) && data.length > 1024) {
+      return zlib.gzip(data, (gzErr, gzipped) => {
+        if (gzErr) {
+          res.writeHead(200, headers);
+          return res.end(data);
+        }
+        headers['Content-Encoding'] = 'gzip';
+        headers['Vary'] = 'Accept-Encoding';
+        res.writeHead(200, headers);
+        res.end(gzipped);
+      });
+    }
+
+    res.writeHead(200, headers);
     res.end(data);
   });
 }

@@ -30,11 +30,20 @@
   const peso = (n) =>
     '₱' + Number(n || 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-  const VEHICLE_EMOJI = {
-    sedan: '🚗', suv: '🚙', van: '🚐', pickup: '🛻', l300: '🚐',
-    closedvan: '🚚', opentruck: '🛻', fwd: '🚛', wingvan: '🚛'
-  };
-  const emojiFor = (v) => VEHICLE_EMOJI[v.icon] || '🚚';
+  const iconFor = (v) => (window.KARGADA_ICONS && window.KARGADA_ICONS[v.icon]) || '';
+
+  // ------------------------------------------------------------ theme --
+  function currentTheme() {
+    return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+  }
+
+  function setTheme(name) {
+    document.documentElement.setAttribute('data-theme', name);
+    try { localStorage.setItem('kargada-theme', name); } catch (e) {}
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', name === 'light' ? '#f6f4f0' : '#0a0a0c');
+    if (tracker) tracker.setTheme(name);
+  }
 
   function toast(message, isError) {
     const el = $('#toast');
@@ -56,6 +65,10 @@
 
   // --------------------------------------------------------------- map --
   let map, routeLine, markers = [];
+  let tracker = null;       // three.js scene controller
+  let trackTimer = null;    // tracking animation frame
+  let liveMarker = null;    // moving vehicle marker on the 2D map
+  let lastBooking = null;
 
   function initMap() {
     if (typeof L === 'undefined') {
@@ -79,44 +92,102 @@
     window.addEventListener('resize', () => map.invalidateSize());
   }
 
-  // Some networks and content blockers filter individual tile hosts, so fall
-  // through a list of mirrors before giving up.
-  const TILE_SOURCES = [
-    { url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', attribution: '&copy; OpenStreetMap contributors' },
-    { url: 'https://tile.openstreetmap.de/{z}/{x}/{y}.png', attribution: '&copy; OpenStreetMap contributors' },
-    { url: 'https://tile.openstreetmap.bzh/br/{z}/{x}/{y}.png', attribution: '&copy; OpenStreetMap contributors' }
-  ];
+  /**
+   * Tile providers, tried in order.
+   *
+   * OpenStreetMap's own servers are deliberately not used: they are
+   * volunteer-run, their usage policy forbids application traffic, and they
+   * answer blocked requests with a *successful* "Access blocked" image rather
+   * than an HTTP error — which no error handler can detect. The default
+   * provider comes from the server so it can be repointed with TILE_URL
+   * without a code change.
+   */
+  function tileSources() {
+    const configured = state.config && state.config.map;
+    const list = [];
+    if (configured && configured.tileUrl) {
+      list.push({
+        url: configured.tileUrl,
+        attribution: configured.attribution,
+        subdomains: configured.subdomains || 'abc',
+        maxZoom: configured.maxZoom || 19,
+        dark: configured.dark !== false
+      });
+    }
+    const carto = 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png';
+    if (!list.some((s) => s.url === carto)) {
+      list.push({
+        url: carto,
+        attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
+        subdomains: 'abcd',
+        maxZoom: 19,
+        dark: true
+      });
+    }
+    list.push({
+      url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+      attribution: '&copy; Esri',
+      subdomains: 'abc',
+      maxZoom: 16,
+      dark: true
+    });
+    return list;
+  }
 
   let tileLayer = null;
+  let tileIndex = 0;
+  let tileErrors = 0;
+  let tileOk = false;
 
+  /**
+   * A single tile layer is created once and then re-pointed at the next
+   * provider. Adding and removing grid layers mid zoom-animation leaves the
+   * removed layer subscribed to the in-flight event, which throws.
+   */
   function addTileLayer(index) {
-    const source = TILE_SOURCES[index];
+    const sources = tileSources();
+    const source = sources[index];
     if (!source) {
-      $('#mapBadge').textContent = 'Map tiles blocked on this network';
+      $('#mapBadge').textContent = 'Map tiles unavailable';
       return;
     }
 
-    let errors = 0;
-    let ok = false;
+    tileIndex = index;
+    tileErrors = 0;
+    tileOk = false;
 
-    if (tileLayer) map.removeLayer(tileLayer);
-    tileLayer = L.tileLayer(source.url, { maxZoom: 18, attribution: source.attribution });
+    // A dark basemap needs no colour correction; a light one is inverted.
+    document.getElementById('map').classList.toggle('invert-tiles', !source.dark);
 
-    tileLayer.on('tileload', () => {
-      ok = true;
-      $('#mapBadge').textContent = '2D Route Map';
-    });
+    if (!tileLayer) {
+      tileLayer = L.tileLayer(source.url, {
+        maxZoom: source.maxZoom,
+        subdomains: source.subdomains,
+        attribution: source.attribution,
+        crossOrigin: true
+      });
 
-    tileLayer.on('tileerror', () => {
-      errors++;
-      // A handful of failures with nothing loading means this host is blocked.
-      if (!ok && errors >= 4) {
-        tileLayer.off();
-        addTileLayer(index + 1);
-      }
-    });
+      tileLayer.on('tileload', () => {
+        tileOk = true;
+        $('#mapBadge').textContent = 'Route Map';
+      });
 
-    tileLayer.addTo(map);
+      tileLayer.on('tileerror', () => {
+        tileErrors++;
+        if (!tileOk && tileErrors >= 4) {
+          tileErrors = 0;
+          addTileLayer(tileIndex + 1);
+        }
+      });
+
+      tileLayer.addTo(map);
+      return;
+    }
+
+    tileLayer.options.subdomains = source.subdomains;
+    tileLayer.options.maxZoom = source.maxZoom;
+    tileLayer.options.attribution = source.attribution;
+    tileLayer.setUrl(source.url);
   }
 
   function markerIcon(label, isDrop) {
@@ -371,7 +442,7 @@
         const est = estimateFor(v);
         return `
         <button class="veh-card${v.id === state.vehicleId ? ' selected' : ''}" data-id="${v.id}">
-          <span class="veh-icon">${emojiFor(v)}</span>
+          ${iconFor(v)}
           <span class="veh-meta">
             <span class="veh-name">${v.name}</span>
             <span class="veh-sub">${v.capacityKg.toLocaleString()} kg · ${v.dimensions}</span>
@@ -388,7 +459,7 @@
       card.addEventListener('click', async () => {
         state.vehicleId = card.dataset.id;
         const v = state.config.fleet.find((x) => x.id === state.vehicleId);
-        $('#vehIcon').textContent = emojiFor(v);
+        $('#vehIcon').innerHTML = iconFor(v);
         $('#vehName').textContent = v.name;
         $('#vehSub').textContent = `${v.capacityKg.toLocaleString()} kg · ${v.dimensions}`;
         closeSheet($('#vehicleSheet'));
@@ -591,6 +662,7 @@
         <p class="muted" style="margin-top:14px">We are matching you with a driver now. You will receive an SMS once a
         driver accepts. Your invoice is ready to print or save as PDF.</p>`;
       $('#invoiceLink').href = '/invoice/' + booking.id;
+      lastBooking = booking;
       closeSheet($('#quoteSheet'));
       openSheet($('#confirmSheet'));
       toast('Booking ' + booking.id + ' confirmed.');
@@ -600,6 +672,108 @@
     } finally {
       $('#nextBtn').disabled = false;
     }
+  }
+
+  // ---------------------------------------------------- live tracking --
+  /**
+   * Opens the 3D tracking view for a booking and plays the journey through
+   * at an accelerated rate, keeping the 2D map marker in step.
+   */
+  function openTracking(booking) {
+    const q = booking.quote;
+    const vehicle = state.config.fleet.find((v) => v.id === q.vehicle.id);
+
+    $('#trackRef').textContent = booking.id;
+    $('#trackVehicle').textContent = q.vehicle.name;
+    $('#trackFrom').textContent = booking.pickup.label;
+    $('#trackTo').textContent = booking.destinations[booking.destinations.length - 1].label;
+    $('#trackInvoice').href = '/invoice/' + booking.id;
+    $('#trackRemaining').textContent = q.distanceKm.toFixed(2) + ' km';
+    $('#trackCovered').textContent = '0.00 km';
+
+    openSheet($('#trackSheet'));
+
+    if (tracker) { tracker.dispose(); tracker = null; }
+
+    const canvas = $('#truckCanvas');
+    tracker = window.KargadaTruck3D
+      ? window.KargadaTruck3D.create(canvas, { icon: vehicle ? vehicle.icon : 'closedvan', theme: currentTheme() })
+      : null;
+
+    $('#trackFallback').hidden = !!tracker;
+    canvas.style.display = tracker ? 'block' : 'none';
+
+    // Replay the trip over ~2 minutes regardless of its real duration.
+    const REPLAY_MS = 120000;
+    const started = performance.now();
+    if (trackTimer) cancelAnimationFrame(trackTimer);
+
+    const phases = [
+      [0.00, 'Driver assigned'],
+      [0.04, 'Heading to pickup'],
+      [0.12, 'Loading cargo'],
+      [0.20, 'En route'],
+      [0.88, 'Approaching drop-off'],
+      [0.97, 'Unloading'],
+      [1.00, 'Delivered']
+    ];
+
+    function tick(now) {
+      const t = Math.min(1, (now - started) / REPLAY_MS);
+
+      // The truck idles while loading and unloading.
+      const moving = t > 0.16 && t < 0.92;
+      if (tracker) tracker.setSpeed(moving ? 1 : t >= 1 ? 0 : 0.08);
+
+      const covered = q.distanceKm * t;
+      $('#trackBar').style.width = (t * 100).toFixed(1) + '%';
+      $('#trackCovered').textContent = covered.toFixed(2) + ' km';
+      $('#trackRemaining').textContent = Math.max(0, q.distanceKm - covered).toFixed(2) + ' km';
+
+      const minsLeft = Math.round(q.durationMin * (1 - t));
+      $('#trackEta').textContent = t >= 1 ? 'Delivered' : minsLeft + ' min';
+
+      let label = phases[0][1];
+      for (const [at, text] of phases) if (t >= at) label = text;
+      $('#trackStatus').textContent = label;
+
+      moveRouteMarker(t);
+
+      if (t < 1) trackTimer = requestAnimationFrame(tick);
+    }
+    trackTimer = requestAnimationFrame(tick);
+  }
+
+  /** Slides a marker along the drawn route geometry at fraction t. */
+  function moveRouteMarker(t) {
+    if (!map || !state.geometry || state.geometry.length < 2) return;
+    const pts = state.geometry;
+    const pos = Math.min(pts.length - 1, Math.max(0, t * (pts.length - 1)));
+    const i = Math.floor(pos);
+    const f = pos - i;
+    const a = pts[i];
+    const b = pts[Math.min(pts.length - 1, i + 1)];
+    const latlng = [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+
+    if (!liveMarker) {
+      liveMarker = L.marker(latlng, {
+        icon: L.divIcon({
+          className: '',
+          html: '<div class="map-marker live">▲</div>',
+          iconSize: [28, 28],
+          iconAnchor: [14, 14]
+        }),
+        zIndexOffset: 1000
+      }).addTo(map);
+    } else {
+      liveMarker.setLatLng(latlng);
+    }
+  }
+
+  function closeTracking() {
+    if (trackTimer) { cancelAnimationFrame(trackTimer); trackTimer = null; }
+    if (tracker) { tracker.dispose(); tracker = null; }
+    if (liveMarker && map) { map.removeLayer(liveMarker); liveMarker = null; }
   }
 
   // ------------------------------------------------------- recommender --
@@ -638,7 +812,7 @@
         const est = estimateFor(v);
         $('#recResult').innerHTML = `
           <div class="rec-card">
-            <h4>${emojiFor(v)} ${v.name}</h4>
+            <div class="rec-head">${iconFor(v)}<h4>${v.name}</h4></div>
             <p>${rec.reason}</p>
             ${est ? `<p><b style="color:var(--accent);font-size:18px">${peso(est)}</b> estimated for your current route</p>` : ''}
             <button class="btn primary full" id="useRec">Use this vehicle</button>
@@ -648,7 +822,7 @@
             : ''}`;
         $('#useRec').addEventListener('click', async () => {
           state.vehicleId = v.id;
-          $('#vehIcon').textContent = emojiFor(v);
+          $('#vehIcon').innerHTML = iconFor(v);
           $('#vehName').textContent = v.name;
           $('#vehSub').textContent = `${v.capacityKg.toLocaleString()} kg · ${v.dimensions}`;
           closeSheet($('#recommendSheet'));
@@ -669,7 +843,7 @@
         (v) => `
       <div class="fleet-card">
         <div class="fleet-head">
-          <span class="veh-icon">${emojiFor(v)}</span>
+          ${iconFor(v)}
           <div>
             <div class="fleet-name">${v.name}</div>
             <div class="fleet-cap">${v.capacityKg.toLocaleString()} kg · ${v.dimensions}</div>
@@ -709,9 +883,17 @@
           </div>
           <div class="booking-total">${peso(b.quote.total)}</div>
           <a class="btn secondary" href="/invoice/${b.id}" target="_blank" rel="noopener">Invoice</a>
+          <button class="btn primary" data-track="${b.id}">Track</button>
         </div>`
         )
         .join('');
+
+      list.querySelectorAll('[data-track]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const booking = data.bookings.find((b) => b.id === btn.dataset.track);
+          if (booking) openTracking(booking);
+        });
+      });
     } catch (err) {
       /* non-fatal */
     }
@@ -719,7 +901,10 @@
 
   // ------------------------------------------------------------ sheets --
   const openSheet = (el) => el.classList.add('open');
-  const closeSheet = (el) => el.classList.remove('open');
+  const closeSheet = (el) => {
+    el.classList.remove('open');
+    if (el.id === 'trackSheet') closeTracking();
+  };
 
   function wireSheets() {
     $$('.sheet-backdrop').forEach((bd) => {
@@ -832,6 +1017,16 @@
         if (link.dataset.view === 'book' && map) setTimeout(() => map.invalidateSize(), 60);
       })
     );
+
+    $('#themeToggle').addEventListener('click', () => {
+      setTheme(currentTheme() === 'light' ? 'dark' : 'light');
+    });
+
+    $('#trackBtn').addEventListener('click', () => {
+      if (!lastBooking) return;
+      closeSheet($('#confirmSheet'));
+      openTracking(lastBooking);
+    });
 
     $('#guideToggle').addEventListener('click', () => {
       const g = $('#guide');
