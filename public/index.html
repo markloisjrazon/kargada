@@ -17,7 +17,7 @@
     } catch (e) {}
   })();
 </script>
-<link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="/vendor/maplibre/maplibre-gl.css">
 <link rel="stylesheet" href="/css/styles.css">
 </head>
 <body>
@@ -175,7 +175,18 @@
 
     <section class="map-wrap">
       <div id="map"></div>
+      <canvas id="routeCanvas" class="route-canvas"></canvas>
+
+      <div class="map-switch">
+        <button class="map-mode active" data-mapmode="3d">3D</button>
+        <button class="map-mode" data-mapmode="2d">2D</button>
+      </div>
+
       <div class="map-badge" id="mapBadge">Route Map</div>
+      <div class="map-hud" id="mapHud">
+        <span class="hud-line"><i></i>Grid online</span>
+        <span class="hud-line" id="hudRoute">Awaiting route</span>
+      </div>
     </section>
 
   </div>
@@ -333,10 +344,11 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="/vendor/leaflet/leaflet.js"></script>
+<script src="/vendor/maplibre/maplibre-gl.js"></script>
 <script src="/vendor/three/three.min.js"></script>
 <script src="/js/icons.js"></script>
 <script src="/js/truck3d.js"></script>
+<script src="/js/route3d.js"></script>
 <script src="/js/app.js"></script>
 </body>
 </html>

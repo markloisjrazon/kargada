@@ -95,19 +95,10 @@ function apiConfig(res) {
   sendJson(res, 200, {
     app: { name: 'KARGADA', tagline: 'Freight, quoted in seconds.', currency: 'PHP' },
     map: {
-      // OpenStreetMap's own tile servers are volunteer-run and reject
-      // application traffic, so the default is CARTO's dark basemap.
-      // Point TILE_URL at a keyed provider (MapTiler, Stadia, Mapbox) as
-      // traffic grows.
-      tileUrl:
-        process.env.TILE_URL ||
-        'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
-      attribution:
-        process.env.TILE_ATTRIBUTION ||
-        '&copy; OpenStreetMap contributors &copy; CARTO',
-      subdomains: process.env.TILE_SUBDOMAINS || 'abcd',
-      dark: process.env.TILE_DARK ? process.env.TILE_DARK === 'true' : true,
-      maxZoom: Number(process.env.TILE_MAX_ZOOM) || 19
+      // OpenFreeMap serves OSM vector tiles with no API key and no request
+      // limits. Override to self-host or move to a commercial provider.
+      styleDark: process.env.MAP_STYLE_DARK || 'https://tiles.openfreemap.org/styles/dark',
+      styleLight: process.env.MAP_STYLE_LIGHT || 'https://tiles.openfreemap.org/styles/positron'
     },
     fleet: fleet.FLEET,
     services: fleet.SERVICES,

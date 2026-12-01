@@ -43,6 +43,11 @@
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute('content', name === 'light' ? '#f6f4f0' : '#0a0a0c');
     if (tracker) tracker.setTheme(name);
+    if (route3d) route3d.setTheme(name);
+    if (map && map.setStyle) {
+      mapStyleReady = false;
+      map.setStyle(styleUrl(name));   // 'style.load' re-adds the route layers
+    }
   }
 
   function toast(message, isError) {
@@ -64,32 +69,141 @@
   }
 
   // --------------------------------------------------------------- map --
-  let map, routeLine, markers = [];
-  let tracker = null;       // three.js scene controller
+  let map, markers = [];
+  let mapStyleReady = false;
+  const ROUTE_COLOUR = '#2de2e6';
+  let route3d = null;       // 3D engine behind the map pane
+  let tracker = null;       // 3D engine inside the tracking sheet
   let trackTimer = null;    // tracking animation frame
   let liveMarker = null;    // moving vehicle marker on the 2D map
   let lastBooking = null;
 
   function initMap() {
-    if (typeof L === 'undefined') {
-      // The map library could not be loaded (offline or blocked CDN). The rest
-      // of the booking flow keeps working without it.
-      $('#mapBadge').textContent = 'Map unavailable — booking still works';
+    if (typeof maplibregl === 'undefined') {
+      $('#mapBadge').textContent = 'Map unavailable';
       $('#map').innerHTML =
-        '<div style="display:grid;place-items:center;height:100%;color:#8ba3c2;font-size:13px;' +
-        'text-align:center;padding:24px">The route map could not load on this network.<br>' +
+        '<div class="map-offline">The route map could not load on this network.<br>' +
         'Your pickup, drop-off and pricing are unaffected.</div>';
+      initRoute3D();
       return;
     }
-    map = L.map('map', { zoomControl: true, attributionControl: true }).setView([14.83, 120.9], 10);
-    addTileLayer(0);
 
-    // Leaflet measures the container on creation. If the pane or window is
-    // resized afterwards, tell it to re-measure or the map stays grey.
+    map = new maplibregl.Map({
+      container: 'map',
+      style: styleUrl(currentTheme()),
+      center: [120.9, 14.83],
+      zoom: 9,
+      attributionControl: { compact: true }
+    });
+    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
+
+    // Route layers live on the style, so they must be re-added whenever the
+    // style is swapped for a theme change.
+    map.on('style.load', () => {
+      mapStyleReady = true;
+      drawRoute();
+    });
+
+    map.on('error', (e) => {
+      if (e && e.error && /style|tiles/i.test(String(e.error.message || ''))) {
+        $('#mapBadge').textContent = 'Map tiles unavailable';
+      }
+    });
+
     if (typeof ResizeObserver !== 'undefined') {
-      new ResizeObserver(() => map.invalidateSize()).observe(document.getElementById('map'));
+      new ResizeObserver(() => map.resize()).observe(document.getElementById('map'));
     }
-    window.addEventListener('resize', () => map.invalidateSize());
+    window.addEventListener('resize', () => map.resize());
+
+    initRoute3D();
+  }
+
+  /** OpenFreeMap style for the active theme. */
+  function styleUrl(theme) {
+    const cfg = (state.config && state.config.map) || {};
+    return theme === 'light'
+      ? (cfg.styleLight || 'https://tiles.openfreemap.org/styles/positron')
+      : (cfg.styleDark || 'https://tiles.openfreemap.org/styles/dark');
+  }
+
+  /** Boots the 3D route pane, falling back to the 2D map if WebGL is out. */
+  function initRoute3D() {
+    const wrap = document.querySelector('.map-wrap');
+    route3d = window.KargadaRoute3D
+      ? window.KargadaRoute3D.create($('#routeCanvas'), { theme: currentTheme() })
+      : null;
+
+    if (!route3d) {
+      wrap.classList.add('mode-2d');
+      $$('.map-mode').forEach((b) => (b.style.display = 'none'));
+      return;
+    }
+    wrap.classList.add('mode-3d');
+  }
+
+  /** Pushes the current route geometry into the 3D scene. */
+  function syncRoute3D() {
+    if (!route3d || !state.geometry || state.geometry.length < 2) return;
+    const stops = [{ index: 0, kind: 'pickup' }];
+    // Mark each destination at its nearest point on the drawn geometry.
+    const dests = state.destinations.filter(Boolean);
+    dests.forEach((d, i) => {
+      let best = 0;
+      let bestDist = Infinity;
+      state.geometry.forEach((g, gi) => {
+        const dist = (g[0] - d.lat) ** 2 + (g[1] - d.lng) ** 2;
+        if (dist < bestDist) { bestDist = dist; best = gi; }
+      });
+      stops.push({ index: best, kind: 'drop', label: d.label });
+    });
+
+    const vehicle = state.vehicleId
+      ? state.config.fleet.find((v) => v.id === state.vehicleId)
+      : null;
+
+    route3d.setRoute(state.geometry, { stops, icon: vehicle ? vehicle.icon : 'closedvan' });
+    route3d.setProgress(0);
+    $('#hudRoute').textContent = state.distanceKm.toFixed(1) + ' km · ' + stops.length + ' nodes';
+  }
+
+  /** Boots the 3D route pane, falling back to the 2D map if WebGL is out. */
+  function initRoute3D() {
+    const wrap = document.querySelector('.map-wrap');
+    route3d = window.KargadaRoute3D
+      ? window.KargadaRoute3D.create($('#routeCanvas'), { theme: currentTheme() })
+      : null;
+
+    if (!route3d) {
+      wrap.classList.add('mode-2d');
+      $$('.map-mode').forEach((b) => (b.style.display = 'none'));
+      return;
+    }
+    wrap.classList.add('mode-3d');
+  }
+
+  /** Pushes the current route geometry into the 3D scene. */
+  function syncRoute3D() {
+    if (!route3d || !state.geometry || state.geometry.length < 2) return;
+    const stops = [{ index: 0, kind: 'pickup' }];
+    // Mark each destination at its nearest point on the drawn geometry.
+    const dests = state.destinations.filter(Boolean);
+    dests.forEach((d, i) => {
+      let best = 0;
+      let bestDist = Infinity;
+      state.geometry.forEach((g, gi) => {
+        const dist = (g[0] - d.lat) ** 2 + (g[1] - d.lng) ** 2;
+        if (dist < bestDist) { bestDist = dist; best = gi; }
+      });
+      stops.push({ index: best, kind: 'drop', label: d.label });
+    });
+
+    const vehicle = state.vehicleId
+      ? state.config.fleet.find((v) => v.id === state.vehicleId)
+      : null;
+
+    route3d.setRoute(state.geometry, { stops, icon: vehicle ? vehicle.icon : 'closedvan' });
+    route3d.setProgress(0);
+    $('#hudRoute').textContent = state.distanceKm.toFixed(1) + ' km · ' + stops.length + ' nodes';
   }
 
   /**
@@ -102,140 +216,79 @@
    * provider comes from the server so it can be repointed with TILE_URL
    * without a code change.
    */
-  function tileSources() {
-    const configured = state.config && state.config.map;
-    const list = [];
-    if (configured && configured.tileUrl) {
-      list.push({
-        url: configured.tileUrl,
-        attribution: configured.attribution,
-        subdomains: configured.subdomains || 'abc',
-        maxZoom: configured.maxZoom || 19,
-        dark: configured.dark !== false
-      });
-    }
-    const carto = 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png';
-    if (!list.some((s) => s.url === carto)) {
-      list.push({
-        url: carto,
-        attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
-        subdomains: 'abcd',
-        maxZoom: 19,
-        dark: true
-      });
-    }
-    list.push({
-      url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
-      attribution: '&copy; Esri',
-      subdomains: 'abc',
-      maxZoom: 16,
-      dark: true
-    });
-    return list;
-  }
-
-  let tileLayer = null;
-  let tileIndex = 0;
-  let tileErrors = 0;
-  let tileOk = false;
-
-  /**
-   * A single tile layer is created once and then re-pointed at the next
-   * provider. Adding and removing grid layers mid zoom-animation leaves the
-   * removed layer subscribed to the in-flight event, which throws.
-   */
-  function addTileLayer(index) {
-    const sources = tileSources();
-    const source = sources[index];
-    if (!source) {
-      $('#mapBadge').textContent = 'Map tiles unavailable';
-      return;
-    }
-
-    tileIndex = index;
-    tileErrors = 0;
-    tileOk = false;
-
-    // A dark basemap needs no colour correction; a light one is inverted.
-    document.getElementById('map').classList.toggle('invert-tiles', !source.dark);
-
-    if (!tileLayer) {
-      tileLayer = L.tileLayer(source.url, {
-        maxZoom: source.maxZoom,
-        subdomains: source.subdomains,
-        attribution: source.attribution,
-        crossOrigin: true
-      });
-
-      tileLayer.on('tileload', () => {
-        tileOk = true;
-        $('#mapBadge').textContent = 'Route Map';
-      });
-
-      tileLayer.on('tileerror', () => {
-        tileErrors++;
-        if (!tileOk && tileErrors >= 4) {
-          tileErrors = 0;
-          addTileLayer(tileIndex + 1);
-        }
-      });
-
-      tileLayer.addTo(map);
-      return;
-    }
-
-    tileLayer.options.subdomains = source.subdomains;
-    tileLayer.options.maxZoom = source.maxZoom;
-    tileLayer.options.attribution = source.attribution;
-    tileLayer.setUrl(source.url);
-  }
-
-  function markerIcon(label, isDrop) {
-    return L.divIcon({
-      className: '',
-      html: `<div class="map-marker${isDrop ? ' drop' : ''}">${label}</div>`,
-      iconSize: [28, 28],
-      iconAnchor: [14, 14]
-    });
+  function markerEl(label, kind) {
+    const el = document.createElement('div');
+    el.className = 'map-marker' + (kind === 'drop' ? ' drop' : kind === 'live' ? ' live' : '');
+    el.textContent = label;
+    return el;
   }
 
   function drawRoute() {
-    if (!map) return;
-    markers.forEach((m) => map.removeLayer(m));
+    if (!map || !mapStyleReady) return;
+
+    markers.forEach((m) => m.remove());
     markers = [];
-    if (routeLine) { map.removeLayer(routeLine); routeLine = null; }
 
     const points = [];
     if (state.pickup) {
       points.push(state.pickup);
       markers.push(
-        L.marker([state.pickup.lat, state.pickup.lng], { icon: markerIcon('P', false) })
+        new maplibregl.Marker({ element: markerEl('P', 'pickup') })
+          .setLngLat([state.pickup.lng, state.pickup.lat])
+          .setPopup(new maplibregl.Popup({ offset: 18 }).setText(state.pickup.label))
           .addTo(map)
-          .bindPopup('<b>Pickup</b><br>' + state.pickup.label)
       );
     }
     state.destinations.forEach((d, i) => {
       if (!d) return;
       points.push(d);
       markers.push(
-        L.marker([d.lat, d.lng], { icon: markerIcon(String(i + 1), true) })
+        new maplibregl.Marker({ element: markerEl(String(i + 1), 'drop') })
+          .setLngLat([d.lng, d.lat])
+          .setPopup(new maplibregl.Popup({ offset: 18 }).setText(d.label))
           .addTo(map)
-          .bindPopup('<b>Drop-off ' + (i + 1) + '</b><br>' + d.label)
       );
     });
 
-    if (state.geometry && state.geometry.length > 1) {
-      routeLine = L.polyline(state.geometry, {
-        color: '#27e3c4', weight: 4, opacity: .9, dashArray: '10 8', lineCap: 'round'
-      }).addTo(map);
+    // Route line as a GeoJSON source so it restyles cleanly.
+    const coords = (state.geometry || []).map((g) => [g[1], g[0]]);
+    const data = {
+      type: 'Feature',
+      geometry: { type: 'LineString', coordinates: coords.length > 1 ? coords : [] }
+    };
+
+    if (map.getSource('kargada-route')) {
+      map.getSource('kargada-route').setData(data);
+    } else {
+      map.addSource('kargada-route', { type: 'geojson', data: data });
+      map.addLayer({
+        id: 'kargada-route-glow',
+        type: 'line',
+        source: 'kargada-route',
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': ROUTE_COLOUR, 'line-width': 12,
+          'line-blur': 10, 'line-opacity': 0.4
+        }
+      });
+      map.addLayer({
+        id: 'kargada-route-line',
+        type: 'line',
+        source: 'kargada-route',
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': ROUTE_COLOUR, 'line-width': 4 }
+      });
     }
 
     if (points.length === 1) {
-      map.setView([points[0].lat, points[0].lng], 13);
+      map.easeTo({ center: [points[0].lng, points[0].lat], zoom: 12.5, duration: 700 });
     } else if (points.length > 1) {
-      const bounds = L.latLngBounds(points.map((p) => [p.lat, p.lng]));
-      if (routeLine) bounds.extend(routeLine.getBounds());
-      map.fitBounds(bounds, { padding: [55, 55], maxZoom: 14 });
+      const all = coords.length > 1 ? coords : points.map((p) => [p.lng, p.lat]);
+      const bounds = all.reduce(
+        (b, c) => b.extend(c),
+        new maplibregl.LngLatBounds(all[0], all[0])
+      );
+      map.fitBounds(bounds, { padding: 70, maxZoom: 13.5, duration: 900 });
     }
   }
 
@@ -341,6 +394,7 @@
         `Route found: ${data.distanceKm.toFixed(2)} km · about ${data.durationMin} min` +
         (data.provider === 'estimate' ? ' (estimated)' : '');
       drawRoute();
+      syncRoute3D();
     } catch (err) {
       $('#routeHint').textContent = 'Could not calculate the route. Please re-select your points.';
     }
@@ -463,6 +517,7 @@
         $('#vehName').textContent = v.name;
         $('#vehSub').textContent = `${v.capacityKg.toLocaleString()} kg · ${v.dimensions}`;
         closeSheet($('#vehicleSheet'));
+        syncRoute3D();
         await refreshQuote();
         updateGuide();
       });
@@ -696,9 +751,20 @@
     if (tracker) { tracker.dispose(); tracker = null; }
 
     const canvas = $('#truckCanvas');
-    tracker = window.KargadaTruck3D
-      ? window.KargadaTruck3D.create(canvas, { icon: vehicle ? vehicle.icon : 'closedvan', theme: currentTheme() })
+    tracker = window.KargadaRoute3D
+      ? window.KargadaRoute3D.create(canvas, { theme: currentTheme(), cameraMode: 'follow' })
       : null;
+
+    if (tracker) {
+      const geo = (state.geometry && state.geometry.length > 1)
+        ? state.geometry
+        : [[booking.pickup.lat, booking.pickup.lng]].concat(
+            booking.destinations.map((d) => [d.lat, d.lng])
+          );
+      const stops = [{ index: 0, kind: 'pickup' }, { index: geo.length - 1, kind: 'drop' }];
+      tracker.setRoute(geo, { stops, icon: vehicle ? vehicle.icon : 'closedvan' });
+      tracker.setCameraMode('follow');
+    }
 
     $('#trackFallback').hidden = !!tracker;
     canvas.style.display = tracker ? 'block' : 'none';
@@ -723,7 +789,12 @@
 
       // The truck idles while loading and unloading.
       const moving = t > 0.16 && t < 0.92;
-      if (tracker) tracker.setSpeed(moving ? 1 : t >= 1 ? 0 : 0.08);
+      if (tracker) {
+        tracker.setSpeed(moving ? 1 : t >= 1 ? 0 : 0.08);
+        // Hold at the pickup while loading, then run the route.
+        const along = t <= 0.16 ? 0 : t >= 0.92 ? 1 : (t - 0.16) / 0.76;
+        tracker.setProgress(along);
+      }
 
       const covered = q.distanceKm * t;
       $('#trackBar').style.width = (t * 100).toFixed(1) + '%';
@@ -746,34 +817,28 @@
 
   /** Slides a marker along the drawn route geometry at fraction t. */
   function moveRouteMarker(t) {
-    if (!map || !state.geometry || state.geometry.length < 2) return;
+    if (!map || !mapStyleReady || !state.geometry || state.geometry.length < 2) return;
     const pts = state.geometry;
     const pos = Math.min(pts.length - 1, Math.max(0, t * (pts.length - 1)));
     const i = Math.floor(pos);
     const f = pos - i;
     const a = pts[i];
     const b = pts[Math.min(pts.length - 1, i + 1)];
-    const latlng = [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+    const lngLat = [a[1] + (b[1] - a[1]) * f, a[0] + (b[0] - a[0]) * f];
 
     if (!liveMarker) {
-      liveMarker = L.marker(latlng, {
-        icon: L.divIcon({
-          className: '',
-          html: '<div class="map-marker live">▲</div>',
-          iconSize: [28, 28],
-          iconAnchor: [14, 14]
-        }),
-        zIndexOffset: 1000
-      }).addTo(map);
+      liveMarker = new maplibregl.Marker({ element: markerEl('▲', 'live') })
+        .setLngLat(lngLat)
+        .addTo(map);
     } else {
-      liveMarker.setLatLng(latlng);
+      liveMarker.setLngLat(lngLat);
     }
   }
 
   function closeTracking() {
     if (trackTimer) { cancelAnimationFrame(trackTimer); trackTimer = null; }
     if (tracker) { tracker.dispose(); tracker = null; }
-    if (liveMarker && map) { map.removeLayer(liveMarker); liveMarker = null; }
+    if (liveMarker) { liveMarker.remove(); liveMarker = null; }
   }
 
   // ------------------------------------------------------- recommender --
@@ -1014,7 +1079,19 @@
         $$('.view').forEach((v) => v.classList.remove('active'));
         $('#view-' + link.dataset.view).classList.add('active');
         if (link.dataset.view === 'bookings') loadBookings();
-        if (link.dataset.view === 'book' && map) setTimeout(() => map.invalidateSize(), 60);
+        if (link.dataset.view === 'book' && map && map.resize) setTimeout(() => map.resize(), 60);
+      })
+    );
+
+    $$('.map-mode').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        const wrap = document.querySelector('.map-wrap');
+        const mode = btn.dataset.mapmode;
+        $$('.map-mode').forEach((b) => b.classList.toggle('active', b === btn));
+        wrap.classList.toggle('mode-3d', mode === '3d');
+        wrap.classList.toggle('mode-2d', mode === '2d');
+        if (mode === '2d' && map && map.resize) setTimeout(() => map.resize(), 50);
+        if (mode === '3d' && route3d) route3d.resize();
       })
     );
 
