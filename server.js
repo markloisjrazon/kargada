@@ -13,9 +13,31 @@ const places = require('./lib/places');
 const store = require('./lib/store');
 const { renderInvoice } = require('./lib/invoice');
 
+/**
+ * Build stamp appended to local asset URLs. Because it changes whenever a
+ * file changes, a new deploy is fetched under a new URL and can never be
+ * served from a stale cache entry.
+ */
+function computeBuildId(dir) {
+  let newest = 0;
+  const walk = (d) => {
+    for (const entry of fs.readdirSync(d, { withFileTypes: true })) {
+      const full = path.join(d, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else {
+        const st = fs.statSync(full);
+        if (st.mtimeMs > newest) newest = st.mtimeMs;
+      }
+    }
+  };
+  try { walk(dir); } catch (e) { /* fall back to start time */ }
+  return String(Math.round(newest || Date.now())).slice(-9);
+}
+
 const PORT = process.env.PORT || 3000;
 const HOST = process.env.HOST || '0.0.0.0';
 const PUBLIC_DIR = path.join(__dirname, 'public');
+const BUILD_ID = computeBuildId(path.join(__dirname, 'public'));
 const NETWORK_TIMEOUT_MS = 4000;
 
 const MIME = {
@@ -272,6 +294,13 @@ function serveStatic(req, res, pathname) {
     }
 
     const ext = path.extname(filePath).toLowerCase();
+
+    if (ext === '.html') {
+      const stamped = data
+        .toString('utf8')
+        .replace(/(src|href)="(\/(?:js|css)\/[^"?]+)"/g, `$1="$2?v=${BUILD_ID}"`);
+      data = Buffer.from(stamped, 'utf8');
+    }
 
     // Content-derived ETag with revalidation: the browser keeps the file but
     // always checks, so a deploy is visible immediately and an unchanged
