@@ -145,6 +145,24 @@
     wrap.classList.add('mode-3d');
   }
 
+  /** Samples the route and asks the server for ground elevation. */
+  async function fetchElevations(geometry) {
+    if (!geometry || geometry.length < 2) return null;
+    const N = 24;
+    const pts = [];
+    for (let i = 0; i < N; i++) {
+      const g = geometry[Math.round((i / (N - 1)) * (geometry.length - 1))];
+      pts.push({ lat: g[0], lng: g[1] });
+    }
+    try {
+      const data = await api('/api/elevation', { method: 'POST', body: JSON.stringify({ points: pts }) });
+      const els = data.elevations || [];
+      return els.some((e) => typeof e === 'number') ? els : null;
+    } catch (err) {
+      return null;
+    }
+  }
+
   /** Pushes the current route geometry into the 3D scene. */
   function syncRoute3D() {
     if (!route3d || !state.geometry || state.geometry.length < 2) return;
@@ -167,13 +185,26 @@
 
     const avgKph = state.durationMin > 0 ? state.distanceKm / (state.durationMin / 60) : 0;
     stops[0].label = state.pickup ? state.pickup.label : '';
-    route3d.setRoute(state.geometry, {
+
+    const meta = {
       stops,
       icon: vehicle ? vehicle.icon : 'closedvan',
       distanceKm: state.distanceKm,
       avgKph
-    });
+    };
+    route3d.setRoute(state.geometry, meta);
     route3d.setProgress(0);
+
+    // Ground elevation is an enhancement: draw the route first, then
+    // upgrade the callouts once real figures arrive. If the service is
+    // unreachable the callouts stay on distance rather than invent heights.
+    fetchElevations(state.geometry).then((elevations) => {
+      if (!elevations || !route3d) return;
+      meta.elevations = elevations;
+      route3d.setRoute(state.geometry, meta);
+      route3d.setProgress(0);
+    });
+
     $('#hudRoute').textContent = state.distanceKm.toFixed(1) + ' km · ' + stops.length + ' nodes';
   }
 

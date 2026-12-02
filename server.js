@@ -208,6 +208,36 @@ async function apiRoute(res, body) {
   });
 }
 
+/**
+ * Ground elevation for a set of points, from OpenTopoData's SRTM dataset.
+ * Returns nulls rather than guesses when the service is unreachable, so the
+ * client can hide elevation rather than display an invented figure.
+ */
+async function apiElevation(res, body) {
+  const points = Array.isArray(body.points) ? body.points.slice(0, 100) : [];
+  if (!points.length) return sendJson(res, 400, { error: 'No points supplied.' });
+
+  try {
+    const locs = points.map((p) => `${Number(p.lat).toFixed(5)},${Number(p.lng).toFixed(5)}`).join('|');
+    const url = 'https://api.opentopodata.org/v1/srtm90m?locations=' + encodeURIComponent(locs);
+    const r = await fetchWithTimeout(url);
+    if (r.ok) {
+      const data = await r.json();
+      if (data && Array.isArray(data.results)) {
+        return sendJson(res, 200, {
+          elevations: data.results.map((x) => (typeof x.elevation === 'number' ? x.elevation : null)),
+          provider: 'opentopodata',
+          dataset: 'srtm90m'
+        });
+      }
+    }
+  } catch (err) {
+    // Fall through: elevation is an enhancement, never a blocker.
+  }
+
+  sendJson(res, 200, { elevations: points.map(() => null), provider: null });
+}
+
 function apiQuote(res, body) {
   const quote = pricing.buildQuote({
     vehicleId: body.vehicleId,
@@ -371,6 +401,7 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'POST') {
         const body = await readBody(req);
         if (pathname === '/api/route') return await apiRoute(res, body);
+        if (pathname === '/api/elevation') return await apiElevation(res, body);
         if (pathname === '/api/quote') return apiQuote(res, body);
         if (pathname === '/api/recommend') return apiRecommend(res, body);
         if (pathname === '/api/bookings') return apiCreateBooking(res, body);
