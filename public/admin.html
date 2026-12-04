@@ -26,7 +26,7 @@
 <main class="admin-page">
   <div class="admin-head">
     <div>
-      <h1 class="page-title">Orders</h1>
+      <h1 class="page-title" id="pageTitle">Orders</h1>
       <p class="page-sub" id="updatedAt">Loading…</p>
     </div>
     <button class="btn secondary sm" id="refreshBtn">Refresh</button>
@@ -34,6 +34,12 @@
 
   <section class="stats" id="stats"></section>
 
+  <nav class="admin-tabs" aria-label="Admin sections">
+    <button class="admin-tab active" data-tab="orders">Orders</button>
+    <button class="admin-tab" data-tab="customers" id="custTab">Customers</button>
+  </nav>
+
+  <div id="ordersSection">
   <div class="admin-tools">
     <div class="segmented filters" id="filters">
       <button class="seg active" data-filter="ALL">All</button>
@@ -56,6 +62,23 @@
       <tbody id="rows"></tbody>
     </table>
     <div class="empty" id="empty" hidden>No orders here yet.</div>
+  </div>
+  </div>
+
+  <div id="customersSection" hidden>
+    <div class="admin-tools">
+      <input type="search" id="custSearch" class="input search" placeholder="Search name, email, mobile…">
+    </div>
+    <div class="table-wrap">
+      <table class="orders-table">
+        <thead>
+          <tr><th>Customer</th><th>Contact</th><th>Signs in with</th><th>Joined</th>
+            <th class="num">Orders</th><th class="num">Active</th><th class="num">Booked</th><th>Last order</th></tr>
+        </thead>
+        <tbody id="custRows"></tbody>
+      </table>
+      <div class="empty" id="custEmpty" hidden>No customers yet.</div>
+    </div>
   </div>
 </main>
 

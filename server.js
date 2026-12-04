@@ -14,6 +14,7 @@ const store = require('./lib/store');
 const { renderInvoice, renderQuotation } = require('./lib/invoice');
 const transportify = require('./lib/transportify');
 const auth = require('./lib/auth');
+const google = require('./lib/google');
 
 /**
  * Build stamp appended to local asset URLs. Because it changes whenever a
@@ -401,6 +402,10 @@ async function apiCreateBooking(res, body, user) {
     quote
   });
 
+  // Remember the mobile number on accounts that don't have one yet (e.g. Google sign-ups).
+  const phone = store.normPhone(body.contact.phone);
+  if (!user.phone && /^9\d{9}$/.test(phone) && !store.findUser(phone)) store.updateUser(user.id, { phone });
+
   sendJson(res, 201, booking);
 }
 
@@ -490,6 +495,9 @@ const server = http.createServer(async (req, res) => {
 
     // ---------------------------------------------------------- accounts
     if (pathname.startsWith('/api/auth/')) {
+      if (req.method === 'GET' && pathname === '/api/auth/providers') {
+        return sendJson(res, 200, { google: google.configured() });
+      }
       if (req.method === 'GET' && pathname === '/api/auth/me') {
         return sendJson(res, user ? 200 : 401, { user: auth.publicUser(user) });
       }
@@ -526,6 +534,23 @@ const server = http.createServer(async (req, res) => {
 
       if (pathname.startsWith('/api/admin/')) {
         if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
+        if (req.method === 'GET' && pathname === '/api/admin/customers') {
+          const all = store.listBookings(5000);
+          const customers = store.listUsers().map((u) => {
+            const mine = all.filter((b) => b.userId === u.id);
+            const last = mine[0];
+            return {
+              ...auth.publicUser(u),
+              createdAt: u.createdAt,
+              orders: mine.length,
+              active: mine.filter((b) => b.status === 'PENDING' || b.status === 'CONFIRMED').length,
+              spent: mine.filter((b) => b.status === 'CONFIRMED' || b.status === 'COMPLETED')
+                .reduce((t, b) => t + b.quote.total, 0),
+              lastOrderAt: last ? last.createdAt : null
+            };
+          }).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+          return sendJson(res, 200, { customers });
+        }
         if (req.method === 'GET' && pathname === '/api/admin/bookings') {
           return sendJson(res, 200, {
             bookings: store.listBookings(2000).map(withCustomer),
@@ -557,6 +582,10 @@ const server = http.createServer(async (req, res) => {
 
       return sendJson(res, 404, { error: 'Unknown endpoint' });
     }
+
+    // ------------------------------------------------------- google sign-in
+    if (req.method === 'GET' && pathname === '/auth/google') return google.start(req, res, url);
+    if (req.method === 'GET' && pathname === '/auth/google/callback') return await google.callback(req, res, url);
 
     // ------------------------------------------------------------- pages
     const nextParam = (p) => '/login?next=' + encodeURIComponent(p);

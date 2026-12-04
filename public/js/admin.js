@@ -20,7 +20,8 @@
   };
 
   const LABEL = { PENDING: 'Awaiting', CONFIRMED: 'Confirmed', COMPLETED: 'Completed', CANCELLED: 'Cancelled' };
-  const state = { bookings: [], customers: 0, filter: 'ALL', query: '', cancelId: null, seen: null };
+  const state = { bookings: [], customers: 0, filter: 'ALL', query: '', cancelId: null, seen: null,
+    tab: 'orders', people: [], custQuery: '' };
 
   function toast(msg, err) {
     const el = $('#toast');
@@ -135,6 +136,56 @@
     }).join('');
   }
 
+  // --------------------------------------------------------- customers --
+  async function loadCustomers(quiet) {
+    try {
+      const data = await api('/api/admin/customers');
+      state.people = data.customers;
+      renderCustomers();
+    } catch (err) {
+      if (!quiet) toast(err.message, true);
+    }
+  }
+
+  function renderCustomers() {
+    const q = state.custQuery;
+    const list = state.people.filter((u) => !q ||
+      [u.name, u.email, u.phone].join(' ').toLowerCase().includes(q));
+    $('#custTab').textContent = 'Customers (' + state.people.filter((u) => u.role !== 'admin').length + ')';
+    $('#custEmpty').hidden = list.length > 0;
+    $('#custRows').innerHTML = list.map((u) => {
+      const initials = String(u.name || '?').split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
+      const avatar = u.avatar
+        ? `<img class="avatar" src="${esc(u.avatar)}" alt="" referrerpolicy="no-referrer">`
+        : `<span class="avatar">${esc(initials)}</span>`;
+      const methods = [
+        u.google ? '<span class="g">Google</span>' : '',
+        u.password ? '<span>Password</span>' : '',
+        u.role === 'admin' ? '<span class="a">Admin</span>' : ''
+      ].join('');
+      return `
+      <tr>
+        <td><div class="cust">${avatar}<b>${esc(u.name)}</b></div></td>
+        <td><span>${u.email ? esc(u.email) : '—'}</span><small>${u.phone ? '+63 ' + esc(u.phone) : 'No mobile yet'}</small></td>
+        <td><span class="method">${methods}</span></td>
+        <td>${when(u.createdAt)}</td>
+        <td class="num"><b>${u.orders}</b></td>
+        <td class="num">${u.active}</td>
+        <td class="num">${peso(u.spent)}</td>
+        <td>${u.lastOrderAt ? when(u.lastOrderAt) : '—'}</td>
+      </tr>`;
+    }).join('');
+  }
+
+  function showTab(tab) {
+    state.tab = tab;
+    $$('.admin-tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === tab));
+    $('#ordersSection').hidden = tab !== 'orders';
+    $('#customersSection').hidden = tab !== 'customers';
+    $('#pageTitle').textContent = tab === 'orders' ? 'Orders' : 'Customers';
+    if (tab === 'customers') loadCustomers();
+  }
+
   // ----------------------------------------------------------- details --
   function openDetail(id) {
     const b = state.bookings.find((x) => x.id === id);
@@ -202,7 +253,9 @@
       await fetch('/api/auth/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
       location.href = '/login';
     });
-    $('#refreshBtn').addEventListener('click', () => load());
+    $('#refreshBtn').addEventListener('click', () => (state.tab === 'customers' ? loadCustomers() : load()));
+    $$('.admin-tab').forEach((t) => t.addEventListener('click', () => showTab(t.dataset.tab)));
+    $('#custSearch').addEventListener('input', (e) => { state.custQuery = e.target.value.trim().toLowerCase(); renderCustomers(); });
     $$('#filters .seg').forEach((b) => b.addEventListener('click', () => {
       state.filter = b.dataset.filter;
       $$('#filters .seg').forEach((x) => x.classList.toggle('active', x === b));
@@ -232,7 +285,12 @@
     });
 
     await load();
-    setInterval(() => { if (!document.hidden) load(true); }, 20000);
+    loadCustomers(true);
+    setInterval(() => {
+      if (document.hidden) return;
+      load(true);
+      if (state.tab === 'customers') loadCustomers(true);
+    }, 20000);
   }
 
   document.addEventListener('DOMContentLoaded', boot);

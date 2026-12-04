@@ -83,6 +83,8 @@ npm test
 | `SELLER_REGISTERED_NAME`, `SELLER_TIN`, `SELLER_ADDRESS` | — | Seller details printed on the BIR sales invoice (TIN as `123-456-789-00000`). |
 | `SELLER_BUSINESS_NAME`, `SELLER_PHONE`, `SELLER_EMAIL` | KARGADA Logistics, —, support@kargada.ph | Optional extra seller details. |
 | `SELLER_CAS_ACK_NO`, `SELLER_CAS_ACK_DATE` | — | BIR CAS / e-invoicing acknowledgment certificate, printed when set. |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | — | Turn on "Continue with Google" (OAuth 2.0 client from Google Cloud Console). Redirect URI: `<site>/auth/google/callback`. |
+| `PUBLIC_URL` | from the request | Your site's address, e.g. `https://kargada.example.com`, if it differs from what Railway reports. |
 | `TRANSPORTIFY_API_KEY` | — | Use live Transportify rates and distance. Without it, the KARGADA rate card is used. |
 | `TRANSPORTIFY_API_BASE` | `https://api.sandbox.deliveree.com` | Switch to `https://api.deliveree.com` when live. |
 | `TRANSPORTIFY_VEHICLE_MAP` | auto by payload | JSON mapping KARGADA vehicle ids to Transportify `vehicle_type_id`s. |
