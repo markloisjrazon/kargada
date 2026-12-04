@@ -630,3 +630,34 @@ textarea.input { height: auto; padding: 10px 14px; resize: vertical; }
 .modal-foot .btn + .btn { margin-left: 0; }
 @media (max-width: 1100px) { .stats { grid-template-columns: repeat(3, 1fr); } }
 @media (max-width: 640px) { .stats { grid-template-columns: repeat(2, 1fr); } .admin-page { padding-left: 12px; padding-right: 12px; } }
+
+/* ======================================================= 3D vehicles */
+.v3 { display: block; width: 100%; height: 100%; }
+.vcard-art .v3 { width: 112px; height: 74px; }
+.vcard-art { color: inherit; }
+.vcard { justify-content: space-between; height: 160px; padding-top: 6px; }
+.fleet-art { width: 120px; height: 72px; flex: none; }
+.rec-art { width: 96px; height: 58px; flex: none; }
+.quote-vehicle { height: 118px; }
+.quote-vehicle .v3 { width: 200px; height: 110px; }
+
+.v3-lane, .v3-grit, .v3-spokes {
+  animation-duration: .55s; animation-timing-function: linear; animation-iteration-count: infinite;
+  animation-play-state: paused;
+}
+.v3-lane, .v3-grit { animation-name: v3-flow; }
+.v3-spokes { animation-name: v3-spin; animation-duration: .35s; transform-box: fill-box; transform-origin: center; }
+@keyframes v3-flow { to { stroke-dashoffset: 26; } }
+@keyframes v3-spin { to { transform: rotate(-360deg); } }
+
+/* Hover: the road flows backwards under the vehicle and the wheels turn. */
+.vcard:hover .v3-lane, .vcard:hover .v3-grit, .vcard:hover .v3-spokes,
+.drive:hover .v3-lane, .drive:hover .v3-grit, .drive:hover .v3-spokes,
+.fleet-card:hover .v3-lane, .fleet-card:hover .v3-grit, .fleet-card:hover .v3-spokes,
+.quote-vehicle:hover .v3-lane, .quote-vehicle:hover .v3-grit, .quote-vehicle:hover .v3-spokes { animation-play-state: running; }
+.vcard:hover .v3 { filter: drop-shadow(0 4px 10px rgba(31, 81, 255, .22)); }
+.vcard.selected .v3 { filter: drop-shadow(0 0 8px rgba(0, 200, 255, .45)); }
+
+@media (prefers-reduced-motion: reduce) {
+  .v3-lane, .v3-grit, .v3-spokes { animation: none !important; }
+}

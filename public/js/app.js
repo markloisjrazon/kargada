@@ -45,6 +45,8 @@
   const short = (label) => String(label || '').split(',')[0];
 
   const iconFor = (v) => (window.KARGADA_ICONS && window.KARGADA_ICONS[v.icon]) || '';
+  /** 3D vehicle on its road; falls back to the line icon. */
+  const art3d = (v) => (window.KARGADA_VEH3D ? window.KARGADA_VEH3D.render(v.icon) : iconFor(v));
 
   const vehicleById = (id) => state.config.fleet.find((v) => v.id === id);
 
@@ -416,7 +418,7 @@
         const on = v.id === state.vehicleId;
         return `
         <button class="vcard${on ? ' selected' : ''}" data-id="${v.id}" role="option" aria-selected="${on}">
-          <span class="vcard-art">${iconFor(v)}</span>
+          <span class="vcard-art">${art3d(v)}</span>
           <span class="vcard-name">${v.capacityKg.toLocaleString()} kg ${esc(cardName(v))}</span>
           <span class="vcard-price">${est ? peso(est) : 'from ' + peso(v.baseFare)}</span>
         </button>`;
@@ -530,7 +532,7 @@
       $('#quoteTitle').textContent = 'Your ' + q.vehicle.name + ' price';
       $('#quoteAmount').textContent = peso(q.total);
       $('#quoteNote').textContent = 'VAT inclusive · ' + qt.id + ' · valid until ' + valid;
-      $('#quoteVehicle').innerHTML = iconFor(v);
+      $('#quoteVehicle').innerHTML = art3d(v);
       $('#quoteBody').innerHTML = `
         <div class="kv"><span>Pick-up</span><span>${esc(qt.pickup.label)}</span></div>
         ${dests.map((d, i) => `<div class="kv"><span>${dests.length > 1 ? 'Stop ' + (i + 1) : 'Drop-off'}</span><span>${esc(d.label)}</span></div>`).join('')}
@@ -748,7 +750,7 @@
         const est = estimateFor(v);
         $('#recResult').innerHTML = `
           <div class="rec-card">
-            <div class="rec-head"><span class="veh-icon">${iconFor(v)}</span>
+            <div class="rec-head"><span class="rec-art drive">${art3d(v)}</span>
               <div><b>${esc(v.name)}</b><small>${v.capacityKg.toLocaleString()} kg · ${esc(v.dimensions)}</small></div>
               ${est ? `<span class="veh-price">${peso(est)}</span>` : ''}
             </div>
@@ -773,7 +775,7 @@
       .map((v) => `
       <div class="fleet-card">
         <div class="fleet-head">
-          <span class="veh-icon">${iconFor(v)}</span>
+          <span class="fleet-art drive">${art3d(v)}</span>
           <div>
             <div class="veh-name">${esc(v.name)}</div>
             <div class="veh-sub">${v.capacityKg.toLocaleString()} kg · ${esc(v.dimensions)}</div>
