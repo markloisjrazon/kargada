@@ -6,7 +6,7 @@
 <title>KARGADA — Fast, simple deliveries</title>
 <meta name="description" content="Book a vehicle in seconds. Set your pickup and drop-off, choose a vehicle and get an instant, VAT-inclusive price.">
 <meta name="theme-color" content="#ffffff">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='16' fill='%23f26522'/><text x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-family='Arial,sans-serif' font-weight='700' font-size='36' fill='%23ffffff'>K</text></svg>">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='16' fill='%231f51ff'/><text x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-family='Arial,sans-serif' font-weight='700' font-size='36' fill='%23ffffff'>K</text></svg>">
 <link rel="stylesheet" href="/vendor/maplibre/maplibre-gl.css">
 <link rel="stylesheet" href="/css/styles.css">
 </head>
@@ -25,7 +25,11 @@
     <button class="tab" data-view="fleet">Vehicles &amp; rates</button>
   </nav>
 
-  <span class="support">24/7 support</span>
+  <div class="account">
+    <a class="admin-link" id="adminLink" href="/admin" hidden>Admin dashboard</a>
+    <span class="who" id="whoAmI"></span>
+    <button class="logout" id="logoutBtn">Log out</button>
+  </div>
 </header>
 
 <!-- ======================================================= BOOKING VIEW -->
@@ -65,9 +69,20 @@
 
         <div class="section-head">
           <h3 class="section-title">Vehicle type</h3>
-          <button class="text-btn" id="recommendBtn">Help me choose</button>
+          <button class="text-btn" id="recommendBtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
+            Which vehicle to select?</button>
         </div>
-        <div class="veh-list" id="vehicleList"></div>
+        <div class="veh-carousel">
+          <button class="veh-nav prev" id="vehPrev" aria-label="Previous vehicles">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>
+          </button>
+          <div class="veh-strip" id="vehicleList" role="listbox" aria-label="Vehicle type"></div>
+          <button class="veh-nav next" id="vehNext" aria-label="More vehicles">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>
+          </button>
+        </div>
+        <div class="veh-detail" id="vehicleDetail" hidden></div>
 
         <h3 class="section-title">Additional services</h3>
         <div class="svc-list" id="serviceList"></div>
@@ -92,8 +107,13 @@
           <span class="cc">+63</span>
           <input type="tel" id="senderPhone" class="input" placeholder="9XX XXX XXXX *">
         </div>
-        <input type="text" id="senderCompany" class="input" placeholder="Company (optional)">
         <input type="email" id="senderEmail" class="input" placeholder="Email for the invoice (optional)">
+
+        <h3 class="section-title">Invoice details <span class="optional">optional</span></h3>
+        <p class="field-help">Needed on your sales invoice if you're a VAT-registered business claiming input VAT.</p>
+        <input type="text" id="senderCompany" class="input" placeholder="Registered name / company">
+        <input type="text" id="senderAddress" class="input" placeholder="Registered address">
+        <input type="text" id="senderTin" class="input" placeholder="TIN (e.g. 123-456-789-00000)" inputmode="numeric">
 
         <h3 class="section-title">Recipient</h3>
         <input type="text" id="recipientName" class="input" placeholder="Recipient name">
@@ -194,17 +214,38 @@
   </div>
 </div>
 
-<!-- ========================================================= CONFIRMED -->
-<div class="modal-backdrop" id="confirmSheet">
-  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="confTitle">
+<!-- ============================================================== QUOTE -->
+<div class="modal-backdrop" id="quoteSheet">
+  <div class="modal quote-modal" role="dialog" aria-modal="true" aria-labelledby="quoteTitle">
+    <div class="quote-head">
+      <button class="close light" data-close aria-label="Close">✕</button>
+      <div class="quote-title" id="quoteTitle">Your price</div>
+      <div class="quote-amount" id="quoteAmount">₱0.00</div>
+      <div class="quote-note" id="quoteNote">VAT inclusive</div>
+    </div>
+    <div class="quote-vehicle" id="quoteVehicle"></div>
+    <div class="modal-body" id="quoteBody"></div>
+    <div class="modal-foot split">
+      <a class="btn secondary" id="quoteDocLink" target="_blank" rel="noopener">View quotation</a>
+      <button class="btn primary" id="bookNowBtn">Book Now</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================================= CANCEL -->
+<div class="modal-backdrop" id="cancelSheet">
+  <div class="modal small" role="alertdialog" aria-modal="true" aria-labelledby="cancelTitle" aria-describedby="cancelText">
     <div class="modal-head">
-      <h3 id="confTitle">Order placed</h3>
+      <h3 id="cancelTitle">Cancel this order?</h3>
       <button class="close" data-close aria-label="Close">✕</button>
     </div>
-    <div class="modal-body" id="confirmBody"></div>
+    <div class="modal-body">
+      <p id="cancelText" class="muted">Order <b id="cancelRef"></b> will be cancelled and its invoice marked void. This can't be undone.</p>
+      <textarea id="cancelReason" class="input" rows="2" placeholder="Reason (optional)"></textarea>
+    </div>
     <div class="modal-foot">
-      <a class="btn secondary" id="invoiceLink" target="_blank" rel="noopener">View invoice</a>
-      <button class="btn primary" id="trackBtn">Track order</button>
+      <button class="btn secondary" data-close>Keep order</button>
+      <button class="btn danger" id="confirmCancelBtn">Yes, cancel order</button>
     </div>
   </div>
 </div>

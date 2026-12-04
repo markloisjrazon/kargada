@@ -1,0 +1,239 @@
+/* ===================================================================
+   KARGADA — admin dashboard
+   Every customer order, newest first. Confirm, complete or cancel.
+   =================================================================== */
+(function () {
+  'use strict';
+
+  const $ = (s, r) => (r || document).querySelector(s);
+  const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+  const peso = (n) =>
+    '₱' + Number(n || 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const esc = (s) =>
+    String(s == null ? '' : s).replace(/[&<>"']/g, (c) =>
+      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const short = (l) => String(l || '').split(',')[0];
+  const when = (iso) => {
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? '—'
+      : d.toLocaleString('en-PH', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  };
+
+  const LABEL = { PENDING: 'Awaiting', CONFIRMED: 'Confirmed', COMPLETED: 'Completed', CANCELLED: 'Cancelled' };
+  const state = { bookings: [], customers: 0, filter: 'ALL', query: '', cancelId: null, seen: null };
+
+  function toast(msg, err) {
+    const el = $('#toast');
+    el.textContent = msg;
+    el.className = 'toast show' + (err ? ' error' : '');
+    clearTimeout(el._t);
+    el._t = setTimeout(() => (el.className = 'toast'), 3200);
+  }
+
+  async function api(path, options) {
+    const res = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...options });
+    if (res.status === 401) { location.href = '/login?next=/admin'; throw new Error('Please log in.'); }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Request failed (' + res.status + ')');
+    return data;
+  }
+
+  // -------------------------------------------------------------- data --
+  async function load(quiet) {
+    try {
+      const data = await api('/api/admin/bookings');
+      const before = state.seen;
+      state.bookings = data.bookings;
+      state.customers = data.customers;
+      state.seen = new Set(data.bookings.map((b) => b.id));
+      if (before) {
+        const fresh = data.bookings.filter((b) => !before.has(b.id)).length;
+        if (fresh) toast(fresh + ' new order' + (fresh > 1 ? 's' : '') + ' received.');
+      }
+      $('#updatedAt').textContent = 'Updated ' + new Date().toLocaleTimeString('en-PH', { hour: 'numeric', minute: '2-digit' }) +
+        ' · refreshes every 20 seconds';
+      render();
+    } catch (err) {
+      if (!quiet) toast(err.message, true);
+    }
+  }
+
+  async function setStatus(id, status, reason) {
+    try {
+      const updated = await api('/api/admin/bookings/' + encodeURIComponent(id) + '/status', {
+        method: 'POST', body: JSON.stringify({ status, reason })
+      });
+      const i = state.bookings.findIndex((b) => b.id === id);
+      if (i >= 0) state.bookings[i] = updated;
+      render();
+      toast('Order ' + id + ' ' + LABEL[status].toLowerCase() + '.');
+      if ($('#detailSheet').classList.contains('open')) openDetail(id);
+    } catch (err) {
+      toast(err.message, true);
+    }
+  }
+
+  // ------------------------------------------------------------ render --
+  function renderStats() {
+    const count = (s) => state.bookings.filter((b) => b.status === s).length;
+    const revenue = state.bookings
+      .filter((b) => b.status === 'CONFIRMED' || b.status === 'COMPLETED')
+      .reduce((t, b) => t + b.quote.total, 0);
+    const tiles = [
+      ['Awaiting confirmation', count('PENDING'), 'hot'],
+      ['Confirmed', count('CONFIRMED')],
+      ['Completed', count('COMPLETED')],
+      ['Cancelled', count('CANCELLED')],
+      ['Booked revenue', peso(revenue)],
+      ['Customers', state.customers]
+    ];
+    $('#stats').innerHTML = tiles.map(([k, v, hot]) =>
+      `<div class="stat${hot ? ' hot' : ''}"><span>${k}</span><b>${v}</b></div>`).join('');
+    $$('#filters .seg').forEach((b) => {
+      const n = b.dataset.filter === 'ALL' ? state.bookings.length : count(b.dataset.filter);
+      b.textContent = (b.dataset.filter === 'ALL' ? 'All' : LABEL[b.dataset.filter]) + ' (' + n + ')';
+    });
+  }
+
+  function matches(b) {
+    if (state.filter !== 'ALL' && b.status !== state.filter) return false;
+    if (!state.query) return true;
+    const c = b.contact || {};
+    const hay = [b.id, b.invoiceNo, c.name, c.phone, c.email, c.company, b.pickup.label,
+      ...b.destinations.map((d) => d.label), b.quote.vehicle.name].join(' ').toLowerCase();
+    return hay.includes(state.query);
+  }
+
+  function actionButtons(b, big) {
+    const sz = big ? '' : ' sm';
+    const out = [];
+    if (b.status === 'PENDING') out.push(`<button class="btn primary${sz}" data-act="CONFIRMED" data-id="${esc(b.id)}">Confirm</button>`);
+    if (b.status === 'CONFIRMED') out.push(`<button class="btn primary${sz}" data-act="COMPLETED" data-id="${esc(b.id)}">Mark completed</button>`);
+    if (b.status === 'PENDING' || b.status === 'CONFIRMED') out.push(`<button class="btn ghost-danger${sz}" data-act="CANCEL" data-id="${esc(b.id)}">Cancel</button>`);
+    out.push(`<a class="btn secondary${sz}" href="/invoice/${encodeURIComponent(b.id)}" target="_blank" rel="noopener">Invoice</a>`);
+    return out.join('');
+  }
+
+  function render() {
+    renderStats();
+    const list = state.bookings.filter(matches);
+    $('#empty').hidden = list.length > 0;
+    $('#rows').innerHTML = list.map((b) => {
+      const c = b.contact || {};
+      const last = b.destinations[b.destinations.length - 1];
+      return `
+      <tr data-row="${esc(b.id)}" class="${b.status === 'PENDING' ? 'is-pending' : ''}">
+        <td><b class="ref">${esc(b.id)}</b><small>${when(b.createdAt)}</small></td>
+        <td><b>${esc(c.name)}</b><small>+63 ${esc(c.phone)}${c.company ? ' · ' + esc(c.company) : ''}</small></td>
+        <td class="route-cell"><span>${esc(short(b.pickup.label))} → ${esc(short(last.label))}</span>
+          <small>${b.destinations.length > 1 ? b.destinations.length + ' drop-offs · ' : ''}${b.quote.distanceKm.toFixed(1)} km</small></td>
+        <td><span>${esc(b.quote.vehicle.name)}</span><small>${b.schedulingMode === 'schedule' ? when(b.pickupAt) : 'ASAP'}</small></td>
+        <td class="num"><b>${peso(b.quote.total)}</b><small>${b.paymentMethod === 'billed' ? 'Billed' : 'Cash/GCash'}</small></td>
+        <td><span class="badge s-${b.status.toLowerCase()}">${LABEL[b.status] || esc(b.status)}</span></td>
+        <td class="actions">${actionButtons(b)}</td>
+      </tr>`;
+    }).join('');
+  }
+
+  // ----------------------------------------------------------- details --
+  function openDetail(id) {
+    const b = state.bookings.find((x) => x.id === id);
+    if (!b) return;
+    const c = b.contact || {};
+    const r = b.recipient || {};
+    const kv = (k, v) => (v ? `<div class="kv"><span>${k}</span><span>${v}</span></div>` : '');
+    $('#detailTitle').textContent = 'Order ' + b.id;
+    $('#detailStatus').textContent = LABEL[b.status] || b.status;
+    $('#detailBody').innerHTML = `
+      <h4 class="mini-title">Customer</h4>
+      ${kv('Name', esc(c.name))}${kv('Mobile', '+63 ' + esc(c.phone))}${kv('Email', esc(c.email))}
+      ${kv('Company', esc(c.company))}${kv('Address', esc(c.address))}${kv('TIN', esc(c.tin))}
+      ${kv('Account', b.account ? esc(b.account.name) + ' · ' + esc(b.account.email || '+63 ' + b.account.phone) : 'No account (older order)')}
+      <h4 class="mini-title">Route</h4>
+      <div class="sum-stop"><span class="stop-dot pickup"></span><span>${esc(b.pickup.label)}</span></div>
+      ${b.destinations.map((d, i) => `<div class="sum-stop"><span class="stop-dot drop">${b.destinations.length > 1 ? i + 1 : ''}</span><span>${esc(d.label)}</span></div>`).join('')}
+      ${kv('Distance', b.quote.distanceKm.toFixed(2) + ' km · about ' + b.quote.durationMin + ' min')}
+      ${kv('Vehicle', esc(b.quote.vehicle.name))}
+      ${kv('Pick-up', b.schedulingMode === 'schedule' ? when(b.pickupAt) : 'As soon as possible')}
+      ${kv('Recipient', esc([r.name, r.phone && '+63 ' + r.phone].filter(Boolean).join(' · ')))}
+      ${kv('Notes', esc(b.notes))}
+      <h4 class="mini-title">Charges</h4>
+      ${b.quote.lines.map((l) => kv(esc(l.label), peso(l.amount))).join('')}
+      <div class="kv total"><span>Total (VAT inclusive)</span><span>${peso(b.quote.total)}</span></div>
+      <h4 class="mini-title">History</h4>
+      ${kv('Placed', when(b.createdAt))}${kv('Confirmed', b.confirmedAt && when(b.confirmedAt))}
+      ${kv('Completed', b.completedAt && when(b.completedAt))}
+      ${kv('Cancelled', b.cancelledAt && when(b.cancelledAt) + ' by ' + esc(b.cancelledBy || '—') + (b.cancelReason ? ' · ' + esc(b.cancelReason) : ''))}`;
+    $('#detailFoot').innerHTML = actionButtons(b, true);
+    openModal($('#detailSheet'));
+  }
+
+  // ------------------------------------------------------------ modals --
+  const openModal = (el) => el.classList.add('open');
+  const closeModal = (el) => el.classList.remove('open');
+
+  function askCancel(id) {
+    state.cancelId = id;
+    $('#cancelRef').textContent = id;
+    $('#cancelReason').value = '';
+    openModal($('#cancelSheet'));
+  }
+
+  function onAction(e) {
+    const btn = e.target.closest('[data-act]');
+    if (btn) {
+      e.stopPropagation();
+      if (btn.dataset.act === 'CANCEL') askCancel(btn.dataset.id);
+      else setStatus(btn.dataset.id, btn.dataset.act);
+      return true;
+    }
+    return !!e.target.closest('a');
+  }
+
+  // -------------------------------------------------------------- wire --
+  async function boot() {
+    try {
+      const me = await api('/api/auth/me');
+      if (me.user.role !== 'admin') { location.href = '/'; return; }
+      $('#whoAmI').textContent = me.user.name;
+    } catch (err) { return; }
+
+    $('#logoutBtn').addEventListener('click', async () => {
+      await fetch('/api/auth/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      location.href = '/login';
+    });
+    $('#refreshBtn').addEventListener('click', () => load());
+    $$('#filters .seg').forEach((b) => b.addEventListener('click', () => {
+      state.filter = b.dataset.filter;
+      $$('#filters .seg').forEach((x) => x.classList.toggle('active', x === b));
+      render();
+    }));
+    $('#search').addEventListener('input', (e) => { state.query = e.target.value.trim().toLowerCase(); render(); });
+
+    $('#rows').addEventListener('click', (e) => {
+      if (onAction(e)) return;
+      const row = e.target.closest('[data-row]');
+      if (row) openDetail(row.dataset.row);
+    });
+    $('#detailFoot').addEventListener('click', onAction);
+
+    $('#confirmCancelBtn').addEventListener('click', async () => {
+      if (!state.cancelId) return;
+      closeModal($('#cancelSheet'));
+      await setStatus(state.cancelId, 'CANCELLED', $('#cancelReason').value.trim());
+      state.cancelId = null;
+    });
+
+    $$('.modal-backdrop').forEach((bd) => bd.addEventListener('click', (e) => {
+      if (e.target === bd || e.target.closest('[data-close]')) closeModal(bd);
+    }));
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') $$('.modal-backdrop.open').forEach(closeModal);
+    });
+
+    await load();
+    setInterval(() => { if (!document.hidden) load(true); }, 20000);
+  }
+
+  document.addEventListener('DOMContentLoaded', boot);
+})();

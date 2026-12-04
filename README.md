@@ -79,6 +79,13 @@ npm test
 | `DATA_DIR` | `./data` | Where bookings are written. Point it at a Railway volume for storage that survives redeploys. |
 | `MAP_STYLE_DARK` | OpenFreeMap `dark` | MapLibre style URL used by the dark theme. |
 | `MAP_STYLE_LIGHT` | OpenFreeMap `positron` | MapLibre style URL used by the light theme. |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | — | Your admin login for `/admin` (password ≥ 10 characters). Created or updated on every start. |
+| `SELLER_REGISTERED_NAME`, `SELLER_TIN`, `SELLER_ADDRESS` | — | Seller details printed on the BIR sales invoice (TIN as `123-456-789-00000`). |
+| `SELLER_BUSINESS_NAME`, `SELLER_PHONE`, `SELLER_EMAIL` | KARGADA Logistics, —, support@kargada.ph | Optional extra seller details. |
+| `SELLER_CAS_ACK_NO`, `SELLER_CAS_ACK_DATE` | — | BIR CAS / e-invoicing acknowledgment certificate, printed when set. |
+| `TRANSPORTIFY_API_KEY` | — | Use live Transportify rates and distance. Without it, the KARGADA rate card is used. |
+| `TRANSPORTIFY_API_BASE` | `https://api.sandbox.deliveree.com` | Switch to `https://api.deliveree.com` when live. |
+| `TRANSPORTIFY_VEHICLE_MAP` | auto by payload | JSON mapping KARGADA vehicle ids to Transportify `vehicle_type_id`s. |
 
 Without a volume, bookings live in memory for the life of the container and the
 app logs that persistence is disabled — the booking flow is unaffected.
@@ -97,7 +104,12 @@ app logs that persistence is disabled — the booking flow is unaffected.
 | `POST` | `/api/bookings` | Create a booking and generate its invoice number. |
 | `GET` | `/api/bookings` | List recent bookings. |
 | `GET` | `/api/bookings/:id` | Fetch one booking. |
-| `GET` | `/invoice/:id` | Printable HTML invoice (Print → Save as PDF). |
+| `POST` | `/api/quotations` | Save a quotation (valid 24 hours). |
+| `POST` | `/api/bookings/:id/cancel` | Cancel your own pending or confirmed order. |
+| `GET` | `/api/admin/bookings` | All orders (admin). |
+| `POST` | `/api/admin/bookings/:id/status` | Confirm, complete or cancel an order (admin). |
+| `GET` | `/quotation/:id` | Printable quotation. |
+| `GET` | `/invoice/:id` | Printable BIR-style sales invoice (Print → Save as PDF). |
 | `GET` | `/healthz` | Health check. |
 
 ### Resilience

@@ -23,10 +23,13 @@
     geometry: null,          // [[lat, lng], ...]
     routeProvider: null,
     quote: null,
+    quotation: null,         // saved quotation { id, ... }
+    rates: {},               // live per-vehicle fares { vehicleId: { amount, distanceKm } }
+    rateSource: 'kargada',
     recommender: { weightKg: null, volumeM3: null, weatherSensitive: false, oversized: false }
   };
 
-  const BRAND = '#f26522';
+  const BRAND = '#1f51ff';
   const MAX_STOPS = 5;
 
   const $ = (sel, root) => (root || document).querySelector(sel);
@@ -55,6 +58,10 @@
 
   async function api(path, options) {
     const res = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...options });
+    if (res.status === 401) {
+      location.href = '/login?next=' + encodeURIComponent(location.pathname + location.hash);
+      throw new Error('Please log in.');
+    }
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || 'Request failed (' + res.status + ')');
     return data;
@@ -302,6 +309,7 @@
       state.durationMin = 0;
       state.geometry = null;
       state.quote = null;
+      state.rates = {};
       drawMap();
       updateRouteChip();
       updateFooter();
@@ -327,10 +335,36 @@
     drawMap();
     updateRouteChip();
     renderVehicles();
-    await refreshQuote();
+    await Promise.all([refreshRates(), refreshQuote()]);
   }
 
   // ---------------------------------------------------------- quoting --
+  const routePoints = () => [state.pickup, ...state.destinations].filter(Boolean);
+
+  /** Fields every server-side price needs. */
+  const pricingBody = () => ({
+    points: routePoints(),
+    distanceKm: state.distanceKm,
+    stops: state.destinations.filter(Boolean).length,
+    services: state.services,
+    driverPreference: state.driverPreference,
+    schedulingMode: state.schedulingMode,
+    pickupAt: state.pickupAt || new Date().toISOString()
+  });
+
+  /** Live fares for every vehicle (Transportify when configured). */
+  async function refreshRates() {
+    if (!state.distanceKm) { state.rates = {}; return; }
+    try {
+      const data = await api('/api/rates', { method: 'POST', body: JSON.stringify(pricingBody()) });
+      state.rates = data.rates || {};
+      state.rateSource = data.source;
+    } catch (err) {
+      state.rates = {};
+    }
+    renderVehicles();
+  }
+
   async function refreshQuote() {
     if (!state.vehicleId || !state.distanceKm) {
       state.quote = null;
@@ -340,14 +374,7 @@
     try {
       state.quote = await api('/api/quote', {
         method: 'POST',
-        body: JSON.stringify({
-          vehicleId: state.vehicleId,
-          distanceKm: state.distanceKm,
-          stops: state.destinations.filter(Boolean).length,
-          services: state.services,
-          driverPreference: state.driverPreference,
-          pickupAt: state.pickupAt || new Date().toISOString()
-        })
+        body: JSON.stringify({ vehicleId: state.vehicleId, ...pricingBody() })
       });
     } catch (err) {
       state.quote = null;
@@ -363,36 +390,60 @@
     let meta;
     if (!state.distanceKm) meta = 'Set a route to see the price';
     else if (!state.vehicleId) meta = state.distanceKm.toFixed(1) + ' km · choose a vehicle';
-    else meta = state.distanceKm.toFixed(1) + ' km · VAT inclusive';
+    else meta = (state.quote ? state.quote.distanceKm : state.distanceKm).toFixed(1) + ' km · VAT inclusive';
     $('#priceKm').textContent = meta;
   }
 
   /** Client-side estimate for the vehicle list; the server quote is the real price. */
   function estimateFor(v) {
     if (!state.distanceKm) return null;
+    const live = state.rates[v.id];
+    if (live) return live.amount + state.config.kargadaServiceFee;
     const extra = Math.max(0, state.distanceKm - v.baseKm) * v.perKm;
     return v.baseFare + extra + state.config.kargadaServiceFee;
   }
 
   // --------------------------------------------------------- vehicles --
+  /** "Wing Van 32ft (12 tons)" → "Wing Van 32ft"; the card label leads with the payload. */
+  const cardName = (v) => v.name.replace(/\s*\([^)]*\)/g, '').trim();
+
   function renderVehicles() {
     const list = $('#vehicleList');
+    const keep = list.scrollLeft;
     list.innerHTML = state.config.fleet
       .map((v) => {
         const est = estimateFor(v);
         const on = v.id === state.vehicleId;
         return `
-        <button class="veh${on ? ' selected' : ''}" data-id="${v.id}" aria-pressed="${on}">
-          <span class="veh-icon">${iconFor(v)}</span>
-          <span class="veh-info">
-            <span class="veh-name">${esc(v.name)}</span>
-            <span class="veh-sub">${v.capacityKg.toLocaleString()} kg · ${esc(v.dimensions)}</span>
-            ${on ? `<span class="veh-blurb">${esc(v.blurb)}</span>` : ''}
-          </span>
-          <span class="veh-price">${est ? peso(est) : 'from ' + peso(v.baseFare)}</span>
+        <button class="vcard${on ? ' selected' : ''}" data-id="${v.id}" role="option" aria-selected="${on}">
+          <span class="vcard-art">${iconFor(v)}</span>
+          <span class="vcard-name">${v.capacityKg.toLocaleString()} kg ${esc(cardName(v))}</span>
+          <span class="vcard-price">${est ? peso(est) : 'from ' + peso(v.baseFare)}</span>
         </button>`;
       })
       .join('');
+    list.scrollLeft = keep;
+    updateVehNav();
+
+    const v = state.vehicleId && vehicleById(state.vehicleId);
+    const box = $('#vehicleDetail');
+    box.hidden = !v;
+    if (v) {
+      const est = estimateFor(v);
+      box.innerHTML = `
+        <div class="vd-head">
+          <b>${esc(v.name)}</b>
+          <span>${est ? peso(est) : 'from ' + peso(v.baseFare)}${state.rates[v.id] ? '<small>Transportify rate</small>' : ''}</span>
+        </div>
+        <div class="vd-specs">Up to ${v.capacityKg.toLocaleString()} kg · ${esc(v.dimensions)}</div>
+        <p>${esc(v.blurb)}</p>`;
+    }
+  }
+
+  function updateVehNav() {
+    const s = $('#vehicleList');
+    $('#vehPrev').hidden = s.scrollLeft < 8;
+    $('#vehNext').hidden = s.scrollLeft + s.clientWidth > s.scrollWidth - 8;
   }
 
   async function selectVehicle(id) {
@@ -453,11 +504,49 @@
     if (state.step === 1) {
       const problem = validateStep1();
       if (problem) return toast(problem, true);
-      const q = state.quote || (await refreshQuote());
-      if (q) goToStep(2);
+      await showQuotation();
       return;
     }
     await placeOrder();
+  }
+
+  /** Saves a quotation on the server and shows it with Book Now. */
+  async function showQuotation() {
+    const btn = $('#nextBtn');
+    btn.disabled = true;
+    try {
+      const qt = await api('/api/quotations', {
+        method: 'POST',
+        body: JSON.stringify({ vehicleId: state.vehicleId, ...pricingBody() })
+      });
+      state.quotation = qt;
+      state.quote = qt.quote;
+      updateFooter();
+
+      const q = qt.quote;
+      const v = vehicleById(state.vehicleId);
+      const dests = qt.destinations;
+      const valid = new Date(qt.validUntil).toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' });
+      $('#quoteTitle').textContent = 'Your ' + q.vehicle.name + ' price';
+      $('#quoteAmount').textContent = peso(q.total);
+      $('#quoteNote').textContent = 'VAT inclusive · ' + qt.id + ' · valid until ' + valid;
+      $('#quoteVehicle').innerHTML = iconFor(v);
+      $('#quoteBody').innerHTML = `
+        <div class="kv"><span>Pick-up</span><span>${esc(qt.pickup.label)}</span></div>
+        ${dests.map((d, i) => `<div class="kv"><span>${dests.length > 1 ? 'Stop ' + (i + 1) : 'Drop-off'}</span><span>${esc(d.label)}</span></div>`).join('')}
+        <div class="kv"><span>Distance</span><span>${q.distanceKm.toFixed(1)} km</span></div>
+        <div class="kv"><span>Est. duration</span><span>${q.durationMin} min</span></div>
+        <div class="kv"><span>Price</span><span>${peso(q.total)}</span></div>
+        <div class="kv"><span>Includes</span><span>Driver, fuel, 1 extra helper, loading/unloading, insurance</span></div>
+        <div class="kv"><span>Expenses</span><span>Tolls and parking are reimbursed at cost, with your approval first.</span></div>
+        ${q.rateSource === 'transportify' ? '<p class="muted small">Transport fare based on the live Transportify rate for this route.</p>' : ''}`;
+      $('#quoteDocLink').href = '/quotation/' + encodeURIComponent(qt.id);
+      openModal($('#quoteSheet'));
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      btn.disabled = false;
+    }
   }
 
   function renderSummary() {
@@ -496,8 +585,6 @@
   }
 
   // ---------------------------------------------------------- booking --
-  let lastBooking = null;
-
   async function placeOrder() {
     const name = $('#senderName').value.trim();
     const phone = $('#senderPhone').value.replace(/\s/g, '');
@@ -510,21 +597,20 @@
       const booking = await api('/api/bookings', {
         method: 'POST',
         body: JSON.stringify({
+          ...pricingBody(),
           vehicleId: state.vehicleId,
+          quotationId: state.quotation ? state.quotation.id : null,
           pickup: state.pickup,
           destinations: state.destinations.filter(Boolean),
-          distanceKm: state.distanceKm,
-          services: state.services,
-          driverPreference: state.driverPreference,
           assignedDriver: $('#assignDriver').value.trim() || null,
-          schedulingMode: state.schedulingMode,
-          pickupAt: state.pickupAt || new Date().toISOString(),
           paymentMethod: state.paymentMethod,
           notes: $('#notes').value.trim(),
           contact: {
             name, phone,
             company: $('#senderCompany').value.trim(),
-            email: $('#senderEmail').value.trim()
+            email: $('#senderEmail').value.trim(),
+            address: $('#senderAddress').value.trim(),
+            tin: $('#senderTin').value.trim()
           },
           recipient: {
             name: $('#recipientName').value.trim(),
@@ -533,40 +619,13 @@
         })
       });
 
-      booking._geometry = state.geometry;
-      lastBooking = booking;
-      $('#confirmBody').innerHTML = `
-        <div class="done-badge" aria-hidden="true">✓</div>
-        <p class="done-text">We're finding a driver for you. You'll get an SMS once one accepts.</p>
-        <div class="kv"><span>Order</span><span>${esc(booking.id)}</span></div>
-        <div class="kv"><span>Invoice</span><span>${esc(booking.invoiceNo)}</span></div>
-        <div class="kv"><span>Vehicle</span><span>${esc(booking.quote.vehicle.name)}</span></div>
-        <div class="kv total"><span>Total</span><span>${peso(booking.quote.total)}</span></div>`;
-      $('#invoiceLink').href = '/invoice/' + encodeURIComponent(booking.id);
-      openModal($('#confirmSheet'));
-      resetBooking();
+      // Straight to the sales invoice.
+      window.location.href = '/invoice/' + encodeURIComponent(booking.id);
     } catch (err) {
       toast(err.message, true);
     } finally {
       btn.disabled = false;
     }
-  }
-
-  /** Clears the form for the next order once one has been placed. */
-  function resetBooking() {
-    Object.assign(state, {
-      pickup: null, destinations: [null], vehicleId: null,
-      distanceKm: 0, durationMin: 0, geometry: null, quote: null
-    });
-    $('#pickupInput').value = '';
-    ['#senderName', '#senderPhone', '#senderCompany', '#senderEmail', '#recipientName', '#recipientPhone', '#notes']
-      .forEach((s) => ($(s).value = ''));
-    renderDestinations();
-    renderVehicles();
-    drawMap();
-    updateRouteChip();
-    updateFooter();
-    goToStep(1);
   }
 
   // ----------------------------------------------------- live tracking --
@@ -727,6 +786,10 @@
       .join('');
   }
 
+  const STATUS_LABEL = {
+    PENDING: 'Awaiting confirmation', CONFIRMED: 'Confirmed', COMPLETED: 'Completed', CANCELLED: 'Cancelled'
+  };
+
   async function loadOrders() {
     const list = $('#ordersList');
     try {
@@ -740,7 +803,7 @@
         <div class="order">
           <div class="order-top">
             <span class="order-id">${esc(b.id)}</span>
-            <span class="badge">${esc(b.status)}</span>
+            <span class="badge s-${esc(b.status.toLowerCase())}">${esc(STATUS_LABEL[b.status] || b.status)}</span>
             <span class="order-total">${peso(b.quote.total)}</span>
           </div>
           <div class="order-route">
@@ -750,8 +813,9 @@
           <div class="order-foot">
             <span class="muted small">${esc(b.quote.vehicle.name)} · ${b.quote.distanceKm.toFixed(1)} km</span>
             <span class="order-actions">
+              ${b.status === 'CONFIRMED' || b.status === 'PENDING' ? `<button class="btn ghost-danger sm" data-cancel="${esc(b.id)}">Cancel</button>` : ''}
               <a class="btn secondary sm" href="/invoice/${encodeURIComponent(b.id)}" target="_blank" rel="noopener">Invoice</a>
-              <button class="btn primary sm" data-track="${esc(b.id)}">Track</button>
+              ${b.status === 'CONFIRMED' ? `<button class="btn primary sm" data-track="${esc(b.id)}">Track</button>` : ''}
             </span>
           </div>
         </div>`)
@@ -761,8 +825,40 @@
           const booking = data.bookings.find((b) => b.id === btn.dataset.track);
           if (booking) openTracking(booking);
         }));
+      $$('[data-cancel]', list).forEach((btn) =>
+        btn.addEventListener('click', () => askCancel(btn.dataset.cancel)));
     } catch (err) {
       list.innerHTML = '<div class="empty">Could not load orders right now.</div>';
+    }
+  }
+
+  // ------------------------------------------------------- cancelling --
+  let cancelId = null;
+
+  function askCancel(id) {
+    cancelId = id;
+    $('#cancelRef').textContent = id;
+    $('#cancelReason').value = '';
+    openModal($('#cancelSheet'));
+  }
+
+  async function confirmCancel() {
+    if (!cancelId) return;
+    const btn = $('#confirmCancelBtn');
+    btn.disabled = true;
+    try {
+      await api('/api/bookings/' + encodeURIComponent(cancelId) + '/cancel', {
+        method: 'POST',
+        body: JSON.stringify({ reason: $('#cancelReason').value.trim() })
+      });
+      closeModal($('#cancelSheet'));
+      toast('Order ' + cancelId + ' cancelled.');
+      cancelId = null;
+      loadOrders();
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      btn.disabled = false;
     }
   }
 
@@ -835,9 +931,22 @@
     });
 
     $('#vehicleList').addEventListener('click', (e) => {
-      const card = e.target.closest('.veh');
-      if (card) selectVehicle(card.dataset.id);
+      const card = e.target.closest('.vcard');
+      if (card) {
+        const id = card.dataset.id;
+        selectVehicle(id);   // re-renders the strip synchronously
+        const fresh = $(`#vehicleList [data-id="${id}"]`);
+        if (fresh) fresh.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+      }
     });
+    $('#vehicleList').addEventListener('scroll', updateVehNav, { passive: true });
+    window.addEventListener('resize', updateVehNav);
+    const page = (dir) => {
+      const s = $('#vehicleList');
+      s.scrollBy({ left: dir * (s.clientWidth - 60), behavior: 'smooth' });
+    };
+    $('#vehPrev').addEventListener('click', () => page(-1));
+    $('#vehNext').addEventListener('click', () => page(1));
 
     $('#serviceList').addEventListener('change', async (e) => {
       const id = e.target.dataset.id;
@@ -873,13 +982,13 @@
           picker.hidden = true;
           state.pickupAt = new Date(Date.now() + 30 * 60000).toISOString();
         }
-        await refreshQuote();
+        await Promise.all([refreshRates(), refreshQuote()]);
       }));
 
     $('#pickupAt').addEventListener('change', async (e) => {
       if (!e.target.value) return;
       state.pickupAt = new Date(e.target.value).toISOString();
-      await refreshQuote();
+      await Promise.all([refreshRates(), refreshQuote()]);
     });
 
     $$('[data-pay]').forEach((btn) =>
@@ -889,6 +998,10 @@
       }));
 
     $('#nextBtn').addEventListener('click', handleNext);
+    $('#bookNowBtn').addEventListener('click', () => {
+      closeModal($('#quoteSheet'));
+      goToStep(2);
+    });
     $('#backBtn').addEventListener('click', () => goToStep(1));
 
     $('#recommendBtn').addEventListener('click', () => {
@@ -896,11 +1009,7 @@
       openModal($('#recommendSheet'));
     });
 
-    $('#trackBtn').addEventListener('click', () => {
-      if (!lastBooking) return;
-      closeModal($('#confirmSheet'));
-      openTracking(lastBooking);
-    });
+    $('#confirmCancelBtn').addEventListener('click', confirmCancel);
 
     $$('.tab').forEach((t) => t.addEventListener('click', () => showView(t.dataset.view)));
 
@@ -910,6 +1019,21 @@
 
   // -------------------------------------------------------------- boot --
   async function boot() {
+    try {
+      const me = await api('/api/auth/me');
+      state.user = me.user;
+      $('#whoAmI').textContent = me.user.name;
+      $('#adminLink').hidden = me.user.role !== 'admin';
+      // Prefill the order contact from the account.
+      $('#senderName').value = me.user.name || '';
+      $('#senderPhone').value = me.user.phone || '';
+      $('#senderEmail').value = me.user.email || '';
+    } catch (err) { return; }
+    $('#logoutBtn').addEventListener('click', async () => {
+      await fetch('/api/auth/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      location.href = '/login';
+    });
+
     try {
       state.config = await api('/api/config');
     } catch (err) {
@@ -927,6 +1051,17 @@
     updateFooter();
     wireUI();
     try { initMap(); } catch (err) { console.error('[kargada] map init failed', err); }
+
+    // Links from the invoice page: /#track=KG-…
+    const m = location.hash.match(/^#track=([A-Za-z0-9-]+)$/);
+    if (m) {
+      history.replaceState(null, '', '/');
+      showView('orders');
+      try {
+        const booking = await api('/api/bookings/' + encodeURIComponent(m[1]));
+        if (booking.status === 'CONFIRMED') openTracking(booking);
+      } catch (err) { toast('Order not found.', true); }
+    }
   }
 
   document.addEventListener('DOMContentLoaded', boot);

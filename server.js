@@ -11,7 +11,9 @@ const fleet = require('./lib/fleet');
 const pricing = require('./lib/pricing');
 const places = require('./lib/places');
 const store = require('./lib/store');
-const { renderInvoice } = require('./lib/invoice');
+const { renderInvoice, renderQuotation } = require('./lib/invoice');
+const transportify = require('./lib/transportify');
+const auth = require('./lib/auth');
 
 /**
  * Build stamp appended to local asset URLs. Because it changes whenever a
@@ -130,7 +132,8 @@ function apiConfig(res) {
     services: fleet.SERVICES,
     driverPreferences: fleet.DRIVER_PREFERENCES,
     surcharges: fleet.SURCHARGES,
-    kargadaServiceFee: fleet.KARGADA_SERVICE_FEE
+    kargadaServiceFee: fleet.KARGADA_SERVICE_FEE,
+    rateSource: transportify.configured() ? 'transportify' : 'kargada'
   });
 }
 
@@ -208,46 +211,144 @@ async function apiRoute(res, body) {
   });
 }
 
-/**
- * Ground elevation for a set of points, from OpenTopoData's SRTM dataset.
- * Returns nulls rather than guesses when the service is unreachable, so the
- * client can hide elevation rather than display an invented figure.
- */
-async function apiElevation(res, body) {
-  const points = Array.isArray(body.points) ? body.points.slice(0, 100) : [];
-  if (!points.length) return sendJson(res, 400, { error: 'No points supplied.' });
+// ----------------------------------------------------------- pricing --
 
-  try {
-    const locs = points.map((p) => `${Number(p.lat).toFixed(5)},${Number(p.lng).toFixed(5)}`).join('|');
-    const url = 'https://api.opentopodata.org/v1/srtm90m?locations=' + encodeURIComponent(locs);
-    const r = await fetchWithTimeout(url);
-    if (r.ok) {
-      const data = await r.json();
-      if (data && Array.isArray(data.results)) {
-        return sendJson(res, 200, {
-          elevations: data.results.map((x) => (typeof x.elevation === 'number' ? x.elevation : null)),
-          provider: 'opentopodata',
-          dataset: 'srtm90m'
-        });
-      }
-    }
-  } catch (err) {
-    // Fall through: elevation is an enhancement, never a blocker.
-  }
+const validPoint = (p) => p && Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng));
 
-  sendJson(res, 200, { elevations: points.map(() => null), provider: null });
+/** Pick-up followed by drop-offs, from either {points} or {pickup, destinations}. */
+function routePoints(body) {
+  const pts = Array.isArray(body.points)
+    ? body.points
+    : [body.pickup].concat(Array.isArray(body.destinations) ? body.destinations : []);
+  return pts.filter(validPoint);
 }
 
-function apiQuote(res, body) {
-  const quote = pricing.buildQuote({
-    vehicleId: body.vehicleId,
-    distanceKm: body.distanceKm,
-    stops: body.stops,
-    services: body.services,
-    driverPreference: body.driverPreference,
+/** Live Transportify fares for the whole fleet, or null to use the rate card. */
+function fleetRates(body) {
+  return transportify.ratesForFleet(fleet.FLEET, routePoints(body), {
+    schedulingMode: body.schedulingMode,
     pickupAt: body.pickupAt
   });
-  sendJson(res, 200, quote);
+}
+
+/** Server-side quote: the browser never decides a price. */
+async function quoteFor(body) {
+  const rates = await fleetRates(body);
+  const points = routePoints(body);
+  return pricing.buildQuote({
+    vehicleId: body.vehicleId,
+    distanceKm: body.distanceKm,
+    stops: body.stops || Math.max(1, points.length - 1),
+    services: body.services,
+    driverPreference: body.driverPreference,
+    pickupAt: body.pickupAt,
+    providerFare: rates && rates[body.vehicleId]
+  });
+}
+
+async function apiQuote(res, body) {
+  sendJson(res, 200, await quoteFor(body));
+}
+
+/** Fare per vehicle for the vehicle list, before one is chosen. */
+async function apiRates(res, body) {
+  const rates = await fleetRates(body);
+  sendJson(res, 200, { source: rates ? 'transportify' : 'kargada', rates: rates || {} });
+}
+
+async function apiCreateQuotation(res, body, user) {
+  const points = routePoints(body);
+  if (points.length < 2) return sendJson(res, 400, { error: 'A pick-up and at least one drop-off are required.' });
+  const quote = await quoteFor(body);
+  const quotation = store.createQuotation({
+    userId: user.id,
+    pickup: points[0],
+    destinations: points.slice(1),
+    schedulingMode: body.schedulingMode === 'schedule' ? 'schedule' : 'quick',
+    pickupAt: body.pickupAt || new Date().toISOString(),
+    quote
+  });
+  sendJson(res, 201, quotation);
+}
+
+const canSee = (user, record) => !!record && (user.role === 'admin' || record.userId === user.id);
+
+const CANCELLABLE = new Set(['PENDING', 'CONFIRMED']);
+
+function apiCancelBooking(res, id, body, user) {
+  const booking = store.getBooking(id);
+  if (!canSee(user, booking)) return sendJson(res, 404, { error: 'Order not found' });
+  if (booking.status === 'CANCELLED') return sendJson(res, 200, booking);
+  if (!CANCELLABLE.has(booking.status)) {
+    return sendJson(res, 409, { error: 'This order can no longer be cancelled.' });
+  }
+  const updated = store.updateBooking(id, {
+    status: 'CANCELLED',
+    cancelledAt: new Date().toISOString(),
+    cancelledBy: user.role === 'admin' ? 'admin' : 'customer',
+    cancelReason: String((body && body.reason) || '').slice(0, 300)
+  });
+  sendJson(res, 200, updated);
+}
+
+// ------------------------------------------------------------ accounts --
+
+function apiSignup(req, res, body) {
+  const name = String(body.name || '').trim();
+  const email = store.normEmail(body.email);
+  const phone = store.normPhone(body.phone);
+  const password = String(body.password || '');
+  if (!name) return sendJson(res, 400, { error: 'Please enter your name.' });
+  if (!/^9\d{9}$/.test(phone)) return sendJson(res, 400, { error: 'Enter a valid mobile number, e.g. 9171234567.' });
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return sendJson(res, 400, { error: 'Enter a valid email address.' });
+  if (password.length < 8) return sendJson(res, 400, { error: 'Use a password of at least 8 characters.' });
+  if (store.findUser(phone) || (email && store.findUser(email))) {
+    return sendJson(res, 409, { error: 'An account with this mobile number or email already exists. Log in instead.' });
+  }
+  const user = store.createUser({ name, email, phone, passwordHash: auth.hashPassword(password) });
+  auth.logIn(req, res, user);
+  sendJson(res, 201, { user: auth.publicUser(user) });
+}
+
+function apiLogin(req, res, body) {
+  if (auth.tooManyAttempts(req)) {
+    return sendJson(res, 429, { error: 'Too many attempts. Please wait 15 minutes and try again.' });
+  }
+  const user = store.findUser(body.identifier);
+  if (!user || !auth.verifyPassword(body.password, user.passwordHash)) {
+    auth.noteFailedAttempt(req);
+    return sendJson(res, 401, { error: 'Wrong mobile number, email or password.' });
+  }
+  auth.clearAttempts(req);
+  auth.logIn(req, res, user);
+  sendJson(res, 200, { user: auth.publicUser(user) });
+}
+
+// --------------------------------------------------------------- admin --
+
+const ADMIN_STATUSES = new Set(['PENDING', 'CONFIRMED', 'COMPLETED', 'CANCELLED']);
+
+function withCustomer(b) {
+  const u = b.userId ? store.getUser(b.userId) : null;
+  return { ...b, account: u ? auth.publicUser(u) : null };
+}
+
+function apiAdminSetStatus(res, id, body, user) {
+  const booking = store.getBooking(id);
+  if (!booking) return sendJson(res, 404, { error: 'Order not found' });
+  const status = String(body.status || '').toUpperCase();
+  if (!ADMIN_STATUSES.has(status)) return sendJson(res, 400, { error: 'Unknown status.' });
+  const now = new Date().toISOString();
+  const patch = { status };
+  if (status === 'CONFIRMED') Object.assign(patch, { confirmedAt: now, confirmedBy: user.email });
+  if (status === 'COMPLETED') patch.completedAt = now;
+  if (status === 'CANCELLED') Object.assign(patch, { cancelledAt: now, cancelledBy: 'admin', cancelReason: String(body.reason || '').slice(0, 300) });
+  sendJson(res, 200, withCustomer(store.updateBooking(id, patch)));
+}
+
+function redirect(res, location) {
+  res.writeHead(302, { Location: location, 'Cache-Control': 'no-store' });
+  res.end();
 }
 
 function apiRecommend(res, body) {
@@ -263,7 +364,7 @@ function apiRecommend(res, body) {
   sendJson(res, 200, result);
 }
 
-function apiCreateBooking(res, body) {
+async function apiCreateBooking(res, body, user) {
   const required = ['vehicleId', 'pickup', 'destinations'];
   for (const key of required) {
     if (!body[key]) return sendJson(res, 400, { error: `Missing field: ${key}` });
@@ -275,21 +376,24 @@ function apiCreateBooking(res, body) {
     return sendJson(res, 400, { error: 'Sender name and phone number are required.' });
   }
 
-  const quote = pricing.buildQuote({
-    vehicleId: body.vehicleId,
-    distanceKm: body.distanceKm,
-    stops: body.destinations.length,
-    services: body.services,
-    driverPreference: body.driverPreference,
-    pickupAt: body.pickupAt
-  });
+  const quote = await quoteFor({ ...body, stops: body.destinations.length });
+  const quotationId = body.quotationId && store.getQuotation(body.quotationId) ? body.quotationId : null;
 
   const booking = store.createBooking({
+    userId: user.id,
     pickup: body.pickup,
     destinations: body.destinations,
     pickupAt: body.pickupAt || new Date().toISOString(),
-    schedulingMode: body.schedulingMode === 'quick' ? 'quick' : 'schedule',
-    contact: body.contact,
+    schedulingMode: body.schedulingMode === 'schedule' ? 'schedule' : 'quick',
+    contact: {
+      name: String(body.contact.name).slice(0, 120),
+      phone: String(body.contact.phone).slice(0, 20),
+      company: String(body.contact.company || '').slice(0, 160),
+      email: String(body.contact.email || '').slice(0, 160),
+      address: String(body.contact.address || '').slice(0, 300),
+      tin: String(body.contact.tin || '').slice(0, 30)
+    },
+    quotationId,
     recipient: body.recipient || null,
     assignedDriver: body.assignedDriver || null,
     paymentMethod: body.paymentMethod || 'cash',
@@ -382,40 +486,112 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, service: 'kargada', time: new Date().toISOString() });
     }
 
+    const user = auth.currentUser(req);
+
+    // ---------------------------------------------------------- accounts
+    if (pathname.startsWith('/api/auth/')) {
+      if (req.method === 'GET' && pathname === '/api/auth/me') {
+        return sendJson(res, user ? 200 : 401, { user: auth.publicUser(user) });
+      }
+      if (req.method === 'POST') {
+        if (!/application\/json/.test(String(req.headers['content-type'] || ''))) {
+          return sendJson(res, 415, { error: 'JSON required' });
+        }
+        const body = await readBody(req);
+        if (pathname === '/api/auth/signup') return apiSignup(req, res, body);
+        if (pathname === '/api/auth/login') return apiLogin(req, res, body);
+        if (pathname === '/api/auth/logout') { auth.logOut(req, res); return sendJson(res, 200, { ok: true }); }
+      }
+      return sendJson(res, 404, { error: 'Unknown endpoint' });
+    }
+
     if (pathname.startsWith('/api/')) {
+      if (!user) return sendJson(res, 401, { error: 'Please log in.' });
+      const isAdmin = user.role === 'admin';
+
       if (req.method === 'GET' && pathname === '/api/config') return apiConfig(res);
       if (req.method === 'GET' && pathname === '/api/geocode') {
         return await apiGeocode(res, url.searchParams.get('q'));
       }
       if (req.method === 'GET' && pathname === '/api/bookings') {
-        return sendJson(res, 200, { bookings: store.listBookings(50) });
+        return sendJson(res, 200, { bookings: store.listBookings(100, (b) => b.userId === user.id) });
       }
 
       const bookingMatch = pathname.match(/^\/api\/bookings\/([A-Za-z0-9-]+)$/);
       if (req.method === 'GET' && bookingMatch) {
         const booking = store.getBooking(bookingMatch[1]);
-        if (!booking) return sendJson(res, 404, { error: 'Booking not found' });
+        if (!canSee(user, booking)) return sendJson(res, 404, { error: 'Order not found' });
         return sendJson(res, 200, booking);
       }
 
+      if (pathname.startsWith('/api/admin/')) {
+        if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
+        if (req.method === 'GET' && pathname === '/api/admin/bookings') {
+          return sendJson(res, 200, {
+            bookings: store.listBookings(2000).map(withCustomer),
+            customers: store.listUsers().filter((u) => u.role !== 'admin').length
+          });
+        }
+      }
+
       if (req.method === 'POST') {
+        // Cross-site forms can't send JSON without a preflight; this blocks CSRF.
+        if (!/application\/json/.test(String(req.headers['content-type'] || ''))) {
+          return sendJson(res, 415, { error: 'JSON required' });
+        }
         const body = await readBody(req);
         if (pathname === '/api/route') return await apiRoute(res, body);
-        if (pathname === '/api/elevation') return await apiElevation(res, body);
-        if (pathname === '/api/quote') return apiQuote(res, body);
+        if (pathname === '/api/quote') return await apiQuote(res, body);
+        if (pathname === '/api/rates') return await apiRates(res, body);
+        if (pathname === '/api/quotations') return await apiCreateQuotation(res, body, user);
+        const cancelMatch = pathname.match(/^\/api\/bookings\/([A-Za-z0-9-]+)\/cancel$/);
+        if (cancelMatch) return apiCancelBooking(res, cancelMatch[1], body, user);
         if (pathname === '/api/recommend') return apiRecommend(res, body);
-        if (pathname === '/api/bookings') return apiCreateBooking(res, body);
+        if (pathname === '/api/bookings') return await apiCreateBooking(res, body, user);
+        const statusMatch = pathname.match(/^\/api\/admin\/bookings\/([A-Za-z0-9-]+)\/status$/);
+        if (statusMatch) {
+          if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
+          return apiAdminSetStatus(res, statusMatch[1], body, user);
+        }
       }
 
       return sendJson(res, 404, { error: 'Unknown endpoint' });
     }
 
+    // ------------------------------------------------------------- pages
+    const nextParam = (p) => '/login?next=' + encodeURIComponent(p);
+
+    if (pathname === '/login' || pathname === '/signup') {
+      if (user) return redirect(res, user.role === 'admin' ? '/admin' : '/');
+      return serveStatic(req, res, '/login.html');
+    }
+    if (pathname === '/login.html' || pathname === '/admin.html') return redirect(res, pathname.replace('.html', ''));
+
+    if (pathname === '/admin') {
+      if (!user) return redirect(res, nextParam('/admin'));
+      if (user.role !== 'admin') return redirect(res, '/');
+      return serveStatic(req, res, '/admin.html');
+    }
+
+    if (pathname === '/' || pathname === '/index.html') {
+      if (!user) return redirect(res, '/login');
+    }
+
     // Printable invoice page.
     const invoiceMatch = pathname.match(/^\/invoice\/([A-Za-z0-9-]+)$/);
     if (invoiceMatch) {
+      if (!user) return redirect(res, nextParam(pathname));
       const booking = store.getBooking(invoiceMatch[1]);
-      if (!booking) return sendText(res, 404, 'Invoice not found');
+      if (!canSee(user, booking)) return sendText(res, 404, 'Invoice not found');
       return sendText(res, 200, renderInvoice(booking), MIME['.html']);
+    }
+
+    const quotationMatch = pathname.match(/^\/quotation\/([A-Za-z0-9-]+)$/);
+    if (quotationMatch) {
+      if (!user) return redirect(res, nextParam(pathname));
+      const quotation = store.getQuotation(quotationMatch[1]);
+      if (!canSee(user, quotation)) return sendText(res, 404, 'Quotation not found');
+      return sendText(res, 200, renderQuotation(quotation), MIME['.html']);
     }
 
     if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -429,6 +605,8 @@ const server = http.createServer(async (req, res) => {
     sendJson(res, status, { error: err.message || 'Server error' });
   }
 });
+
+auth.ensureAdmin();
 
 server.listen(PORT, HOST, () => {
   console.log(`KARGADA listening on http://${HOST}:${PORT}`);

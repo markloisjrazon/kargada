@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admin — KARGADA</title>
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='16' fill='%231f51ff'/><text x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-family='Arial,sans-serif' font-weight='700' font-size='36' fill='%23ffffff'>K</text></svg>">
+<link rel="stylesheet" href="/css/styles.css">
+</head>
+<body class="admin-body">
+
+<header class="topbar">
+  <a class="brand" href="/admin" aria-label="KARGADA admin">
+    <span class="brand-mark">K</span>
+    <span class="brand-name">KARGADA</span>
+  </a>
+  <span class="admin-tag">Admin</span>
+  <div class="account">
+    <a class="admin-link" href="/">Booking app</a>
+    <span class="who" id="whoAmI"></span>
+    <button class="logout" id="logoutBtn">Log out</button>
+  </div>
+</header>
+
+<main class="admin-page">
+  <div class="admin-head">
+    <div>
+      <h1 class="page-title">Orders</h1>
+      <p class="page-sub" id="updatedAt">Loading…</p>
+    </div>
+    <button class="btn secondary sm" id="refreshBtn">Refresh</button>
+  </div>
+
+  <section class="stats" id="stats"></section>
+
+  <div class="admin-tools">
+    <div class="segmented filters" id="filters">
+      <button class="seg active" data-filter="ALL">All</button>
+      <button class="seg" data-filter="PENDING">Awaiting</button>
+      <button class="seg" data-filter="CONFIRMED">Confirmed</button>
+      <button class="seg" data-filter="COMPLETED">Completed</button>
+      <button class="seg" data-filter="CANCELLED">Cancelled</button>
+    </div>
+    <input type="search" id="search" class="input search" placeholder="Search order, customer, phone, place…">
+  </div>
+
+  <div class="table-wrap">
+    <table class="orders-table">
+      <thead>
+        <tr>
+          <th>Order</th><th>Customer</th><th>Route</th><th>Vehicle · pick-up</th>
+          <th class="num">Total</th><th>Status</th><th class="actions-col">Actions</th>
+        </tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div class="empty" id="empty" hidden>No orders here yet.</div>
+  </div>
+</main>
+
+<!-- order details -->
+<div class="modal-backdrop" id="detailSheet">
+  <div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="detailTitle">
+    <div class="modal-head">
+      <div>
+        <div class="eyebrow" id="detailStatus"></div>
+        <h3 id="detailTitle">Order</h3>
+      </div>
+      <button class="close" data-close aria-label="Close">✕</button>
+    </div>
+    <div class="modal-body" id="detailBody"></div>
+    <div class="modal-foot" id="detailFoot"></div>
+  </div>
+</div>
+
+<!-- cancel prompt -->
+<div class="modal-backdrop" id="cancelSheet">
+  <div class="modal small" role="alertdialog" aria-modal="true" aria-labelledby="cancelTitle">
+    <div class="modal-head">
+      <h3 id="cancelTitle">Cancel this order?</h3>
+      <button class="close" data-close aria-label="Close">✕</button>
+    </div>
+    <div class="modal-body">
+      <p class="muted">Order <b id="cancelRef"></b> will be cancelled and its invoice marked void. The customer will see it as cancelled. This can't be undone.</p>
+      <textarea id="cancelReason" class="input" rows="2" placeholder="Reason (shown on the order)"></textarea>
+    </div>
+    <div class="modal-foot">
+      <button class="btn secondary" data-close>Keep order</button>
+      <button class="btn danger" id="confirmCancelBtn">Yes, cancel order</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="/js/admin.js"></script>
+</body>
+</html>

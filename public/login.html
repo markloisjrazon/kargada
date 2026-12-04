@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Log in — KARGADA</title>
+<meta name="theme-color" content="#ffffff">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='16' fill='%231f51ff'/><text x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-family='Arial,sans-serif' font-weight='700' font-size='36' fill='%23ffffff'>K</text></svg>">
+<link rel="stylesheet" href="/css/styles.css">
+</head>
+<body class="auth-body">
+
+<div class="auth-art" aria-hidden="true" id="authArt"></div>
+
+<main class="auth-card">
+  <div class="auth-logo">
+    <span class="brand-mark">K</span>
+    <span class="brand-name">KARGADA</span>
+  </div>
+
+  <!-- LOG IN -->
+  <form id="loginForm" class="auth-form" novalidate>
+    <h1 class="auth-title">Log in</h1>
+    <p class="auth-sub">Book trucks and vans, get instant prices and track your orders.</p>
+
+    <label class="auth-label" for="loginId">Mobile number or email</label>
+    <input id="loginId" class="input" autocomplete="username" placeholder="9XX XXX XXXX or you@email.com" required>
+
+    <label class="auth-label" for="loginPw">Password</label>
+    <div class="pw-wrap">
+      <input id="loginPw" type="password" class="input" autocomplete="current-password" placeholder="Your password" required>
+      <button type="button" class="pw-toggle" data-pw="loginPw" aria-label="Show password">Show</button>
+    </div>
+
+    <p class="auth-error" id="loginError" role="alert"></p>
+    <button class="btn primary full" type="submit">Log In</button>
+
+    <p class="auth-switch">New to KARGADA? <a href="/signup" data-switch="signup">Create a free account</a></p>
+  </form>
+
+  <!-- SIGN UP -->
+  <form id="signupForm" class="auth-form" novalidate hidden>
+    <h1 class="auth-title">Create your account</h1>
+    <p class="auth-sub">It takes less than a minute.</p>
+
+    <label class="auth-label" for="suName">Full name</label>
+    <input id="suName" class="input" autocomplete="name" placeholder="Juan Dela Cruz" required>
+
+    <label class="auth-label" for="suPhone">Mobile number</label>
+    <div class="phone-row">
+      <span class="cc">+63</span>
+      <input id="suPhone" type="tel" class="input" autocomplete="tel-national" placeholder="9XX XXX XXXX" required>
+    </div>
+
+    <label class="auth-label" for="suEmail">Email <span class="optional">optional</span></label>
+    <input id="suEmail" type="email" class="input" autocomplete="email" placeholder="you@email.com">
+
+    <label class="auth-label" for="suPw">Password</label>
+    <div class="pw-wrap">
+      <input id="suPw" type="password" class="input" autocomplete="new-password" placeholder="At least 8 characters" required>
+      <button type="button" class="pw-toggle" data-pw="suPw" aria-label="Show password">Show</button>
+    </div>
+
+    <p class="auth-error" id="signupError" role="alert"></p>
+    <button class="btn primary full" type="submit">Create account</button>
+
+    <p class="auth-switch">Already have an account? <a href="/login" data-switch="login">Log in</a></p>
+  </form>
+</main>
+
+<p class="auth-foot">© KARGADA · 24/7 support</p>
+
+<script src="/js/icons.js"></script>
+<script>
+(function () {
+  'use strict';
+  const $ = (s) => document.querySelector(s);
+  const next = (() => {
+    const n = new URLSearchParams(location.search).get('next') || '';
+    return /^\/(?!\/)/.test(n) ? n : null;     // same-site paths only
+  })();
+
+  function show(which) {
+    $('#loginForm').hidden = which !== 'login';
+    $('#signupForm').hidden = which !== 'signup';
+    document.title = (which === 'login' ? 'Log in' : 'Create account') + ' — KARGADA';
+    history.replaceState(null, '', '/' + which + location.search);
+    (which === 'login' ? $('#loginId') : $('#suName')).focus();
+  }
+  document.querySelectorAll('[data-switch]').forEach((a) =>
+    a.addEventListener('click', (e) => { e.preventDefault(); show(a.dataset.switch); }));
+  if (location.pathname === '/signup') show('signup');
+
+  document.querySelectorAll('.pw-toggle').forEach((b) =>
+    b.addEventListener('click', () => {
+      const input = document.getElementById(b.dataset.pw);
+      const showing = input.type === 'text';
+      input.type = showing ? 'password' : 'text';
+      b.textContent = showing ? 'Show' : 'Hide';
+      b.setAttribute('aria-label', showing ? 'Show password' : 'Hide password');
+    }));
+
+  async function post(path, body, errEl, btn) {
+    errEl.textContent = '';
+    btn.disabled = true;
+    try {
+      const res = await fetch(path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Something went wrong. Please try again.');
+      location.href = next || (data.user.role === 'admin' ? '/admin' : '/');
+    } catch (err) {
+      errEl.textContent = err.message;
+      btn.disabled = false;
+    }
+  }
+
+  $('#loginForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const id = $('#loginId').value.trim();
+    const pw = $('#loginPw').value;
+    if (!id || !pw) { $('#loginError').textContent = 'Enter your mobile number or email, and your password.'; return; }
+    post('/api/auth/login', { identifier: id, password: pw }, $('#loginError'), e.submitter || $('#loginForm button[type=submit]'));
+  });
+
+  $('#signupForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    post('/api/auth/signup', {
+      name: $('#suName').value.trim(),
+      phone: $('#suPhone').value.replace(/\s/g, ''),
+      email: $('#suEmail').value.trim(),
+      password: $('#suPw').value
+    }, $('#signupError'), e.submitter || $('#signupForm button[type=submit]'));
+  });
+
+  // Decorative fleet line-art from the app's own icon set.
+  const icons = window.KARGADA_ICONS || {};
+  $('#authArt').innerHTML = ['wingvan', 'closedvan', 'pickup', 'van', 'sedan', 'opentruck']
+    .map((k, i) => `<span class="art-${i}">${icons[k] || ''}</span>`).join('');
+})();
+</script>
+</body>
+</html>
