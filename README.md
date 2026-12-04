@@ -13,16 +13,11 @@ driver preferences and professional VAT-inclusive invoicing.
 
 | | |
 |---|---|
-| **Command Deck** | A dashboard landing view: active dispatches, total distance and spend, the live shipment, fleet readiness and the recent manifest. |
-| **HUD interface** | Neon-blue console styling — clipped corners, corner bracket frames, glass panels, wide-tracked uppercase labelling, in light and dark. |
-| **Guided booking** | A persistent guide prompt coaches the user through every step and changes with context. |
-| **3-step flow** | Route → Services → Summary, with validation before each step. |
-| **12 vehicle types** | Sedan through to a 40ft / 28-ton wing van, each with its own base fare and per-km rate. |
-| **Vehicle Recommender** | Describe the load; the engine picks the smallest — therefore cheapest — unit that fits. |
-| **3D route world** | A three.js scene built from the real route: a procedural city either side of the corridor, a glowing route tube, chevrons streaming toward the destination, and waypoint pillars with light beams and rotating reticles. Drag to orbit, scroll to zoom. |
-| **2D vector map** | MapLibre GL with OpenFreeMap vector tiles — no API key, no request limits — switchable from the 3D view. |
-| **Live tracking** | A chase camera follows the booked unit along the route through its delivery phases, with a synchronised marker on the 2D map. |
-| **Light & dark themes** | Champagne on obsidian, or ink on bone. Follows the system preference and remembers the choice. |
+| **Simple booking screen** | One page: addresses, vehicle and services on the left, the map on the right, the total price always visible at the bottom. |
+| **2D route map** | MapLibre GL with OpenFreeMap vector tiles — no API key, no request limits. Pickup and drop-off pins joined by the route line. |
+| **12 vehicle types** | Sedan through to a 40ft / 28-ton wing van, each with its own base fare and per-km rate, priced for your route in the list. |
+| **Vehicle Recommender** | "Help me choose": describe the load and it picks the smallest — therefore cheapest — unit that fits. |
+| **Order tracking** | A 2D map follows the booked vehicle along the route through its delivery phases. |
 | **Multi-stop** | Up to five drop-offs, each charged an additional-stop fee. |
 | **Driver preferences** | All drivers, favorites, or assign a named driver. |
 | **Extra services** | Helpers, PPE, document printing and more — all priced and itemised. |
@@ -107,9 +102,9 @@ app logs that persistence is disabled — the booking flow is unaffected.
 
 ### Resilience
 
-Nothing on the page is loaded from a third-party CDN: MapLibre GL and three.js
-are served from `/vendor/`, gzipped by the server, so an ad blocker or a
-filtering ISP cannot break the map or the 3D view.
+Nothing on the page is loaded from a third-party CDN: MapLibre GL is served
+from `/vendor/`, gzipped by the server, so an ad blocker or a filtering ISP
+cannot break the map.
 
 Address search uses OpenStreetMap when the host has outbound network access and
 falls back to a built-in gazetteer of Philippine cities and municipalities
@@ -120,8 +115,7 @@ Map tiles deliberately avoid OpenStreetMap's own raster servers: their usage
 policy forbids application traffic, and a blocked request returns a
 *successful* "Access blocked" image rather than an HTTP error, which no error
 handler can detect. OpenFreeMap serves OSM vector tiles instead, with no key
-and no request limits. The 3D view degrades to a plain progress readout where
-WebGL is unavailable, and the booking flow never depends on either.
+and no request limits. The booking flow never depends on the map.
 
 ---
 
@@ -136,9 +130,7 @@ lib/places.js        offline Philippine gazetteer
 lib/store.js         booking store with JSON persistence
 public/              single-page front end (HTML, CSS, vanilla JS)
 public/js/icons.js   line-art vehicle glyphs
-public/js/truck3d.js vehicle model builder
-public/js/route3d.js three.js route world and chase camera
-public/vendor/       self-hosted MapLibre GL and three.js
+public/vendor/       self-hosted MapLibre GL
 test/pricing.test.js pricing test suite
 ```
 
