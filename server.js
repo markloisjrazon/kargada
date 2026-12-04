@@ -590,6 +590,8 @@ const server = http.createServer(async (req, res) => {
     // ------------------------------------------------------------- pages
     const nextParam = (p) => '/login?next=' + encodeURIComponent(p);
 
+    if (pathname === '/privacy' || pathname === '/terms') return serveStatic(req, res, pathname + '.html');
+
     if (pathname === '/login' || pathname === '/signup') {
       if (user) return redirect(res, user.role === 'admin' ? '/admin' : '/');
       return serveStatic(req, res, '/login.html');
