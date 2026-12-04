@@ -119,19 +119,37 @@
   let mapReady = false;
   let markers = [];
 
-  function initMap() {
+  function mapUnavailable(el, reason) {
+    el.innerHTML = '<div class="map-offline">' + reason + '<br>Booking and pricing still work.</div>';
+  }
+
+  /**
+   * Creates a MapLibre map, or returns null if the browser can't draw one
+   * (for example when WebGL is disabled or blocked). A map failure must never
+   * stop the rest of the page from working.
+   */
+  function createMap(container, options) {
+    const el = typeof container === 'string' ? document.getElementById(container) : container;
     if (!hasMapLib()) {
-      $('#map').innerHTML =
-        '<div class="map-offline">The map could not load on this network.<br>Booking and pricing still work.</div>';
-      return;
+      mapUnavailable(el, 'The map could not load on this network.');
+      return null;
     }
-    map = new maplibregl.Map({
-      container: 'map',
-      style: styleUrl(),
-      center: [121.0, 14.6],
-      zoom: 10,
-      attributionControl: { compact: true }
-    });
+    if (maplibregl.supported && !maplibregl.supported({ failIfMajorPerformanceCaveat: false })) {
+      mapUnavailable(el, 'This browser has graphics (WebGL) turned off, so the map can\'t be shown.');
+      return null;
+    }
+    try {
+      return new maplibregl.Map({ container: el, style: styleUrl(), attributionControl: { compact: true }, ...options });
+    } catch (err) {
+      console.error('[kargada] map failed to start', err);
+      mapUnavailable(el, 'The map couldn\'t start in this browser. Restarting the browser usually fixes it.');
+      return null;
+    }
+  }
+
+  function initMap() {
+    map = createMap('map', { center: [121.0, 14.6], zoom: 10 });
+    if (!map) return;
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
     map.on('load', () => {
       addRouteLayers(map, 'route');
@@ -583,12 +601,10 @@
     const coords = geo.map((g) => [g[1], g[0]]);
 
     let live = null;
-    if (hasMapLib()) {
-      closeTrackMap();
-      trackMap = new maplibregl.Map({
-        container: 'trackMap', style: styleUrl(), center: coords[0], zoom: 11,
-        attributionControl: { compact: true }
-      });
+    closeTrackMap();
+    $('#trackMap').innerHTML = '';
+    trackMap = createMap('trackMap', { center: coords[0], zoom: 11 });
+    if (trackMap) {
       trackMap.on('load', () => {
         addRouteLayers(trackMap, 'trk');
         trackMap.getSource('trk').setData(lineFeature(coords));
@@ -791,8 +807,12 @@
 
     $('#locateBtn').addEventListener('click', () => {
       if (!navigator.geolocation) return toast('Location is not available on this device.', true);
+      const btn = $('#locateBtn');
+      btn.disabled = true;
+      toast('Finding your location…');
       navigator.geolocation.getCurrentPosition(
         (pos) => {
+          btn.disabled = false;
           state.pickup = {
             label: `My location (${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)})`,
             lat: pos.coords.latitude,
@@ -801,7 +821,16 @@
           $('#pickupInput').value = state.pickup.label;
           refreshRoute();
         },
-        () => toast('Could not get your location. Please type the address.', true)
+        (err) => {
+          btn.disabled = false;
+          const why = {
+            1: 'Location access is blocked. Allow it in your browser’s site settings, or type the address.',
+            2: 'Your location isn’t available right now. Please type the address.',
+            3: 'Finding your location took too long. Try again or type the address.'
+          }[err && err.code];
+          toast(why || 'Could not get your location. Please type the address.', true);
+        },
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }
       );
     });
 
@@ -889,7 +918,7 @@
     state.services = state.config.services.filter((s) => s.included).map((s) => s.id);
     state.pickupAt = new Date(Date.now() + 30 * 60000).toISOString();
 
-    initMap();
+    // The form comes first so it works even if the map can't start.
     renderDestinations();
     renderVehicles();
     renderServices();
@@ -897,6 +926,7 @@
     renderFleetPage();
     updateFooter();
     wireUI();
+    try { initMap(); } catch (err) { console.error('[kargada] map init failed', err); }
   }
 
   document.addEventListener('DOMContentLoaded', boot);
