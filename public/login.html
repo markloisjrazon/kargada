@@ -70,7 +70,7 @@
 
 <p class="auth-foot">© KARGADA · 24/7 support</p>
 
-<script src="/js/icons.js"></script>
+<script src="/js/vehicles3d.js"></script>
 <script>
 (function () {
   'use strict';
@@ -136,10 +136,14 @@
     }, $('#signupError'), e.submitter || $('#signupForm button[type=submit]'));
   });
 
-  // Decorative fleet line-art from the app's own icon set.
-  const icons = window.KARGADA_ICONS || {};
-  $('#authArt').innerHTML = ['wingvan', 'closedvan', 'pickup', 'van', 'sedan', 'opentruck']
-    .map((k, i) => `<span class="art-${i}">${icons[k] || ''}</span>`).join('');
+  // Background: KARGADA's own 3D fleet, parked around the card.
+  const v3 = window.KARGADA_VEH3D;
+  if (v3) {
+    $('#authArt').innerHTML = [
+      ['wingvan', 'a-wing'], ['fwd', 'a-truck'], ['pickup', 'a-pickup'],
+      ['suv', 'a-mpv'], ['sedan', 'a-sedan'], ['closedvan', 'a-van']
+    ].map(([k, cls]) => `<span class="${cls}">${v3.render(k)}</span>`).join('');
+  }
 })();
 </script>
 </body>
