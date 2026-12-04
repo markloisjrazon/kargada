@@ -52,9 +52,7 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 }
 .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--ink); }
 .brand-mark {
-  width: 32px; height: 32px; border-radius: 9px;
-  display: grid; place-items: center;
-  background: var(--brand); color: #fff; font-weight: 800; font-size: 18px;
+  width: 32px; height: 32px; display: block; flex: none;
 }
 .brand-name { font-weight: 800; font-size: 18px; letter-spacing: .5px; }
 
@@ -488,7 +486,7 @@ textarea.input { height: auto; padding: 10px 14px; resize: vertical; }
   padding: 36px 36px 28px;
 }
 .auth-logo { display: flex; align-items: center; justify-content: center; gap: 10px; margin-bottom: 26px; }
-.auth-logo .brand-mark { width: 40px; height: 40px; font-size: 22px; border-radius: 11px; }
+.auth-logo .brand-mark { width: 40px; height: 40px; }
 .auth-logo .brand-name { font-size: 24px; color: var(--brand); }
 .auth-title { margin: 0; font-size: 22px; font-weight: 800; }
 .auth-sub { margin: 4px 0 20px; color: var(--ink-2); }
