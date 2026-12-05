@@ -361,6 +361,28 @@ function withCustomer(b) {
   return { ...b, account: u ? auth.publicUser(u) : null };
 }
 
+// -------------------------------------------------------- admin: rates --
+function apiAdminSaveRates(res, body, user) {
+  const ids = new Set(fleet.FLEET.map((v) => v.id));
+  const cards = {};
+  for (const [id, c] of Object.entries(body.cards || {})) {
+    if (!ids.has(id)) continue;
+    const err = rateCard.checkCard(c);
+    if (err) return sendJson(res, 400, { error: (fleet.FLEET.find((v) => v.id === id) || {}).name + ': ' + err + '.' });
+    cards[id] = c;
+  }
+  const markupPct = Number(body.markupPct || 0);
+  if (!(markupPct >= 0 && markupPct <= 300)) return sendJson(res, 400, { error: 'Markup must be between 0% and 300%.' });
+  const settings = { cards, markupPct, updatedAt: new Date().toISOString(), updatedBy: user.email };
+  try { store.saveRateSettings(settings); } catch (e) { return sendJson(res, 500, { error: 'Could not save rates: ' + e.message }); }
+  rateCard.applySettings(settings);
+  fleet.syncFleetRates();
+  rebuildRateTable();
+  console.log('[rates] rate card updated by', user.email, '· markup', markupPct + '%');
+  sendJson(res, 200, { ...rateCard.settingsView(), updatedAt: settings.updatedAt, updatedBy: settings.updatedBy,
+    names: Object.fromEntries(fleet.FLEET.map((v) => [v.id, v.name])) });
+}
+
 // ------------------------------------------------------- driver details --
 // The admin records the real driver and truck before approving an order.
 const PLATE_RE = /^[A-Z0-9]{1,4}[ -]?[A-Z0-9]{2,5}$/;
@@ -686,6 +708,11 @@ const server = http.createServer(async (req, res) => {
           }).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
           return sendJson(res, 200, { customers });
         }
+        if (req.method === 'GET' && pathname === '/api/admin/rates') {
+          const saved = store.getRateSettings() || {};
+          return sendJson(res, 200, { ...rateCard.settingsView(), updatedAt: saved.updatedAt || null, updatedBy: saved.updatedBy || null,
+            names: Object.fromEntries(fleet.FLEET.map((v) => [v.id, v.name])) });
+        }
         if (req.method === 'GET' && pathname === '/api/admin/bookings') {
           return sendJson(res, 200, {
             bookings: store.listBookings(2000).map(withCustomer),
@@ -714,6 +741,10 @@ const server = http.createServer(async (req, res) => {
         if (statusMatch) {
           if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
           return apiAdminSetStatus(res, statusMatch[1], body, user);
+        }
+        if (pathname === '/api/admin/rates') {
+          if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
+          return apiAdminSaveRates(res, body, user);
         }
         const driverMatch = pathname.match(/^\/api\/admin\/bookings\/([A-Za-z0-9-]+)\/driver$/);
         if (driverMatch) {
@@ -797,13 +828,19 @@ auth.ensureAdmin();
 
 // Precomputed fare table: load the persisted snapshot from the database, or
 // build it (~96k rows across the fleet) and persist it for next time.
+function rebuildRateTable() {
+  rateCard.buildTable();
+  return store.saveRateTable(rateCard.tableSnapshot());
+}
+
 (function initRateTable() {
   try {
+    const saved = store.getRateSettings();
+    if (saved) { rateCard.applySettings(saved); fleet.syncFleetRates(); console.log('[rates] admin rate card loaded'); }
     if (rateCard.loadSnapshot(store.getRateTable())) {
       console.log('[rates] loaded fare table from database');
     } else {
-      rateCard.buildTable();
-      const ok = store.saveRateTable(rateCard.tableSnapshot());
+      const ok = rebuildRateTable();
       console.log('[rates] built fare table' + (ok ? ' and persisted to database' : ' (in memory; database read-only)'));
     }
   } catch (err) {

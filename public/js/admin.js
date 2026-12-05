@@ -183,8 +183,10 @@
     $$('.admin-tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === tab));
     $('#ordersSection').hidden = tab !== 'orders';
     $('#customersSection').hidden = tab !== 'customers';
-    $('#pageTitle').textContent = tab === 'orders' ? 'Orders' : 'Customers';
+    $('#ratesSection').hidden = tab !== 'rates';
+    $('#pageTitle').textContent = { orders: 'Orders', customers: 'Customers', rates: 'Rates' }[tab];
     if (tab === 'customers') loadCustomers();
+    if (tab === 'rates') loadRates();
   }
 
   // ----------------------------------------------------------- details --
@@ -295,6 +297,144 @@
       await api('/api/admin/bookings/' + encodeURIComponent(b.id) + '/messages/' + encodeURIComponent(mid), { method: 'POST', body: JSON.stringify({ text, sender: sel ? sel.value : undefined }) });
       chatEditId = null; loadAdminChat(b); toast('Message updated.');
     } catch (err) { toast(err.message, true); }
+  }
+
+  // -------------------------------------------------------------- rates --
+  const rs = { data: null, fitId: null, fit: null };
+  const num = (v) => (v === '' || v == null ? NaN : Number(v));
+
+  async function loadRates() {
+    try {
+      rs.data = await api('/api/admin/rates');
+      $('#markupPct').value = rs.data.markupPct;
+      renderRates();
+    } catch (err) { toast(err.message, true); }
+  }
+
+  /** Card → editable row values (supports one or two distance bands). */
+  function rowValues(card) {
+    const t = card.tiers;
+    return { base: card.base, r1: t[0].perKm, to: t.length > 1 ? t[0].to : '', r2: t.length > 1 ? t[1].perKm : '', stop: card.addStop };
+  }
+
+  function renderRates() {
+    const d = rs.data;
+    $('#ratesMeta').textContent = d.updatedAt ? 'Last saved ' + when(d.updatedAt) + ' by ' + (d.updatedBy || '—') : 'Using KARGADA default rates.';
+    $('#rateRows').innerHTML = d.vehicles.map((v) => {
+      const r = rowValues(v.card);
+      const inp = (k, val, step) => `<input class="input rate-in" type="number" min="0" step="${step}" data-k="${k}" value="${val}">`;
+      return `<tr data-rate="${esc(v.id)}">
+        <td><b>${esc(d.names[v.id] || v.id)}</b>${v.custom ? '<small class="drv-line">edited</small>' : ''}</td>
+        <td class="num">${inp('base', r.base, '1')}</td>
+        <td class="num">${inp('r1', r.r1, '0.01')}</td>
+        <td class="num">${inp('to', r.to, '1')}</td>
+        <td class="num">${inp('r2', r.r2, '0.01')}</td>
+        <td class="num">${inp('stop', r.stop, '1')}</td>
+        <td class="num"><b class="pv" data-pv="${esc(v.id)}"></b></td>
+        <td class="rate-acts"><button class="btn secondary sm" data-fit="${esc(v.id)}">Fit</button>
+          <button class="btn ghost sm" data-reset="${esc(v.id)}" title="Back to KARGADA default">Reset</button></td>
+      </tr>`;
+    }).join('');
+    updatePreviews();
+  }
+
+  function readCard(tr) {
+    const g = (k) => num($(`[data-k="${k}"]`, tr).value);
+    const base = g('base'), r1 = g('r1'), to = g('to'), r2 = g('r2'), stop = g('stop');
+    const tiers = Number.isFinite(to) && to > 0 && Number.isFinite(r2)
+      ? [{ to, perKm: r1 }, { to: null, perKm: r2 }] : [{ to: null, perKm: r1 }];
+    return { base, addStop: Number.isFinite(stop) ? stop : 0, tiers };
+  }
+
+  function priceFor(card, km, markup) {
+    let fare = card.base, prev = 0;
+    for (const t of card.tiers) {
+      const top = t.to == null ? Infinity : t.to;
+      fare += Math.max(0, Math.min(km, top) - prev) * t.perKm;
+      prev = top;
+      if (km <= top) break;
+    }
+    return fare * (1 + (markup || 0) / 100);
+  }
+
+  function updatePreviews() {
+    const km = num($('#previewKm').value) || 0;
+    const markup = num($('#markupPct').value) || 0;
+    $('#pvKm').textContent = km;
+    $$('#rateRows [data-rate]').forEach((tr) => {
+      const c = readCard(tr);
+      const el = $('.pv', tr);
+      el.textContent = Number.isFinite(c.base) && Number.isFinite(c.tiers[0].perKm) ? peso(priceFor(c, km, markup)) : '—';
+    });
+  }
+
+  async function saveRates() {
+    const cards = {};
+    $$('#rateRows [data-rate]').forEach((tr) => { cards[tr.dataset.rate] = readCard(tr); });
+    const err = $('#ratesErr');
+    const bad = Object.entries(cards).find(([, c]) => !Number.isFinite(c.base) || !Number.isFinite(c.tiers[0].perKm));
+    if (bad) { err.textContent = (rs.data.names[bad[0]] || bad[0]) + ': enter a base fare and a per-km rate.'; err.hidden = false; return; }
+    err.hidden = true;
+    const btn = $('#saveRates'); btn.disabled = true;
+    try {
+      rs.data = await api('/api/admin/rates', { method: 'POST', body: JSON.stringify({ cards, markupPct: num($('#markupPct').value) || 0 }) });
+      renderRates();
+      toast('Rates saved. New quotes use them right away.');
+    } catch (e) { err.textContent = e.message; err.hidden = false; }
+    finally { btn.disabled = false; }
+  }
+
+  function resetRate(id) {
+    const v = rs.data.vehicles.find((x) => x.id === id);
+    const tr = $(`#rateRows [data-rate="${id}"]`);
+    const r = rowValues(v.defaults);
+    for (const k of ['base', 'r1', 'to', 'r2', 'stop']) $(`[data-k="${k}"]`, tr).value = r[k];
+    updatePreviews();
+    toast('Reset to default — press Save rates to keep it.');
+  }
+
+  // Fit base + per-km to Transportify quotes (least squares on 2–3 points).
+  function openFit(id) {
+    rs.fitId = id; rs.fit = null;
+    $('#fitTitle').textContent = 'Fit ' + (rs.data.names[id] || id) + ' from quotes';
+    $$('#fitSheet [data-fk], #fitSheet [data-fp]').forEach((i) => (i.value = ''));
+    $('#fitOut').innerHTML = '';
+    $('#fitApply').disabled = true;
+    openModal($('#fitSheet'));
+  }
+
+  function computeFit() {
+    const pts = [0, 1, 2].map((i) => [num($(`#fitSheet [data-fk="${i}"]`).value), num($(`#fitSheet [data-fp="${i}"]`).value)])
+      .filter(([k, p]) => k > 0 && p > 0);
+    const out = $('#fitOut');
+    rs.fit = null; $('#fitApply').disabled = true;
+    if (pts.length < 2) { out.innerHTML = '<p class="muted small">Enter at least two quotes.</p>'; return; }
+    const n = pts.length, sx = pts.reduce((a, p) => a + p[0], 0), sy = pts.reduce((a, p) => a + p[1], 0);
+    const sxx = pts.reduce((a, p) => a + p[0] * p[0], 0), sxy = pts.reduce((a, p) => a + p[0] * p[1], 0);
+    const den = n * sxx - sx * sx;
+    if (Math.abs(den) < 1e-9) { out.innerHTML = '<p class="drv-err">Use quotes with different distances.</p>'; return; }
+    const perKm = Math.round(((n * sxy - sx * sy) / den) * 100) / 100;
+    const base = Math.round((sy - perKm * sx) / n);
+    if (perKm < 0 || base < 0) { out.innerHTML = '<p class="drv-err">These quotes don\'t fit a base + per-km price (check the distances).</p>'; return; }
+    const rows = pts.map(([k, p]) => {
+      const f = base + perKm * k;
+      return `<div class="kv"><span>${k} km · Transportify ${peso(p)}</span><span>KARGADA ${peso(f)} <small class="${Math.abs(f - p) <= 5 ? 'ok' : 'warn'}">${f - p >= 0 ? '+' : ''}${Math.round(f - p)}</small></span></div>`;
+    }).join('');
+    out.innerHTML = `<div class="fit-res"><b>Base ${peso(base)}</b> + <b>₱${perKm}/km</b></div>${rows}`;
+    rs.fit = { base, perKm };
+    $('#fitApply').disabled = false;
+  }
+
+  function applyFit() {
+    if (!rs.fit) return;
+    const tr = $(`#rateRows [data-rate="${rs.fitId}"]`);
+    $('[data-k="base"]', tr).value = rs.fit.base;
+    $('[data-k="r1"]', tr).value = rs.fit.perKm;
+    $('[data-k="to"]', tr).value = '';
+    $('[data-k="r2"]', tr).value = '';
+    closeModal($('#fitSheet'));
+    updatePreviews();
+    toast('Rates filled in — press Save rates to apply.');
   }
 
   // ----------------------------------------------------- driver details --
@@ -414,7 +554,7 @@
       await fetch('/api/auth/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
       location.href = '/login';
     });
-    $('#refreshBtn').addEventListener('click', () => (state.tab === 'customers' ? loadCustomers() : load()));
+    $('#refreshBtn').addEventListener('click', () => (state.tab === 'customers' ? loadCustomers() : state.tab === 'rates' ? loadRates() : load()));
     $$('.admin-tab').forEach((t) => t.addEventListener('click', () => showTab(t.dataset.tab)));
     $('#custSearch').addEventListener('input', (e) => { state.custQuery = e.target.value.trim().toLowerCase(); renderCustomers(); });
     $$('#filters .seg').forEach((b) => b.addEventListener('click', () => {
@@ -430,6 +570,16 @@
       if (row) openDetail(row.dataset.row);
     });
     $('#detailFoot').addEventListener('click', onAction);
+    $('#saveRates').addEventListener('click', saveRates);
+    $('#rateRows').addEventListener('input', updatePreviews);
+    $('#markupPct').addEventListener('input', updatePreviews);
+    $('#previewKm').addEventListener('input', updatePreviews);
+    $('#rateRows').addEventListener('click', (e) => {
+      const f = e.target.closest('[data-fit]'); if (f) return openFit(f.dataset.fit);
+      const r = e.target.closest('[data-reset]'); if (r) resetRate(r.dataset.reset);
+    });
+    $('#fitSheet').addEventListener('input', computeFit);
+    $('#fitApply').addEventListener('click', applyFit);
     $('#driverSave').addEventListener('click', () => submitDriver(false));
     $('#driverApprove').addEventListener('click', () => submitDriver(true));
     $('#driverForm').addEventListener('submit', (e) => { e.preventDefault(); submitDriver(!$('#driverApprove').hidden); });

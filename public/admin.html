@@ -39,6 +39,7 @@
   <nav class="admin-tabs" aria-label="Admin sections">
     <button class="admin-tab active" data-tab="orders">Orders</button>
     <button class="admin-tab" data-tab="customers" id="custTab">Customers</button>
+    <button class="admin-tab" data-tab="rates">Rates</button>
   </nav>
 
   <div id="ordersSection">
@@ -80,6 +81,33 @@
         <tbody id="custRows"></tbody>
       </table>
       <div class="empty" id="custEmpty" hidden>No customers yet.</div>
+    </div>
+  </div>
+
+  <div id="ratesSection" hidden>
+    <div class="rates-head">
+      <div>
+        <p class="muted small rates-intro">Prices customers see. Each vehicle = <b>base fare</b> + a <b>per-km rate</b> (optionally a cheaper rate after some km) + a fee per <b>extra stop</b>. To match Transportify, open their
+          <a href="https://www.transportify.com.ph/price-wizard/" target="_blank" rel="noopener">price calculator</a> or app, get two quotes for a vehicle (one short, one long), and use <b>Fit</b>.</p>
+        <p class="muted small" id="ratesMeta"></p>
+      </div>
+      <div class="rates-actions">
+        <label class="markup">Your markup
+          <span><input class="input" type="number" id="markupPct" min="0" max="300" step="0.5" value="0"> %</span></label>
+        <label class="markup">Preview at
+          <span><input class="input" type="number" id="previewKm" min="1" max="800" step="1" value="20"> km</span></label>
+        <button class="btn primary" id="saveRates">Save rates</button>
+      </div>
+    </div>
+    <p class="drv-err" id="ratesErr" hidden></p>
+    <div class="table-wrap">
+      <table class="orders-table rates-table">
+        <thead>
+          <tr><th>Vehicle</th><th class="num">Base fare</th><th class="num">₱ / km</th><th class="num">…up to km</th>
+            <th class="num">then ₱ / km</th><th class="num">Extra stop</th><th class="num">Price at <span id="pvKm">20</span> km</th><th></th></tr>
+        </thead>
+        <tbody id="rateRows"></tbody>
+      </table>
     </div>
   </div>
 </main>
@@ -139,6 +167,30 @@
     <div class="modal-foot" id="driverFoot">
       <button class="btn secondary" type="button" id="driverSave">Save details</button>
       <button class="btn primary" type="button" id="driverApprove">Approve &amp; assign driver</button>
+    </div>
+  </div>
+</div>
+
+<!-- fit rates from Transportify quotes -->
+<div class="modal-backdrop" id="fitSheet">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="fitTitle">
+    <div class="modal-head">
+      <div><div class="eyebrow">Match Transportify</div><h3 id="fitTitle">Fit rates from quotes</h3></div>
+      <button class="close" data-close aria-label="Close">✕</button>
+    </div>
+    <div class="modal-body">
+      <p class="muted small">Enter two or three Transportify prices for this vehicle with the distance each one shows (use routes of different lengths, e.g. 10 km and 75 km). KARGADA works out the base fare and per-km rate that reproduce them.</p>
+      <div class="fit-grid">
+        <span class="fit-h">Distance (km)</span><span class="fit-h">Transportify price (₱)</span>
+        <input class="input" type="number" step="0.01" data-fk="0"><input class="input" type="number" step="1" data-fp="0">
+        <input class="input" type="number" step="0.01" data-fk="1"><input class="input" type="number" step="1" data-fp="1">
+        <input class="input" type="number" step="0.01" data-fk="2" placeholder="optional"><input class="input" type="number" step="1" data-fp="2" placeholder="optional">
+      </div>
+      <div class="fit-out" id="fitOut"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn secondary" data-close>Cancel</button>
+      <button class="btn primary" id="fitApply" disabled>Use these rates</button>
     </div>
   </div>
 </div>
