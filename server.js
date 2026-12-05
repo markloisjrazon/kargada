@@ -381,13 +381,13 @@ function cleanDriver(body, fallbackVehicle) {
   };
   const errors = [];
   if (d.name.length < 2) errors.push('driver name');
-  if (!/^9\d{9}$/.test(phone)) errors.push('a valid driver mobile (e.g. 9171234567)');
+  if (String(body.phone || '').trim() && !/^9\d{9}$/.test(phone)) errors.push('a valid driver mobile (e.g. 9171234567), or leave it blank');
   if (!d.vehicleType) errors.push('truck / vehicle type');
   if (!PLATE_RE.test(plate)) errors.push('a valid plate number (e.g. ABC 1234)');
   return { d, errors };
 }
 
-const driverComplete = (d) => !!(d && d.name && d.phone && d.vehicleType && d.plateNumber);
+const driverComplete = (d) => !!(d && d.name && d.vehicleType && d.plateNumber);
 
 function greet(booking, d) {
   if (Array.isArray(booking.messages) && booking.messages.length) return;
@@ -424,7 +424,7 @@ function apiAdminSetStatus(res, id, body, user) {
   const patch = { status };
   if (status === 'CONFIRMED') {
     if (!driverComplete(booking.driver)) {
-      return sendJson(res, 400, { error: 'Add the driver\'s name, mobile, truck type and plate number before approving.' });
+      return sendJson(res, 400, { error: 'Add the driver\'s name, truck type and plate number before approving.' });
     }
     Object.assign(patch, { confirmedAt: now, confirmedBy: user.email, assignedDriver: booking.driver.name });
   }

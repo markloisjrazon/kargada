@@ -210,7 +210,7 @@
       ${kv('Recipient', esc([r.name, r.phone && '+63 ' + r.phone].filter(Boolean).join(' · ')))}
       ${kv('Notes', esc(b.notes))}
       <h4 class="mini-title">Driver &amp; truck</h4>
-      ${b.driver ? `${kv('Driver', esc(b.driver.name))}${kv('Mobile', '+63 ' + esc(b.driver.phone))}${kv('License', esc(b.driver.licenseNo))}
+      ${b.driver ? `${kv('Driver', esc(b.driver.name))}${kv('Mobile', b.driver.phone ? '+63 ' + esc(b.driver.phone) : '')}${kv('License', esc(b.driver.licenseNo))}
         ${kv('Truck', esc([b.driver.vehicleColor, b.driver.vehicleModel].filter(Boolean).join(' ') || '') + (b.driver.vehicleModel || b.driver.vehicleColor ? ' · ' : '') + esc(b.driver.vehicleType))}
         ${kv('Plate no.', '<b class="plate-tag">' + esc(b.driver.plateNumber) + '</b>')}${kv('Notes', esc(b.driver.notes))}
         ${kv('Last edited', when(b.driver.updatedAt) + ' by ' + esc(b.driver.updatedBy || '—'))}
@@ -329,7 +329,7 @@
     $('#driverSave').textContent = pending ? 'Save details' : 'Save changes';
     $('#driverSave').className = 'btn ' + (pending ? 'secondary' : 'primary');
     $('#driverHint').textContent = pending
-      ? 'Fill in the required (*) fields, then approve. The customer sees the driver\'s name, mobile, truck and plate once approved.'
+      ? 'Fill in the required (*) fields, then approve. The customer sees the driver\'s name, truck, plate and mobile (if given) once approved.'
       : 'Changes show to the customer right away.';
     $('#driverErr').hidden = true;
     closeModal($('#detailSheet'));
@@ -347,7 +347,7 @@
   function checkDriver(p) {
     const miss = [];
     if (p.name.length < 2) miss.push('name');
-    if (!/^(\+?63|0)?9\d{9}$/.test(p.phone.replace(/[\s-]/g, ''))) miss.push('a valid mobile');
+    if (p.phone && !/^(\+?63|0)?9\d{9}$/.test(p.phone.replace(/[\s-]/g, ''))) miss.push('a valid mobile (or leave it blank)');
     if (!p.vehicleType) miss.push('truck type');
     if (!/^[A-Z0-9]{1,4}[ -]?[A-Z0-9]{2,5}$/i.test(p.plateNumber.replace(/\s+/g, ' '))) miss.push('a valid plate number');
     return miss;

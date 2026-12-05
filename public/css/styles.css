@@ -865,3 +865,4 @@ textarea.input { height: auto; padding: 10px 14px; resize: vertical; }
 .lo-call { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; border: 1px solid var(--line); color: var(--brand); text-decoration: none; font-size: 15px; }
 .lo-call:hover { background: var(--brand-soft); }
 .abub-sender { height: 30px; border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; font-size: 12px; background: #fff; margin-bottom: 4px; }
+.drv-f > span .opt { font-style: normal; font-weight: 500; color: var(--muted); margin-left: 4px; }
