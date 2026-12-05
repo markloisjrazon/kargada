@@ -711,20 +711,23 @@
     }
 
     if (b.status === 'CONFIRMED' || b.status === 'COMPLETED') {
-      const driver = b.assignedDriver || 'Your driver';
+      const d = b.driver || {};
+      const driver = d.name || b.assignedDriver || 'Your driver';
       const initials = driver.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
+      const truck = [d.vehicleColor, d.vehicleModel || d.vehicleType || b.quote.vehicle.name].filter(Boolean).join(' ');
       el.innerHTML = `
         <div class="lo-row">
           <span class="lo-avatar">${esc(initials)}</span>
           <div class="lo-main">
             <div class="lo-title">${b.status === 'COMPLETED' ? 'Delivered' : 'Driver on the way'}</div>
-            <div class="lo-sub">${esc(driver)} · ${esc(b.quote.vehicle.name)} · ${esc(placeName(last))}</div>
+            <div class="lo-sub">${esc(driver)}${d.plateNumber ? ' · <span class="plate-tag lo-plate">' + esc(d.plateNumber) + '</span>' : ''} · ${esc(truck)}</div>
           </div>
+          ${d.phone ? `<a class="lo-call" href="tel:+63${esc(d.phone)}" title="Call +63 ${esc(d.phone)}" aria-label="Call driver">✆</a>` : ''}
           <button class="lo-chat-btn" id="liveChatBtn">Message${msgBadge(messages)}</button>
           <button class="lo-x" id="liveClose" title="Hide">✕</button>
         </div>
         <div class="lo-chat" id="liveChat"${chatOpen ? '' : ' hidden'}>
-          <div class="chat-log" id="chatLog">${renderMessages(messages, 'customer')}</div>
+          <div class="chat-log" id="chatLog">${renderMessages(messages, 'customer', { driver: driver })}</div>
           <form class="chat-form" id="chatForm">
             <input type="text" id="chatInput" placeholder="Message your driver…" autocomplete="off" maxlength="2000">
             <button type="submit" aria-label="Send">➤</button>
@@ -738,6 +741,7 @@
       $('#liveChatBtn').addEventListener('click', () => {
         chatOpen = !chatOpen;
         $('#liveChat').hidden = !chatOpen;
+        const badge = $('#liveChatBtn .lo-badge'); if (badge && chatOpen) badge.remove();
         if (chatOpen) { const l = $('#chatLog'); if (l) l.scrollTop = l.scrollHeight; $('#chatInput').focus(); }
       });
       $('#liveClose').addEventListener('click', closeLive);
@@ -768,13 +772,15 @@
     return n && !chatOpen ? ` <span class="lo-badge">${n}</span>` : '';
   };
 
-  function renderMessages(messages, mySide) {
+  function renderMessages(messages, mySide, names) {
     if (!messages.length) return '<div class="chat-empty">No messages yet. Say hello to your driver.</div>';
+    const n = names || {};
     return messages.map((m) => {
       const mine = m.sender === mySide;
-      const who = m.sender === 'customer' ? 'You' : m.sender === 'driver' ? 'Driver' : 'Support';
+      const who = m.sender === 'customer' ? (mine ? 'You' : (n.customer || 'Customer'))
+        : m.sender === 'driver' ? (n.driver ? n.driver + ' · Driver' : 'Driver') : 'KARGADA Support';
       return `<div class="bubble ${mine ? 'me' : 'them'}">
-        ${mine ? '' : `<span class="bubble-who">${who}</span>`}
+        ${mine ? '' : `<span class="bubble-who">${esc(who)}</span>`}
         <span class="bubble-text">${esc(m.text)}</span>
         ${m.editedAt ? '<span class="bubble-edited">edited</span>' : ''}
       </div>`;
@@ -788,7 +794,7 @@
     input.value = '';
     try {
       await api('/api/bookings/' + encodeURIComponent(id) + '/messages', {
-        method: 'POST', body: JSON.stringify({ text })
+        method: 'POST', body: JSON.stringify({ text, as: 'customer' })
       });
       await refreshLive();
     } catch (err) { toast(err.message, true); input.value = text; }

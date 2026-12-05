@@ -288,6 +288,19 @@ async function apiCreateQuotation(res, body, user) {
 
 const canSee = (user, record) => !!record && (user.role === 'admin' || record.userId === user.id);
 
+/** What a customer sees of an order: driver details only once approved, no internal fields. */
+function forCustomer(b, user) {
+  if (!b || (user && user.role === 'admin')) return b;
+  const { driver, ...rest } = b;
+  const shown = driver && (b.status === 'CONFIRMED' || b.status === 'COMPLETED');
+  return {
+    ...rest,
+    assignedDriver: shown ? b.assignedDriver : null,
+    driver: shown ? { name: driver.name, phone: driver.phone, vehicleType: driver.vehicleType,
+      plateNumber: driver.plateNumber, vehicleModel: driver.vehicleModel, vehicleColor: driver.vehicleColor } : null
+  };
+}
+
 const CANCELLABLE = new Set(['SEARCHING', 'PENDING', 'CONFIRMED']);
 
 function apiCancelBooking(res, id, body, user) {
@@ -348,9 +361,59 @@ function withCustomer(b) {
   return { ...b, account: u ? auth.publicUser(u) : null };
 }
 
-// A short pool of stand-in driver names used when assigning a driver, since
-// there is no live driver network yet. The admin can override with body.driver.
-const DRIVER_NAMES = ['Juan Miguel', 'Rafael Santos', 'Carlo Reyes', 'Mark Villanueva', 'Noel Bautista', 'Jerome Cruz'];
+// ------------------------------------------------------- driver details --
+// The admin records the real driver and truck before approving an order.
+const PLATE_RE = /^[A-Z0-9]{1,4}[ -]?[A-Z0-9]{2,5}$/;
+
+function cleanDriver(body, fallbackVehicle) {
+  const s = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
+  const phone = store.normPhone(body.phone);
+  const plate = s(body.plateNumber, 12).toUpperCase().replace(/\s+/g, ' ');
+  const d = {
+    name: s(body.name, 80),
+    phone,
+    vehicleType: s(body.vehicleType, 80) || fallbackVehicle || '',
+    plateNumber: plate,
+    vehicleModel: s(body.vehicleModel, 80),
+    vehicleColor: s(body.vehicleColor, 40),
+    licenseNo: s(body.licenseNo, 30).toUpperCase(),
+    notes: s(body.notes, 300)
+  };
+  const errors = [];
+  if (d.name.length < 2) errors.push('driver name');
+  if (!/^9\d{9}$/.test(phone)) errors.push('a valid driver mobile (e.g. 9171234567)');
+  if (!d.vehicleType) errors.push('truck / vehicle type');
+  if (!PLATE_RE.test(plate)) errors.push('a valid plate number (e.g. ABC 1234)');
+  return { d, errors };
+}
+
+const driverComplete = (d) => !!(d && d.name && d.phone && d.vehicleType && d.plateNumber);
+
+function greet(booking, d) {
+  if (Array.isArray(booking.messages) && booking.messages.length) return;
+  store.addMessage(booking.id, { sender: 'driver', text:
+    `Hi! This is ${d.name}, your KARGADA driver. I've accepted your booking and I'm heading to your pick-up point now. ` +
+    `Look for a ${[d.vehicleColor, d.vehicleModel || d.vehicleType].filter(Boolean).join(' ')}, plate ${d.plateNumber}.` });
+}
+
+/** Save the driver's details; with approve=true also assigns the driver (CONFIRMED). */
+function apiAdminSetDriver(res, id, body, user) {
+  const booking = store.getBooking(id);
+  if (!booking) return sendJson(res, 404, { error: 'Order not found' });
+  if (booking.status === 'CANCELLED') return sendJson(res, 409, { error: 'This order is cancelled.' });
+  const { d, errors } = cleanDriver(body, booking.quote && booking.quote.vehicle && booking.quote.vehicle.name);
+  if (errors.length) return sendJson(res, 400, { error: 'Please enter ' + errors.join(', ') + '.' });
+  const now = new Date().toISOString();
+  const prev = booking.driver || {};
+  const driver = { ...d, addedAt: prev.addedAt || now, addedBy: prev.addedBy || user.email,
+    updatedAt: now, updatedBy: user.email };
+  const patch = { driver, assignedDriver: d.name };
+  const approving = body.approve === true && (booking.status === 'SEARCHING' || booking.status === 'PENDING');
+  if (approving) Object.assign(patch, { status: 'CONFIRMED', confirmedAt: now, confirmedBy: user.email });
+  const updated = store.updateBooking(id, patch);
+  if (approving) greet(updated, d);
+  sendJson(res, 200, withCustomer(store.getBooking(id)));
+}
 
 function apiAdminSetStatus(res, id, body, user) {
   const booking = store.getBooking(id);
@@ -360,17 +423,16 @@ function apiAdminSetStatus(res, id, body, user) {
   const now = new Date().toISOString();
   const patch = { status };
   if (status === 'CONFIRMED') {
-    const driver = String(body.driver || '').trim() || booking.assignedDriver ||
-      DRIVER_NAMES[Math.floor(Math.random() * DRIVER_NAMES.length)];
-    Object.assign(patch, { confirmedAt: now, confirmedBy: user.email, assignedDriver: driver });
-    // Open the chat with a greeting from the driver, once.
-    if (!Array.isArray(booking.messages) || booking.messages.length === 0) {
-      store.addMessage(id, { sender: 'driver', text: `Hi! This is ${driver}, your KARGADA driver. I've accepted your booking and I'm heading to your pick-up point now.` });
+    if (!driverComplete(booking.driver)) {
+      return sendJson(res, 400, { error: 'Add the driver\'s name, mobile, truck type and plate number before approving.' });
     }
+    Object.assign(patch, { confirmedAt: now, confirmedBy: user.email, assignedDriver: booking.driver.name });
   }
   if (status === 'COMPLETED') patch.completedAt = now;
   if (status === 'CANCELLED') Object.assign(patch, { cancelledAt: now, cancelledBy: 'admin', cancelReason: String(body.reason || '').slice(0, 300) });
-  sendJson(res, 200, withCustomer(store.updateBooking(id, patch)));
+  const updated = store.updateBooking(id, patch);
+  if (status === 'CONFIRMED') greet(updated, booking.driver);
+  sendJson(res, 200, withCustomer(store.getBooking(id)));
 }
 
 // ---------------------------------------------------------- order messages --
@@ -383,6 +445,9 @@ function apiGetMessages(res, id, user) {
     enabled: chatEnabled(booking),
     status: booking.status,
     driver: booking.assignedDriver || null,
+    customerName: (booking.contact && booking.contact.name) || null,
+    driverName: (booking.driver && booking.driver.name) || booking.assignedDriver || null,
+    driverInfo: chatEnabled(booking) ? (forCustomer(booking, user).driver || null) : null,
     messages: booking.messages || []
   });
 }
@@ -393,10 +458,13 @@ function apiPostMessage(res, id, body, user) {
   if (!chatEnabled(booking)) return sendJson(res, 409, { error: 'Chat opens once a driver is assigned.' });
   const text = String(body.text || '').trim();
   if (!text) return sendJson(res, 400, { error: 'Message is empty.' });
-  // The customer posts as themselves; the admin posts as the driver by default
-  // (there is no separate driver app), or as 'admin' if asked.
+  // Who is talking: the order's owner is always the customer, even when that
+  // account is also an admin. From the admin dashboard (as='driver'|'admin')
+  // the admin speaks for the driver or for KARGADA support.
+  const owner = booking.userId === user.id;
   let sender = 'customer';
-  if (user.role === 'admin') sender = body.as === 'admin' ? 'admin' : 'driver';
+  if (user.role === 'admin' && (body.as === 'driver' || body.as === 'admin')) sender = body.as;
+  else if (!owner && user.role === 'admin') sender = 'driver';
   const message = store.addMessage(id, { sender, text, byUserId: user.id });
   sendJson(res, 201, message);
 }
@@ -406,7 +474,7 @@ function apiEditMessage(res, id, messageId, body, user) {
   if (!booking) return sendJson(res, 404, { error: 'Order not found' });
   const text = String(body.text || '').trim();
   if (!text) return sendJson(res, 400, { error: 'Message is empty.' });
-  const message = store.editMessage(id, messageId, text, user.email);
+  const message = store.editMessage(id, messageId, text, user.email, body.sender);
   if (!message) return sendJson(res, 404, { error: 'Message not found' });
   sendJson(res, 200, message);
 }
@@ -586,14 +654,14 @@ const server = http.createServer(async (req, res) => {
         return await apiGeocode(res, url.searchParams.get('q'));
       }
       if (req.method === 'GET' && pathname === '/api/bookings') {
-        return sendJson(res, 200, { bookings: store.listBookings(100, (b) => b.userId === user.id) });
+        return sendJson(res, 200, { bookings: store.listBookings(100, (b) => b.userId === user.id).map((b) => forCustomer(b, user)) });
       }
 
       const bookingMatch = pathname.match(/^\/api\/bookings\/([A-Za-z0-9-]+)$/);
       if (req.method === 'GET' && bookingMatch) {
         const booking = store.getBooking(bookingMatch[1]);
         if (!canSee(user, booking)) return sendJson(res, 404, { error: 'Order not found' });
-        return sendJson(res, 200, booking);
+        return sendJson(res, 200, forCustomer(booking, user));
       }
 
       const msgMatch = pathname.match(/^\/api\/bookings\/([A-Za-z0-9-]+)\/messages$/);
@@ -647,6 +715,11 @@ const server = http.createServer(async (req, res) => {
           if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
           return apiAdminSetStatus(res, statusMatch[1], body, user);
         }
+        const driverMatch = pathname.match(/^\/api\/admin\/bookings\/([A-Za-z0-9-]+)\/driver$/);
+        if (driverMatch) {
+          if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
+          return apiAdminSetDriver(res, driverMatch[1], body, user);
+        }
         const editMsgMatch = pathname.match(/^\/api\/admin\/bookings\/([A-Za-z0-9-]+)\/messages\/([A-Za-z0-9-]+)$/);
         if (editMsgMatch) {
           if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
@@ -697,7 +770,7 @@ const server = http.createServer(async (req, res) => {
       if (!user) return redirect(res, nextParam(pathname));
       const booking = store.getBooking(invoiceMatch[1]);
       if (!canSee(user, booking)) return sendText(res, 404, 'Invoice not found');
-      return sendText(res, 200, renderInvoice(booking), MIME['.html']);
+      return sendText(res, 200, renderInvoice(forCustomer(booking, user)), MIME['.html']);
     }
 
     const quotationMatch = pathname.match(/^\/quotation\/([A-Za-z0-9-]+)$/);

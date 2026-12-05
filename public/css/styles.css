@@ -844,3 +844,24 @@ textarea.input { height: auto; padding: 10px 14px; resize: vertical; }
 /* toast at the top so it never covers the map card */
 .toast { bottom: auto; top: 76px; transform: translate(-50%, -12px); }
 .toast.show { transform: translate(-50%, 0); }
+
+/* ---------------------------------------------- admin: driver & truck form */
+.drv-form .mini-title:first-child { margin-top: 0; }
+.drv-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
+.drv-f { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.drv-f.wide { grid-column: 1 / -1; }
+.drv-f > span { font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.drv-f > span i { color: var(--danger); font-style: normal; }
+.drv-f .input { margin: 0; }
+.drv-f .input.plate { text-transform: uppercase; letter-spacing: 1.5px; font-weight: 700; }
+.drv-err { margin: 12px 0 0; padding: 8px 12px; border-radius: 8px; background: #fdecea; color: var(--danger); font-size: 13px; font-weight: 600; }
+.plate-tag { display: inline-block; padding: 1px 6px; border: 1.5px solid var(--ink); border-radius: 4px; font-size: 11px; font-weight: 800; letter-spacing: 1px; color: var(--ink); background: #fff; line-height: 1.4; }
+.drv-line { display: block; margin-top: 4px; font-size: 12px; color: var(--ink-2); }
+.drv-line.warn { color: #b26a00; }
+@media (max-width: 560px) { .drv-grid { grid-template-columns: 1fr; } }
+
+/* customer live card: driver contact + plate */
+.lo-plate { margin-left: 2px; }
+.lo-call { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; border: 1px solid var(--line); color: var(--brand); text-decoration: none; font-size: 15px; }
+.lo-call:hover { background: var(--brand-soft); }
+.abub-sender { height: 30px; border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; font-size: 12px; background: #fff; margin-bottom: 4px; }

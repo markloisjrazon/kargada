@@ -108,8 +108,9 @@
   function actionButtons(b, big) {
     const sz = big ? '' : ' sm';
     const out = [];
-    if (b.status === 'SEARCHING' || b.status === 'PENDING') out.push(`<button class="btn primary${sz}" data-act="CONFIRMED" data-id="${esc(b.id)}">Assign driver</button>`);
+    if (b.status === 'SEARCHING' || b.status === 'PENDING') out.push(`<button class="btn primary${sz}" data-act="DRIVER" data-id="${esc(b.id)}">${b.driver ? 'Review &amp; approve' : 'Assign driver'}</button>`);
     if (b.status === 'CONFIRMED') out.push(`<button class="btn primary${sz}" data-act="COMPLETED" data-id="${esc(b.id)}">Mark completed</button>`);
+    if (b.status === 'CONFIRMED' || b.status === 'COMPLETED') out.push(`<button class="btn secondary${sz}" data-act="DRIVER" data-id="${esc(b.id)}">Edit driver</button>`);
     if (b.status === 'SEARCHING' || b.status === 'PENDING' || b.status === 'CONFIRMED') out.push(`<button class="btn ghost-danger${sz}" data-act="CANCEL" data-id="${esc(b.id)}">Cancel</button>`);
     out.push(`<a class="btn secondary${sz}" href="/invoice/${encodeURIComponent(b.id)}" target="_blank" rel="noopener">Invoice</a>`);
     return out.join('');
@@ -130,7 +131,7 @@
           <small>${b.destinations.length > 1 ? b.destinations.length + ' drop-offs · ' : ''}${b.quote.distanceKm.toFixed(1)} km</small></td>
         <td><span>${esc(b.quote.vehicle.name)}</span><small>${b.schedulingMode === 'schedule' ? when(b.pickupAt) : 'ASAP'}</small></td>
         <td class="num"><b>${peso(b.quote.total)}</b><small>${b.paymentMethod === 'billed' ? 'Billed' : 'Cash/GCash'}</small></td>
-        <td><span class="badge s-${b.status.toLowerCase()}">${LABEL[b.status] || esc(b.status)}</span></td>
+        <td><span class="badge s-${b.status.toLowerCase()}">${LABEL[b.status] || esc(b.status)}</span>${driverLine(b)}</td>
         <td class="actions">${actionButtons(b)}</td>
       </tr>`;
     }).join('');
@@ -208,6 +209,13 @@
       ${kv('Pick-up', b.schedulingMode === 'schedule' ? when(b.pickupAt) : 'As soon as possible')}
       ${kv('Recipient', esc([r.name, r.phone && '+63 ' + r.phone].filter(Boolean).join(' · ')))}
       ${kv('Notes', esc(b.notes))}
+      <h4 class="mini-title">Driver &amp; truck</h4>
+      ${b.driver ? `${kv('Driver', esc(b.driver.name))}${kv('Mobile', '+63 ' + esc(b.driver.phone))}${kv('License', esc(b.driver.licenseNo))}
+        ${kv('Truck', esc([b.driver.vehicleColor, b.driver.vehicleModel].filter(Boolean).join(' ') || '') + (b.driver.vehicleModel || b.driver.vehicleColor ? ' · ' : '') + esc(b.driver.vehicleType))}
+        ${kv('Plate no.', '<b class="plate-tag">' + esc(b.driver.plateNumber) + '</b>')}${kv('Notes', esc(b.driver.notes))}
+        ${kv('Last edited', when(b.driver.updatedAt) + ' by ' + esc(b.driver.updatedBy || '—'))}
+        ${b.status === 'SEARCHING' || b.status === 'PENDING' ? '<p class="muted small">Saved, not yet approved.</p>' : ''}`
+        : `<p class="muted small">${b.assignedDriver ? esc(b.assignedDriver) + ' — no contact or truck details yet. Use <b>Edit driver</b> to add them.' : 'No driver yet.'}</p>`}
       <h4 class="mini-title">Charges</h4>
       ${b.quote.lines.map((l) => kv(esc(l.label), peso(l.amount))).join('')}
       <div class="kv total"><span>Total (VAT inclusive)</span><span>${peso(b.quote.total)}</span></div>
@@ -237,12 +245,12 @@
     const msgs = data.messages || [];
     box.innerHTML = `
       <h4 class="mini-title">Conversation — driver ${esc(data.driver || '')} &amp; customer</h4>
-      <div class="admin-chat" id="adminChatLog">${msgs.map(adminBubble).join('') || '<p class="muted small">No messages yet.</p>'}</div>
+      <div class="admin-chat" id="adminChatLog">${msgs.map((m) => adminBubble(m, data)).join('') || '<p class="muted small">No messages yet.</p>'}</div>
       <form class="chat-form" id="adminChatForm">
         <input type="text" id="adminChatInput" placeholder="Reply as the driver…" autocomplete="off" maxlength="2000">
         <button type="submit" aria-label="Send">➤</button>
       </form>
-      <p class="muted small">You send as the driver. Click any message to edit it.</p>`;
+      <p class="muted small">You send as the driver. Click ✎ to edit a message's text or who sent it.</p>`;
     const log = $('#adminChatLog'); if (log) log.scrollTop = log.scrollHeight;
     $('#adminChatForm').addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -255,18 +263,23 @@
     $$('#adminChatLog [data-save]').forEach((el) => el.addEventListener('click', () => saveEdit(b, el.dataset.save)));
   }
 
-  function adminBubble(m) {
-    const who = m.sender === 'customer' ? 'Customer' : m.sender === 'driver' ? 'Driver' : 'Admin';
-    const editing = chatEditId === m.id;
-    if (editing) {
+  const SENDERS = { customer: 'Customer', driver: 'Driver', admin: 'Support' };
+
+  function adminBubble(m, data) {
+    const d = data || {};
+    const who = m.sender === 'customer' ? (d.customerName ? d.customerName + ' · Customer' : 'Customer')
+      : m.sender === 'driver' ? (d.driverName ? d.driverName + ' · Driver' : 'Driver') : 'KARGADA Support';
+    if (chatEditId === m.id) {
       return `<div class="abub ${m.sender}">
-        <span class="abub-who">${who}</span>
+        <select class="abub-sender" id="sender-${esc(m.id)}" title="Who sent this message">
+          ${Object.keys(SENDERS).map((k) => `<option value="${k}"${k === m.sender ? ' selected' : ''}>${SENDERS[k]}</option>`).join('')}
+        </select>
         <input class="abub-edit" id="edit-${esc(m.id)}" value="${esc(m.text)}" maxlength="2000">
         <button class="abub-act" data-save="${esc(m.id)}">Save</button>
       </div>`;
     }
     return `<div class="abub ${m.sender}">
-      <span class="abub-who">${who}${m.editedAt ? ' · edited' : ''}</span>
+      <span class="abub-who">${esc(who)}${m.editedAt ? ' · edited' : ''}</span>
       <span class="abub-text">${esc(m.text)}</span>
       <button class="abub-act" data-edit="${esc(m.id)}" title="Edit">✎</button>
     </div>`;
@@ -278,9 +291,92 @@
     const inp = $('#edit-' + mid); if (!inp) return;
     const text = inp.value.trim(); if (!text) return;
     try {
-      await api('/api/admin/bookings/' + encodeURIComponent(b.id) + '/messages/' + encodeURIComponent(mid), { method: 'POST', body: JSON.stringify({ text }) });
+      const sel = $('#sender-' + mid);
+      await api('/api/admin/bookings/' + encodeURIComponent(b.id) + '/messages/' + encodeURIComponent(mid), { method: 'POST', body: JSON.stringify({ text, sender: sel ? sel.value : undefined }) });
       chatEditId = null; loadAdminChat(b); toast('Message updated.');
     } catch (err) { toast(err.message, true); }
+  }
+
+  // ----------------------------------------------------- driver details --
+  function driverLine(b) {
+    const d = b.driver;
+    if (d) return `<small class="drv-line">${esc(d.name)} · <span class="plate-tag">${esc(d.plateNumber)}</span>${b.status === 'SEARCHING' || b.status === 'PENDING' ? ' · not approved' : ''}</small>`;
+    if (b.assignedDriver) return `<small class="drv-line warn">${esc(b.assignedDriver)} · details missing</small>`;
+    return '';
+  }
+
+  let driverId = null;
+
+  function openDriver(id) {
+    const b = state.bookings.find((x) => x.id === id);
+    if (!b) return;
+    driverId = id;
+    const d = b.driver || {};
+    const f = $('#driverForm');
+    f.elements.name.value = d.name || (b.driver ? '' : (b.assignedDriver || ''));
+    f.elements.phone.value = d.phone || '';
+    f.elements.licenseNo.value = d.licenseNo || '';
+    f.elements.vehicleType.value = d.vehicleType || b.quote.vehicle.name;
+    f.elements.plateNumber.value = d.plateNumber || '';
+    f.elements.vehicleModel.value = d.vehicleModel || '';
+    f.elements.vehicleColor.value = d.vehicleColor || '';
+    f.elements.notes.value = d.notes || '';
+    $('#vehTypes').innerHTML = (state.fleet || []).map((v) => `<option value="${esc(v.name)}">`).join('');
+    const pending = b.status === 'SEARCHING' || b.status === 'PENDING';
+    $('#driverRef').textContent = 'Order ' + b.id + ' · ' + b.quote.vehicle.name;
+    $('#driverTitle').textContent = pending ? 'Assign a driver' : 'Edit driver & truck';
+    $('#driverApprove').hidden = !pending;
+    $('#driverSave').textContent = pending ? 'Save details' : 'Save changes';
+    $('#driverSave').className = 'btn ' + (pending ? 'secondary' : 'primary');
+    $('#driverHint').textContent = pending
+      ? 'Fill in the required (*) fields, then approve. The customer sees the driver\'s name, mobile, truck and plate once approved.'
+      : 'Changes show to the customer right away.';
+    $('#driverErr').hidden = true;
+    closeModal($('#detailSheet'));
+    openModal($('#driverSheet'));
+    setTimeout(() => (f.elements.name.value ? f.elements.phone : f.elements.name).focus(), 60);
+  }
+
+  function driverPayload() {
+    const f = $('#driverForm');
+    const v = (n) => f.elements[n].value.trim();
+    return { name: v('name'), phone: v('phone'), licenseNo: v('licenseNo'), vehicleType: v('vehicleType'),
+      plateNumber: v('plateNumber'), vehicleModel: v('vehicleModel'), vehicleColor: v('vehicleColor'), notes: v('notes') };
+  }
+
+  function checkDriver(p) {
+    const miss = [];
+    if (p.name.length < 2) miss.push('name');
+    if (!/^(\+?63|0)?9\d{9}$/.test(p.phone.replace(/[\s-]/g, ''))) miss.push('a valid mobile');
+    if (!p.vehicleType) miss.push('truck type');
+    if (!/^[A-Z0-9]{1,4}[ -]?[A-Z0-9]{2,5}$/i.test(p.plateNumber.replace(/\s+/g, ' '))) miss.push('a valid plate number');
+    return miss;
+  }
+
+  async function submitDriver(approve) {
+    if (!driverId) return;
+    const p = driverPayload();
+    const miss = checkDriver(p);
+    const err = $('#driverErr');
+    if (miss.length) { err.textContent = 'Please enter ' + miss.join(', ') + '.'; err.hidden = false; return; }
+    err.hidden = true;
+    const btns = [$('#driverSave'), $('#driverApprove')];
+    btns.forEach((x) => (x.disabled = true));
+    try {
+      const updated = await api('/api/admin/bookings/' + encodeURIComponent(driverId) + '/driver', {
+        method: 'POST', body: JSON.stringify({ ...p, approve })
+      });
+      const i = state.bookings.findIndex((x) => x.id === updated.id);
+      if (i >= 0) state.bookings[i] = updated;
+      closeModal($('#driverSheet'));
+      render();
+      toast(approve ? 'Driver ' + updated.driver.name + ' assigned to ' + updated.id + '.' : 'Driver details saved.');
+      openDetail(updated.id);
+    } catch (e) {
+      err.textContent = e.message; err.hidden = false;
+    } finally {
+      btns.forEach((x) => (x.disabled = false));
+    }
   }
 
   // ------------------------------------------------------------ modals --
@@ -299,6 +395,7 @@
     if (btn) {
       e.stopPropagation();
       if (btn.dataset.act === 'CANCEL') askCancel(btn.dataset.id);
+      else if (btn.dataset.act === 'DRIVER') openDriver(btn.dataset.id);
       else setStatus(btn.dataset.id, btn.dataset.act);
       return true;
     }
@@ -333,6 +430,11 @@
       if (row) openDetail(row.dataset.row);
     });
     $('#detailFoot').addEventListener('click', onAction);
+    $('#driverSave').addEventListener('click', () => submitDriver(false));
+    $('#driverApprove').addEventListener('click', () => submitDriver(true));
+    $('#driverForm').addEventListener('submit', (e) => { e.preventDefault(); submitDriver(!$('#driverApprove').hidden); });
+    $('#driverForm').elements.plateNumber.addEventListener('input', (e) => { e.target.value = e.target.value.toUpperCase(); });
+    api('/api/config').then((c) => { state.fleet = c.fleet; }).catch(() => {});
 
     $('#confirmCancelBtn').addEventListener('click', async () => {
       if (!state.cancelId) return;

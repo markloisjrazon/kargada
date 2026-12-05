@@ -99,6 +99,50 @@
   </div>
 </div>
 
+<!-- driver & truck details -->
+<div class="modal-backdrop" id="driverSheet">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="driverTitle">
+    <div class="modal-head">
+      <div>
+        <div class="eyebrow" id="driverRef"></div>
+        <h3 id="driverTitle">Assign a driver</h3>
+      </div>
+      <button class="close" data-close aria-label="Close">✕</button>
+    </div>
+    <form class="modal-body drv-form" id="driverForm" novalidate>
+      <h4 class="mini-title">Driver</h4>
+      <div class="drv-grid">
+        <label class="drv-f wide"><span>Full name <i>*</i></span>
+          <input class="input" name="name" maxlength="80" placeholder="e.g. Juan Dela Cruz" required></label>
+        <label class="drv-f"><span>Mobile number <i>*</i></span>
+          <div class="phone-row"><span class="cc">+63</span><input class="input" name="phone" inputmode="numeric" maxlength="13" placeholder="9171234567" required></div></label>
+        <label class="drv-f"><span>Driver's license no.</span>
+          <input class="input" name="licenseNo" maxlength="30" placeholder="N01-23-456789"></label>
+      </div>
+      <h4 class="mini-title">Truck</h4>
+      <div class="drv-grid">
+        <label class="drv-f"><span>Truck / vehicle type <i>*</i></span>
+          <input class="input" name="vehicleType" list="vehTypes" maxlength="80" required></label>
+        <label class="drv-f"><span>Plate number <i>*</i></span>
+          <input class="input plate" name="plateNumber" maxlength="12" placeholder="ABC 1234" required></label>
+        <label class="drv-f"><span>Make / model</span>
+          <input class="input" name="vehicleModel" maxlength="80" placeholder="e.g. Isuzu Traviz"></label>
+        <label class="drv-f"><span>Color</span>
+          <input class="input" name="vehicleColor" maxlength="40" placeholder="e.g. White"></label>
+        <label class="drv-f wide"><span>Notes (admin only)</span>
+          <input class="input" name="notes" maxlength="300" placeholder="Optional"></label>
+      </div>
+      <datalist id="vehTypes"></datalist>
+      <p class="drv-err" id="driverErr" hidden></p>
+      <p class="muted small" id="driverHint">The customer sees the driver's name, mobile, truck and plate once you approve.</p>
+    </form>
+    <div class="modal-foot" id="driverFoot">
+      <button class="btn secondary" type="button" id="driverSave">Save details</button>
+      <button class="btn primary" type="button" id="driverApprove">Approve &amp; assign driver</button>
+    </div>
+  </div>
+</div>
+
 <!-- cancel prompt -->
 <div class="modal-backdrop" id="cancelSheet">
   <div class="modal small" role="alertdialog" aria-modal="true" aria-labelledby="cancelTitle">
