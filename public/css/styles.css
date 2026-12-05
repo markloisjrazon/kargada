@@ -1066,3 +1066,16 @@ b.thin { color: #b26a00; } b.pos { color: var(--ok); }
 .pt-veh [data-k=plateNumber] { flex: 0 1 110px; }
 .pt-veh [data-k=notes] { flex-basis: 100%; }
 .pt-veh [hidden] { display: none; }
+
+/* customer request (admin order detail) */
+.req-list { list-style: none; margin: 0 0 6px; padding: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.req-list li { display: flex; align-items: center; gap: 10px; padding: 9px 12px; font-size: 14px; }
+.req-list li + li { border-top: 1px solid var(--line); }
+.req-list li span:nth-child(2) { flex: 1; }
+.req-list li b { font-weight: 600; }
+.req-tick { width: 20px; height: 20px; border-radius: 6px; background: var(--brand, #2f5bea); color: #fff; font-size: 12px;
+  display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.req-notes { background: #fff8e6; border: 1px solid #f3dfa8; border-radius: 10px; padding: 9px 12px; margin: 8px 0; }
+.req-notes span { font-size: 12px; font-weight: 600; color: #7a5a00; }
+.req-notes p { margin: 3px 0 0; white-space: pre-wrap; }
+.req-mini { display: block; color: var(--brand, #2f5bea) !important; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

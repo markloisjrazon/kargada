@@ -130,7 +130,10 @@
         <td><b>${esc(c.name)}</b><small>+63 ${esc(c.phone)}${c.company ? ' · ' + esc(c.company) : ''}</small></td>
         <td class="route-cell"><span>${esc(short(b.pickup.label))} → ${esc(short(last.label))}</span>
           <small>${b.destinations.length > 1 ? b.destinations.length + ' drop-offs · ' : ''}${b.quote.distanceKm.toFixed(1)} km</small></td>
-        <td><span>${esc(b.quote.vehicle.name)}</span><small>${b.schedulingMode === 'schedule' ? when(b.pickupAt) : 'ASAP'}</small></td>
+        <td><span>${esc(b.quote.vehicle.name)}</span><small>${b.schedulingMode === 'schedule' ? when(b.pickupAt) : 'ASAP'}</small>${(() => {
+          const extra = (b.quote.services || []).filter((x) => x.id !== 'std_service');
+          return extra.length ? `<small class="req-mini" title="${esc(extra.map((x) => x.name).join(', '))}">+ ${esc(extra.map((x) => x.name).join(', '))}</small>` : '';
+        })()}</td>
         <td class="num"><b>${peso(b.quote.total)}</b><small>${b.paymentMethod === 'billed' ? 'Billed' : 'Cash/GCash'}</small></td>
         <td><span class="badge s-${b.status.toLowerCase()}">${LABEL[b.status] || esc(b.status)}</span>${driverLine(b)}</td>
         <td class="actions">${actionButtons(b)}</td>
@@ -195,6 +198,19 @@
   }
 
   // ----------------------------------------------------------- details --
+  /** Everything the customer picked, so the crew sent matches the order. */
+  function requestBlock(b) {
+    const q = b.quote || {};
+    const svc = q.services || [];
+    const pref = q.driverPreference;
+    const items = svc.map((x) => `<li><span class="req-tick">✓</span><span>${esc(x.name)}</span>
+      <b>${x.price > 0 ? peso(x.price) : 'Free'}</b></li>`).join('');
+    return `<ul class="req-list">${items || '<li class="muted">No services recorded</li>'}</ul>
+      <div class="kv"><span>Driver preference</span><span>${pref ? esc(pref.name) + (pref.fee ? ' · ' + peso(pref.fee) : '') : 'Any available driver'}
+        ${b.assignedDriver ? '<br><small>Requested driver: <b>' + esc(b.assignedDriver) + '</b></small>' : ''}</span></div>
+      <div class="kv"><span>Payment</span><span>${b.paymentMethod === 'billed' ? 'Billed to company' : 'Cash / GCash'}</span></div>`;
+  }
+
   function openDetail(id) {
     const b = state.bookings.find((x) => x.id === id);
     if (!b) return;
@@ -216,7 +232,9 @@
       ${kv('Vehicle', esc(b.quote.vehicle.name))}
       ${kv('Pick-up', b.schedulingMode === 'schedule' ? when(b.pickupAt) : 'As soon as possible')}
       ${kv('Recipient', esc([r.name, r.phone && '+63 ' + r.phone].filter(Boolean).join(' · ')))}
-      ${kv('Notes', esc(b.notes))}
+      <h4 class="mini-title">Customer request</h4>
+      ${requestBlock(b)}
+      ${b.notes ? `<div class="req-notes"><span>Notes from customer</span><p>${esc(b.notes)}</p></div>` : ''}
       <h4 class="mini-title">Driver &amp; truck</h4>
       ${b.driver ? `${kv('Driver', esc(b.driver.name))}${kv('Mobile', b.driver.phone ? '+63 ' + esc(b.driver.phone) : '')}${kv('License', esc(b.driver.licenseNo))}
         ${kv('Truck', esc([b.driver.vehicleColor, b.driver.vehicleModel].filter(Boolean).join(' ') || '') + (b.driver.vehicleModel || b.driver.vehicleColor ? ' · ' : '') + esc(b.driver.vehicleType))}
