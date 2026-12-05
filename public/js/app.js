@@ -542,8 +542,9 @@
         <div class="kv"><span>Distance</span><span>${q.distanceKm.toFixed(1)} km</span></div>
         <div class="kv"><span>Est. duration</span><span>${q.durationMin} min</span></div>
         <div class="kv"><span>Price</span><span>${peso(q.total)}</span></div>
-        <div class="kv"><span>Includes</span><span>Driver, fuel, 1 extra helper, loading/unloading, insurance</span></div>
-        <div class="kv"><span>Expenses</span><span>Tolls and parking are reimbursed at cost, with your approval first.</span></div>
+        <div class="kv"><span>Regular includes</span><span>${esc(q.includes || 'Driver, fuel, one extra helper, load/unload, insurance')}</span></div>
+        <div class="kv"><span>Expense</span><span>${esc(q.expense || 'Your driver must receive your advance approval to reimburse tolls and parking.')}</span></div>
+        ${q.available ? `<div class="kv"><span>Available</span><span>${esc(q.available)}</span></div>` : ''}
         ${q.rateSource === 'transportify' ? '<p class="muted small">Transport fare based on the live Transportify rate for this route.</p>' : ''}`;
       $('#quoteDocLink').href = '/quotation/' + encodeURIComponent(qt.id);
       openModal($('#quoteSheet'));
