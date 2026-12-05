@@ -50,6 +50,7 @@
     <button class="admin-tab active" data-tab="orders">Orders</button>
     <button class="admin-tab" data-tab="customers" id="custTab">Customers</button>
     <button class="admin-tab" data-tab="drivers" id="drvTab">Drivers</button>
+    <button class="admin-tab" data-tab="partners" id="ptTab">Trucking partners</button>
     <button class="admin-tab" data-tab="rates">Rates</button>
   </nav>
 
@@ -110,6 +111,35 @@
         <tbody id="drvRows"></tbody>
       </table>
       <div class="empty" id="drvEmpty" hidden>No saved drivers yet. Drivers you assign to orders are saved here automatically.</div>
+    </div>
+  </div>
+
+  <div id="partnersSection" hidden>
+    <div class="rates-head">
+      <div>
+        <p class="muted small rates-intro">Trucking companies and operators you can call when an order needs a truck — their contacts, trucks, drivers and plate numbers.</p>
+        <p class="small" id="ptSummary"></p>
+      </div>
+      <div class="rates-actions"><button class="btn primary" id="ptAdd">Add partner</button></div>
+    </div>
+    <div class="pt-tools">
+      <input class="input pt-search" id="ptSearch" type="search" placeholder="Search name, contact, plate, driver, area, phone…" autocomplete="off">
+      <select class="input" id="ptVehicle" aria-label="Truck type"><option value="">All truck types</option></select>
+      <select class="input" id="ptArea" aria-label="Area"><option value="">All areas</option></select>
+      <select class="input" id="ptStatus" aria-label="Status">
+        <option value="">Any status</option><option value="active">Active</option><option value="inactive">Inactive</option><option value="blacklisted">Blacklisted</option></select>
+      <select class="input" id="ptChannel" aria-label="Contact channel">
+        <option value="">Any contact</option><option value="whatsapp">Has WhatsApp</option><option value="viber">Has Viber</option><option value="facebook">Has Facebook page</option></select>
+      <select class="input" id="ptSort" aria-label="Sort">
+        <option value="name">Sort: Name A–Z</option><option value="trucks">Sort: Most trucks</option><option value="rating">Sort: Highest rating</option><option value="recent">Sort: Recently updated</option></select>
+      <button class="btn secondary sm" id="ptClear" type="button">Clear</button>
+    </div>
+    <div class="table-wrap">
+      <table class="orders-table pt-table">
+        <thead><tr><th>Partner</th><th>Contact</th><th>Trucks &amp; drivers</th><th>Areas served</th><th>Status</th><th></th></tr></thead>
+        <tbody id="ptRows"></tbody>
+      </table>
+      <div class="empty" id="ptEmpty" hidden></div>
     </div>
   </div>
 
@@ -226,6 +256,58 @@
     <div class="modal-foot" id="driverFoot">
       <button class="btn secondary" type="button" id="driverSave">Save details</button>
       <button class="btn primary" type="button" id="driverApprove">Approve &amp; assign driver</button>
+    </div>
+  </div>
+</div>
+
+<!-- trucking partner -->
+<div class="modal-backdrop" id="partnerSheet">
+  <div class="modal pt-modal" role="dialog" aria-modal="true" aria-labelledby="ptTitle">
+    <div class="modal-head">
+      <div><div class="eyebrow">Trucking partners</div><h3 id="ptTitle">Add partner</h3></div>
+      <button class="close" data-close aria-label="Close">✕</button>
+    </div>
+    <form class="modal-body drv-form" id="ptForm" novalidate>
+      <h4 class="mini-title">Company</h4>
+      <div class="drv-grid">
+        <label class="drv-f wide"><span>Company / operator name <i>*</i></span>
+          <input class="input" name="name" maxlength="120" placeholder="e.g. JDC Trucking Services" required></label>
+        <label class="drv-f"><span>Contact person</span><input class="input" name="contactPerson" maxlength="120"></label>
+        <label class="drv-f"><span>Status</span>
+          <select class="input" name="status"><option value="active">Active</option><option value="inactive">Inactive</option><option value="blacklisted">Blacklisted — do not use</option></select></label>
+        <label class="drv-f wide"><span>Office / garage address</span><input class="input" name="address" maxlength="300"></label>
+        <label class="drv-f wide"><span>Areas served <em class="opt">comma-separated</em></span>
+          <input class="input" name="areas" maxlength="300" placeholder="e.g. Metro Manila, Bulacan, Nueva Ecija"></label>
+      </div>
+      <h4 class="mini-title">Contact</h4>
+      <div class="drv-grid">
+        <label class="drv-f"><span>Mobile</span>
+          <div class="phone-row"><span class="cc">+63</span><input class="input" name="phone" inputmode="numeric" maxlength="13" placeholder="9171234567"></div></label>
+        <label class="drv-f"><span>Email</span><input class="input" name="email" type="email" maxlength="160"></label>
+        <label class="drv-f"><span>WhatsApp <button type="button" class="link-btn" data-copy-phone="whatsapp">same as mobile</button></span>
+          <div class="phone-row"><span class="cc">+63</span><input class="input" name="whatsapp" inputmode="numeric" maxlength="13"></div></label>
+        <label class="drv-f"><span>Viber <button type="button" class="link-btn" data-copy-phone="viber">same as mobile</button></span>
+          <div class="phone-row"><span class="cc">+63</span><input class="input" name="viber" inputmode="numeric" maxlength="13"></div></label>
+        <label class="drv-f wide"><span>Facebook page</span>
+          <input class="input" name="facebook" maxlength="200" placeholder="facebook.com/yourpartnerpage or the page username"></label>
+      </div>
+      <div class="pt-veh-head">
+        <h4 class="mini-title">Trucks &amp; drivers <small class="muted" id="ptVehCount"></small></h4>
+        <button class="btn secondary sm" type="button" id="ptAddVeh">+ Add truck</button>
+      </div>
+      <div id="ptVehicles" class="pt-vehicles"></div>
+      <div class="drv-grid">
+        <label class="drv-f"><span>Your rating</span>
+          <select class="input" name="rating"><option value="0">Not rated</option><option value="5">★★★★★ Excellent</option><option value="4">★★★★ Good</option><option value="3">★★★ OK</option><option value="2">★★ Poor</option><option value="1">★ Bad</option></select></label>
+        <label class="drv-f wide"><span>Notes (admin only)</span>
+          <textarea class="input" name="notes" rows="2" maxlength="1000" placeholder="Rates agreed, payment terms, reliability…"></textarea></label>
+      </div>
+      <p class="drv-err" id="ptErr" hidden></p>
+    </form>
+    <div class="modal-foot">
+      <button class="btn icon-danger" type="button" id="ptDelete" hidden>Delete</button>
+      <button class="btn secondary" type="button" data-close>Cancel</button>
+      <button class="btn primary" type="button" id="ptSave">Save partner</button>
     </div>
   </div>
 </div>

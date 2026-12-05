@@ -758,6 +758,68 @@ function greet(booking, d) {
 /** Save the driver's details; with approve=true also assigns the driver (CONFIRMED). */
 function driverView(d) { return { ...d, compliance: compliance(d) }; }
 
+// -------------------------------------------------------- trucking partners --
+
+/** Contact links: digits-only PH mobile → +63 number; Facebook → page URL. */
+function phMobile(v) {
+  const d = String(v || '').replace(/\D/g, '');
+  const m = d.match(/^(?:63|0)?(9\d{9})$/);
+  return m ? m[1] : '';
+}
+function fbUrl(v) {
+  const t = str(v, 200);
+  if (!t) return '';
+  const m = t.match(/^(?:https?:\/\/)?(?:www\.|m\.|web\.)?(facebook\.com|fb\.com|fb\.me)\/([^\s?#]+)/i);
+  if (m) return 'https://www.facebook.com/' + m[2].replace(/\/+$/, '');
+  if (/^[A-Za-z0-9.\-_]{3,80}$/.test(t)) return 'https://www.facebook.com/' + t;
+  return null;
+}
+
+function cleanPartner(b) {
+  const name = str(b.name, 120);
+  if (!name) return { error: 'Company / operator name is required.' };
+  const fb = fbUrl(b.facebook);
+  if (fb === null) return { error: 'Facebook page: paste the page link (facebook.com/...) or the page username.' };
+  const phone = phMobile(b.phone), whatsapp = phMobile(b.whatsapp), viber = phMobile(b.viber);
+  for (const [k, raw, val] of [['Mobile', b.phone, phone], ['WhatsApp', b.whatsapp, whatsapp], ['Viber', b.viber, viber]]) {
+    if (str(raw, 30) && !val) return { error: k + ' number should be a PH mobile number like 0917 123 4567.' };
+  }
+  const email = str(b.email, 160);
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { error: 'That email address doesn\'t look right.' };
+  const vehicles = (Array.isArray(b.vehicles) ? b.vehicles : []).slice(0, 200).map((v) => ({
+    type: fleet.FLEET.some((f) => f.id === v.type) ? v.type : 'other',
+    typeLabel: str(v.typeLabel, 60),
+    plateNumber: str(v.plateNumber, 15).toUpperCase(),
+    driverName: str(v.driverName, 120),
+    driverPhone: phMobile(v.driverPhone),
+    notes: str(v.notes, 200)
+  })).filter((v) => v.plateNumber || v.driverName || v.typeLabel || v.type !== 'other');
+  const plates = vehicles.map((v) => v.plateNumber).filter(Boolean);
+  if (new Set(plates).size !== plates.length) return { error: 'The same plate number is listed twice.' };
+  return {
+    value: {
+      name,
+      contactPerson: str(b.contactPerson, 120),
+      phone, whatsapp, viber, email,
+      facebook: fb,
+      address: str(b.address, 300),
+      areas: str(b.areas, 300),
+      status: ['active', 'inactive', 'blacklisted'].includes(b.status) ? b.status : 'active',
+      rating: Math.max(0, Math.min(5, Math.round(Number(b.rating) || 0))),
+      notes: str(b.notes, 1000),
+      vehicles
+    }
+  };
+}
+
+function apiAdminSavePartner(res, body, user) {
+  const c = cleanPartner(body || {});
+  if (c.error) return sendJson(res, 400, { error: c.error });
+  const id = body.id && store.listPartners().some((p) => p.id === body.id) ? body.id : undefined;
+  const saved = store.savePartner({ ...c.value, id, updatedBy: user.email });
+  sendJson(res, id ? 200 : 201, saved);
+}
+
 function apiAdminSaveProfile(res, body, user) {
   const { d, errors } = cleanDriver(body, '');
   if (errors.length) return sendJson(res, 400, { error: 'Please enter ' + errors.join(', ') + '.' });
@@ -1252,6 +1314,10 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 200, { ...rateCard.settingsView(), updatedAt: saved.updatedAt || null, updatedBy: saved.updatedBy || null,
             names: Object.fromEntries(fleet.FLEET.map((v) => [v.id, v.name])) });
         }
+        if (req.method === 'GET' && pathname === '/api/admin/partners') {
+          return sendJson(res, 200, { partners: store.listPartners(),
+            vehicleTypes: fleet.FLEET.map((v) => ({ id: v.id, name: v.name })) });
+        }
         if (req.method === 'GET' && pathname === '/api/admin/drivers') {
           return sendJson(res, 200, { drivers: store.listDrivers().map(driverView) });
         }
@@ -1298,6 +1364,15 @@ const server = http.createServer(async (req, res) => {
           if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
           store.updateUser(user.id, { notifSeenAt: new Date().toISOString() });
           return sendJson(res, 200, adminNotifications(store.getUser(user.id)));
+        }
+        if (pathname === '/api/admin/partners') {
+          if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
+          return apiAdminSavePartner(res, body, user);
+        }
+        const ptDel = pathname.match(/^\/api\/admin\/partners\/([A-Za-z0-9]+)\/delete$/);
+        if (ptDel) {
+          if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
+          return store.deletePartner(ptDel[1], user.email) ? sendJson(res, 200, { ok: true }) : sendJson(res, 404, { error: 'Partner not found' });
         }
         if (pathname === '/api/admin/drivers') {
           if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });

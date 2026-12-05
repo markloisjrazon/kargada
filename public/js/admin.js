@@ -186,8 +186,10 @@
     $('#customersSection').hidden = tab !== 'customers';
     $('#ratesSection').hidden = tab !== 'rates';
     $('#driversSection').hidden = tab !== 'drivers';
-    $('#pageTitle').textContent = { orders: 'Orders', customers: 'Customers', rates: 'Rates', drivers: 'Drivers' }[tab];
+    $('#partnersSection').hidden = tab !== 'partners';
+    $('#pageTitle').textContent = { orders: 'Orders', customers: 'Customers', rates: 'Rates', drivers: 'Drivers', partners: 'Trucking partners' }[tab];
     if (tab === 'drivers') loadDrivers();
+    if (tab === 'partners') loadPartners();
     if (tab === 'customers') loadCustomers();
     if (tab === 'rates') loadRates();
   }
@@ -663,6 +665,195 @@
     } catch (e) { err.textContent = e.message; err.hidden = false; }
   }
 
+  // ----------------------------------------------------- trucking partners --
+  const pt = { list: [], types: [], editing: null, open: new Set() };
+  const PT_STATUS = { active: ['Active', 's-completed'], inactive: ['Inactive', 's-searching'], blacklisted: ['Blacklisted', 's-cancelled'] };
+  const typeName = (v) => v.type === 'other' ? (v.typeLabel || 'Other vehicle') : ((pt.types.find((t) => t.id === v.type) || {}).name || v.type);
+  const fmtPh = (d) => d ? '0' + d.slice(0, 3) + ' ' + d.slice(3, 6) + ' ' + d.slice(6) : '';
+  const areasOf = (p) => (p.areas || '').split(',').map((a) => a.trim()).filter(Boolean);
+  const norm = (x) => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+
+  async function loadPartners() {
+    try {
+      const r = await api('/api/admin/partners');
+      pt.list = r.partners; pt.types = r.vehicleTypes;
+    } catch (e) { toast(e.message, true); return; }
+    // filter options from the data you entered
+    const keepV = $('#ptVehicle').value, keepA = $('#ptArea').value;
+    const used = new Map();
+    pt.list.forEach((p) => p.vehicles.forEach((v) => used.set(v.type === 'other' ? 'other:' + (v.typeLabel || 'Other') : v.type, typeName(v))));
+    $('#ptVehicle').innerHTML = '<option value="">All truck types</option>' +
+      [...used].sort((a, b) => a[1].localeCompare(b[1])).map(([k, n]) => `<option value="${esc(k)}">${esc(n)}</option>`).join('');
+    $('#ptVehicle').value = used.has(keepV) ? keepV : '';
+    const areas = new Map();
+    pt.list.forEach((p) => areasOf(p).forEach((a) => areas.set(a.toLowerCase(), a)));
+    $('#ptArea').innerHTML = '<option value="">All areas</option>' +
+      [...areas.values()].sort().map((a) => `<option value="${esc(a.toLowerCase())}">${esc(a)}</option>`).join('');
+    $('#ptArea').value = areas.has(keepA) ? keepA : '';
+    $('#ptTab').textContent = 'Trucking partners (' + pt.list.length + ')';
+    renderPartners();
+  }
+
+  function filteredPartners() {
+    const words = norm($('#ptSearch').value).split(' ').filter(Boolean);
+    const vt = $('#ptVehicle').value, area = $('#ptArea').value, st = $('#ptStatus').value, ch = $('#ptChannel').value;
+    const out = pt.list.filter((p) => {
+      if (st && p.status !== st) return false;
+      if (ch && !p[ch]) return false;
+      if (area && !areasOf(p).some((a) => a.toLowerCase() === area)) return false;
+      if (vt && !p.vehicles.some((v) => (v.type === 'other' ? 'other:' + (v.typeLabel || 'Other') : v.type) === vt)) return false;
+      if (!words.length) return true;
+      const hay = norm([p.name, p.contactPerson, p.address, p.areas, p.email, p.notes, p.facebook, p.phone, p.whatsapp, p.viber,
+        fmtPh(p.phone), ...p.vehicles.flatMap((v) => [v.plateNumber, v.plateNumber.replace(/\s/g, ''), v.driverName, v.driverPhone, typeName(v), v.notes])].join(' '));
+      return words.every((w) => hay.includes(w));
+    });
+    const by = $('#ptSort').value;
+    out.sort((a, b) => by === 'trucks' ? b.vehicles.length - a.vehicles.length
+      : by === 'rating' ? (b.rating || 0) - (a.rating || 0)
+      : by === 'recent' ? String(b.updatedAt).localeCompare(String(a.updatedAt))
+      : a.name.localeCompare(b.name));
+    return out;
+  }
+
+  function contactLinks(p) {
+    const L = [];
+    if (p.phone) L.push(`<a class="ch ch-call" href="tel:+63${esc(p.phone)}" title="Call">📞 ${esc(fmtPh(p.phone))}</a>`);
+    if (p.whatsapp) L.push(`<a class="ch ch-wa" href="https://wa.me/63${esc(p.whatsapp)}" target="_blank" rel="noopener" title="WhatsApp ${esc(fmtPh(p.whatsapp))}">WhatsApp</a>`);
+    if (p.viber) L.push(`<a class="ch ch-vb" href="viber://chat?number=%2B63${esc(p.viber)}" title="Viber ${esc(fmtPh(p.viber))}">Viber</a>`);
+    if (p.facebook) L.push(`<a class="ch ch-fb" href="${esc(p.facebook)}" target="_blank" rel="noopener" title="${esc(p.facebook)}">Facebook</a>`);
+    if (p.email) L.push(`<a class="ch" href="mailto:${esc(p.email)}" title="${esc(p.email)}">Email</a>`);
+    return L.join('') || '<span class="muted small">No contact yet</span>';
+  }
+
+  function renderPartners() {
+    const list = filteredPartners();
+    const trucks = pt.list.reduce((n, p) => n + p.vehicles.length, 0);
+    const act = pt.list.filter((p) => p.status === 'active').length;
+    $('#ptSummary').innerHTML = pt.list.length
+      ? `<b>${act}</b> active partner${act === 1 ? '' : 's'} · <b>${trucks}</b> truck${trucks === 1 ? '' : 's'} on file` +
+        (list.length !== pt.list.length ? ` · showing <b>${list.length}</b> of ${pt.list.length}` : '') : '';
+    const empty = $('#ptEmpty');
+    empty.hidden = list.length > 0;
+    empty.textContent = pt.list.length ? 'No partners match your search or filters.' : 'No trucking partners yet. Click “Add partner” to save your first one.';
+    const q = norm($('#ptSearch').value);
+    $('#ptRows').innerHTML = list.map((p) => {
+      const counts = {};
+      p.vehicles.forEach((v) => { const n = typeName(v); counts[n] = (counts[n] || 0) + 1; });
+      const chips = Object.entries(counts).map(([n, c]) => `<span class="pt-chip">${c}× ${esc(n)}</span>`).join('');
+      const open = pt.open.has(p.id) || (q && p.vehicles.some((v) => norm(v.plateNumber + ' ' + v.driverName).includes(q)));
+      const veh = p.vehicles.map((v) => `<tr><td>${esc(typeName(v))}</td><td><span class="plate-tag">${esc(v.plateNumber || '—')}</span></td>
+          <td>${esc(v.driverName || '—')}</td><td>${v.driverPhone ? `<a href="tel:+63${esc(v.driverPhone)}">${esc(fmtPh(v.driverPhone))}</a>` : '—'}</td><td class="muted">${esc(v.notes || '')}</td></tr>`).join('');
+      return `<tr class="pt-row${p.status === 'blacklisted' ? ' pt-black' : ''}">
+        <td><b>${esc(p.name)}</b>${p.rating ? `<span class="pt-stars" title="${p.rating}/5">${'★'.repeat(p.rating)}</span>` : ''}
+          <small>${esc(p.contactPerson || '')}${p.contactPerson && p.address ? ' · ' : ''}${esc(p.address || '')}</small></td>
+        <td><div class="pt-channels">${contactLinks(p)}</div></td>
+        <td>${p.vehicles.length ? `<button class="link-btn pt-toggle" data-pt-toggle="${esc(p.id)}">${p.vehicles.length} truck${p.vehicles.length === 1 ? '' : 's'} ${open ? '▴' : '▾'}</button><div class="pt-chips">${chips}</div>` : '<span class="muted small">No trucks yet</span>'}</td>
+        <td><small>${esc(p.areas || '—')}</small></td>
+        <td><span class="badge ${PT_STATUS[p.status][1]}">${PT_STATUS[p.status][0]}</span></td>
+        <td class="actions"><button class="btn secondary sm" data-pt-edit="${esc(p.id)}">Edit</button></td>
+      </tr>` + (open && p.vehicles.length ? `<tr class="pt-sub"><td colspan="6"><table class="pt-veh-table">
+          <thead><tr><th>Type</th><th>Plate</th><th>Driver</th><th>Driver mobile</th><th>Notes</th></tr></thead><tbody>${veh}</tbody></table></td></tr>` : '');
+    }).join('');
+  }
+
+  function vehRow(v = {}) {
+    const row = document.createElement('div');
+    row.className = 'pt-veh';
+    row.innerHTML = `
+      <select class="input" data-k="type">${pt.types.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('')}<option value="other">Other…</option></select>
+      <input class="input" data-k="typeLabel" maxlength="60" placeholder="Vehicle type">
+      <input class="input plate" data-k="plateNumber" maxlength="12" placeholder="Plate no.">
+      <input class="input" data-k="driverName" maxlength="120" placeholder="Driver name">
+      <input class="input" data-k="driverPhone" inputmode="numeric" maxlength="13" placeholder="Driver mobile">
+      <button class="btn icon-danger sm" type="button" data-rm title="Remove truck">✕</button>
+      <input class="input" data-k="notes" maxlength="200" placeholder="Notes (e.g. aluminum van, with lift gate)">`;
+    const sel = $('[data-k=type]', row);
+    sel.value = v.type || pt.types[0].id;
+    for (const k of ['typeLabel', 'plateNumber', 'driverName', 'notes']) $(`[data-k=${k}]`, row).value = v[k] || '';
+    $('[data-k=driverPhone]', row).value = v.driverPhone || '';
+    const sync = () => { $('[data-k=typeLabel]', row).hidden = sel.value !== 'other'; };
+    sel.addEventListener('change', sync); sync();
+    $('[data-rm]', row).addEventListener('click', () => { row.remove(); countVeh(); });
+    $('#ptVehicles').appendChild(row);
+    countVeh();
+    return row;
+  }
+  const countVeh = () => { const n = $('#ptVehicles').children.length; $('#ptVehCount').textContent = n ? '(' + n + ')' : ''; };
+
+  function editPartner(id) {
+    const p = pt.list.find((x) => x.id === id) || { status: 'active', vehicles: [] };
+    pt.editing = id || null;
+    const f = $('#ptForm');
+    f.reset();
+    for (const k of ['name', 'contactPerson', 'address', 'areas', 'email', 'notes']) f.elements[k].value = p[k] || '';
+    for (const k of ['phone', 'whatsapp', 'viber']) f.elements[k].value = p[k] || '';
+    f.elements.facebook.value = p.facebook || '';
+    f.elements.status.value = p.status || 'active';
+    f.elements.rating.value = String(p.rating || 0);
+    $('#ptVehicles').innerHTML = '';
+    (p.vehicles.length ? p.vehicles : [{}]).forEach((v) => vehRow(v));
+    $('#ptTitle').textContent = id ? 'Edit ' + p.name : 'Add partner';
+    $('#ptDelete').hidden = !id;
+    $('#ptErr').hidden = true;
+    openModal($('#partnerSheet'));
+    setTimeout(() => f.elements.name.focus(), 50);
+  }
+
+  async function savePartner() {
+    const f = $('#ptForm');
+    const v = (k) => f.elements[k].value.trim();
+    const body = {
+      id: pt.editing || undefined,
+      name: v('name'), contactPerson: v('contactPerson'), status: v('status'), address: v('address'), areas: v('areas'),
+      phone: v('phone'), email: v('email'), whatsapp: v('whatsapp'), viber: v('viber'), facebook: v('facebook'),
+      rating: Number(v('rating')), notes: v('notes'),
+      vehicles: [...$('#ptVehicles').children].map((r) => {
+        const g = (k) => $(`[data-k=${k}]`, r).value.trim();
+        return { type: g('type'), typeLabel: g('typeLabel'), plateNumber: g('plateNumber'), driverName: g('driverName'), driverPhone: g('driverPhone'), notes: g('notes') };
+      })
+    };
+    const err = $('#ptErr');
+    if (!body.name) { err.textContent = 'Company / operator name is required.'; err.hidden = false; return; }
+    $('#ptSave').disabled = true;
+    try {
+      await api('/api/admin/partners', { method: 'POST', body: JSON.stringify(body) });
+      closeModal($('#partnerSheet'));
+      toast(pt.editing ? 'Partner updated.' : 'Partner added.');
+      loadPartners();
+    } catch (e) { err.textContent = e.message; err.hidden = false; }
+    finally { $('#ptSave').disabled = false; }
+  }
+
+  function wirePartners() {
+    let t = null;
+    $('#ptSearch').addEventListener('input', () => { clearTimeout(t); t = setTimeout(renderPartners, 120); });
+    for (const id of ['#ptVehicle', '#ptArea', '#ptStatus', '#ptChannel', '#ptSort']) $(id).addEventListener('change', renderPartners);
+    $('#ptClear').addEventListener('click', () => {
+      $('#ptSearch').value = ''; for (const id of ['#ptVehicle', '#ptArea', '#ptStatus', '#ptChannel']) $(id).value = '';
+      $('#ptSort').value = 'name'; renderPartners();
+    });
+    $('#ptAdd').addEventListener('click', () => editPartner(null));
+    $('#ptAddVeh').addEventListener('click', () => { const r = vehRow({}); $('[data-k=plateNumber]', r).focus(); });
+    $('#ptSave').addEventListener('click', savePartner);
+    $('#ptForm').addEventListener('submit', (e) => { e.preventDefault(); savePartner(); });
+    $('#ptForm').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-copy-phone]'); if (!b) return;
+      e.preventDefault(); $('#ptForm').elements[b.dataset.copyPhone].value = $('#ptForm').elements.phone.value;
+    });
+    $('#ptDelete').addEventListener('click', async () => {
+      const p = pt.list.find((x) => x.id === pt.editing);
+      if (!p || !confirm('Delete ' + p.name + ' and its ' + p.vehicles.length + ' truck(s) from your partners?')) return;
+      try { await api('/api/admin/partners/' + encodeURIComponent(p.id) + '/delete', { method: 'POST', body: '{}' });
+        closeModal($('#partnerSheet')); toast('Partner deleted.'); loadPartners(); }
+      catch (e) { toast(e.message, true); }
+    });
+    $('#ptRows').addEventListener('click', (e) => {
+      const ed = e.target.closest('[data-pt-edit]'); if (ed) return editPartner(ed.dataset.ptEdit);
+      const tg = e.target.closest('[data-pt-toggle]');
+      if (tg) { const id = tg.dataset.ptToggle; pt.open.has(id) ? pt.open.delete(id) : pt.open.add(id); renderPartners(); }
+    });
+  }
+
   let driverId = null;
 
   function openDriver(id) {
@@ -929,6 +1120,7 @@
     });
     $('#fitSheet').addEventListener('input', computeFit);
     $('#fitApply').addEventListener('click', applyFit);
+    wirePartners();
     $('#savedPick').addEventListener('change', useSaved);
     $('#driverForm').addEventListener('input', showCompliance);
     $('#driverForm').addEventListener('change', showCompliance);
