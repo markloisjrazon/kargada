@@ -617,13 +617,197 @@
         })
       });
 
-      // Off to the "finding a driver" screen; the invoice is linked from there.
-      window.location.href = '/finding/' + encodeURIComponent(booking.id);
+      // Show the live "finding a driver" card over the map and keep the route.
+      booking._geometry = state.geometry;
+      goToStep(1);
+      showLiveOrder(booking);
+      toast('Order placed — finding a driver near you…');
     } catch (err) {
       toast(err.message, true);
     } finally {
       btn.disabled = false;
     }
+  }
+
+  // ------------------------------------------------ live order (map card) --
+  let liveId = null;
+  let livePoll = null;
+  let liveTick = null;
+  let liveStartedAt = 0;
+  let chatOpen = false;
+  let lastMsgCount = 0;
+
+  function stopLive() {
+    if (livePoll) clearInterval(livePoll);
+    if (liveTick) clearInterval(liveTick);
+    livePoll = liveTick = null;
+  }
+
+  function closeLive() {
+    stopLive();
+    liveId = null;
+    chatOpen = false;
+    $('#liveOrder').hidden = true;
+    $('#liveOrder').innerHTML = '';
+  }
+
+  async function showLiveOrder(booking) {
+    liveId = booking.id;
+    liveStartedAt = new Date(booking.createdAt || Date.now()).getTime();
+    chatOpen = false;
+    lastMsgCount = 0;
+    if (booking._geometry) { state.geometry = booking._geometry; drawMap(); }
+    renderLive(booking, []);
+    $('#liveOrder').hidden = false;
+    await refreshLive();
+    stopLive();
+    livePoll = setInterval(refreshLive, 8000);
+    liveTick = setInterval(() => {
+      const t = $('#liveElapsed');
+      if (t && liveState === 'SEARCHING') t.textContent = fmtElapsed(Date.now() - liveStartedAt);
+    }, 1000);
+  }
+
+  let liveState = 'SEARCHING';
+  let liveBooking = null;
+
+  function fmtElapsed(ms) {
+    const s = Math.floor(ms / 1000), m = Math.floor(s / 60);
+    return m >= 60 ? Math.floor(m / 60) + 'h ' + (m % 60) + 'm' : m + ':' + String(s % 60).padStart(2, '0');
+  }
+
+  async function refreshLive() {
+    if (!liveId) return;
+    try {
+      const b = await api('/api/bookings/' + encodeURIComponent(liveId));
+      liveBooking = b;
+      liveState = b.status;
+      let messages = [];
+      if (b.status === 'CONFIRMED' || b.status === 'COMPLETED') {
+        const m = await api('/api/bookings/' + encodeURIComponent(liveId) + '/messages');
+        messages = m.messages || [];
+      }
+      if (b.status === 'CANCELLED') { renderLive(b, []); return; }
+      renderLive(b, messages);
+    } catch (err) { /* keep trying */ }
+  }
+
+  function renderLive(b, messages) {
+    const el = $('#liveOrder');
+    const last = b.destinations[b.destinations.length - 1];
+
+    if (b.status === 'SEARCHING' || b.status === 'PENDING') {
+      el.innerHTML = `
+        <div class="lo-row">
+          <span class="lo-radar" aria-hidden="true"><i></i><i></i><i></i></span>
+          <div class="lo-main">
+            <div class="lo-title">Finding a driver near you…</div>
+            <div class="lo-sub">${esc(short(b.pickup.label))} → ${esc(short(last.label))} · <span id="liveElapsed">0:00</span></div>
+          </div>
+          <button class="lo-x" id="liveCancel" title="Cancel">Cancel</button>
+        </div>
+        <div class="lo-note">Usually 30 min – 1 hour. You can keep using the app; we'll keep searching.</div>`;
+      $('#liveCancel').addEventListener('click', () => liveCancel(b.id));
+      return;
+    }
+
+    if (b.status === 'CONFIRMED' || b.status === 'COMPLETED') {
+      const driver = b.assignedDriver || 'Your driver';
+      const initials = driver.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
+      el.innerHTML = `
+        <div class="lo-row">
+          <span class="lo-avatar">${esc(initials)}</span>
+          <div class="lo-main">
+            <div class="lo-title">${b.status === 'COMPLETED' ? 'Delivered' : 'Driver on the way'}</div>
+            <div class="lo-sub">${esc(driver)} · ${esc(b.quote.vehicle.name)}</div>
+          </div>
+          <button class="lo-chat-btn" id="liveChatBtn">Message${msgBadge(messages)}</button>
+          <button class="lo-x" id="liveClose" title="Hide">✕</button>
+        </div>
+        <div class="lo-chat" id="liveChat"${chatOpen ? '' : ' hidden'}>
+          <div class="chat-log" id="chatLog">${renderMessages(messages, 'customer')}</div>
+          <form class="chat-form" id="chatForm">
+            <input type="text" id="chatInput" placeholder="Message your driver…" autocomplete="off" maxlength="2000">
+            <button type="submit" aria-label="Send">➤</button>
+          </form>
+        </div>
+        <div class="lo-foot">
+          <button class="lo-link" id="liveTrack">Track</button>
+          <a class="lo-link" href="/invoice/${encodeURIComponent(b.id)}" target="_blank" rel="noopener">Invoice</a>
+        </div>`;
+      lastMsgCount = messages.length;
+      $('#liveChatBtn').addEventListener('click', () => {
+        chatOpen = !chatOpen;
+        $('#liveChat').hidden = !chatOpen;
+        if (chatOpen) { const l = $('#chatLog'); if (l) l.scrollTop = l.scrollHeight; $('#chatInput').focus(); }
+      });
+      $('#liveClose').addEventListener('click', closeLive);
+      $('#liveTrack').addEventListener('click', () => openTracking(b));
+      $('#chatForm').addEventListener('submit', (e) => { e.preventDefault(); sendChat(b.id); });
+      if (chatOpen) { const l = $('#chatLog'); if (l) l.scrollTop = l.scrollHeight; }
+      return;
+    }
+
+    if (b.status === 'CANCELLED') {
+      el.innerHTML = `
+        <div class="lo-row">
+          <span class="lo-avatar cancel">✕</span>
+          <div class="lo-main"><div class="lo-title">Order cancelled</div>
+            <div class="lo-sub">${esc(b.id)}</div></div>
+          <button class="lo-x" id="liveClose" title="Close">✕</button>
+        </div>`;
+      $('#liveClose').addEventListener('click', closeLive);
+      stopLive();
+    }
+  }
+
+  const msgBadge = (messages) => {
+    const n = messages.filter((m) => m.sender !== 'customer').length;
+    return n && !chatOpen ? ` <span class="lo-badge">${n}</span>` : '';
+  };
+
+  function renderMessages(messages, mySide) {
+    if (!messages.length) return '<div class="chat-empty">No messages yet. Say hello to your driver.</div>';
+    return messages.map((m) => {
+      const mine = m.sender === mySide;
+      const who = m.sender === 'customer' ? 'You' : m.sender === 'driver' ? 'Driver' : 'Support';
+      return `<div class="bubble ${mine ? 'me' : 'them'}">
+        ${mine ? '' : `<span class="bubble-who">${who}</span>`}
+        <span class="bubble-text">${esc(m.text)}</span>
+        ${m.editedAt ? '<span class="bubble-edited">edited</span>' : ''}
+      </div>`;
+    }).join('');
+  }
+
+  async function sendChat(id) {
+    const input = $('#chatInput');
+    const text = input.value.trim();
+    if (!text) return;
+    input.value = '';
+    try {
+      await api('/api/bookings/' + encodeURIComponent(id) + '/messages', {
+        method: 'POST', body: JSON.stringify({ text })
+      });
+      await refreshLive();
+    } catch (err) { toast(err.message, true); input.value = text; }
+  }
+
+  async function liveCancel(id) {
+    if (!confirm('Stop searching and cancel this order?')) return;
+    try {
+      await api('/api/bookings/' + encodeURIComponent(id) + '/cancel', { method: 'POST', body: JSON.stringify({ reason: '' }) });
+      await refreshLive();
+      toast('Order cancelled.');
+    } catch (err) { toast(err.message, true); }
+  }
+
+  /** On load, resurface the most recent still-active order as the map card. */
+  async function resumeLiveOrder() {
+    try {
+      const data = await api('/api/bookings');
+      const active = (data.bookings || []).find((b) => b.status === 'SEARCHING' || b.status === 'CONFIRMED');
+      if (active) showLiveOrder(active);
+    } catch (err) { /* ignore */ }
   }
 
   // ----------------------------------------------------- live tracking --
@@ -814,8 +998,8 @@
             <span class="order-actions">
               ${b.status === 'SEARCHING' || b.status === 'CONFIRMED' || b.status === 'PENDING' ? `<button class="btn ghost-danger sm" data-cancel="${esc(b.id)}">Cancel</button>` : ''}
               <a class="btn secondary sm" href="/invoice/${encodeURIComponent(b.id)}" target="_blank" rel="noopener">Invoice</a>
-              ${b.status === 'SEARCHING' ? `<a class="btn primary sm" href="/finding/${encodeURIComponent(b.id)}">View search</a>` : ''}
-              ${b.status === 'CONFIRMED' ? `<button class="btn primary sm" data-track="${esc(b.id)}">Track</button>` : ''}
+              ${b.status === 'SEARCHING' ? `<button class="btn primary sm" data-live="${esc(b.id)}">View search</button>` : ''}
+              ${b.status === 'CONFIRMED' ? `<button class="btn primary sm" data-live="${esc(b.id)}">Driver &amp; chat</button>` : ''}
             </span>
           </div>
         </div>`)
@@ -824,6 +1008,11 @@
         btn.addEventListener('click', () => {
           const booking = data.bookings.find((b) => b.id === btn.dataset.track);
           if (booking) openTracking(booking);
+        }));
+      $$('[data-live]', list).forEach((btn) =>
+        btn.addEventListener('click', () => {
+          const booking = data.bookings.find((b) => b.id === btn.dataset.live);
+          if (booking) { showView('book'); showLiveOrder(booking); }
         }));
       $$('[data-cancel]', list).forEach((btn) =>
         btn.addEventListener('click', () => askCancel(btn.dataset.cancel)));
@@ -1065,6 +1254,9 @@
       history.replaceState(null, '', '/');
       showView('orders');
     }
+
+    // Bring back the live card for any order still searching or in progress.
+    resumeLiveOrder();
   }
 
   document.addEventListener('DOMContentLoaded', boot);

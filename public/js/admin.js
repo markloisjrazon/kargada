@@ -214,9 +214,73 @@
       <h4 class="mini-title">History</h4>
       ${kv('Placed', when(b.createdAt))}${kv('Confirmed', b.confirmedAt && when(b.confirmedAt))}
       ${kv('Completed', b.completedAt && when(b.completedAt))}
-      ${kv('Cancelled', b.cancelledAt && when(b.cancelledAt) + ' by ' + esc(b.cancelledBy || '—') + (b.cancelReason ? ' · ' + esc(b.cancelReason) : ''))}`;
+      ${kv('Cancelled', b.cancelledAt && when(b.cancelledAt) + ' by ' + esc(b.cancelledBy || '—') + (b.cancelReason ? ' · ' + esc(b.cancelReason) : ''))}
+      <div id="adminChat"></div>`;
     $('#detailFoot').innerHTML = actionButtons(b, true);
     openModal($('#detailSheet'));
+    loadAdminChat(b);
+  }
+
+  // -------------------------------------------- admin: order conversation --
+  let chatEditId = null;
+
+  async function loadAdminChat(b) {
+    const box = $('#adminChat');
+    if (!box) return;
+    if (b.status !== 'CONFIRMED' && b.status !== 'COMPLETED') {
+      box.innerHTML = '<h4 class="mini-title">Conversation</h4><p class="muted small">Chat opens once a driver is assigned.</p>';
+      return;
+    }
+    let data;
+    try { data = await api('/api/bookings/' + encodeURIComponent(b.id) + '/messages'); }
+    catch (err) { box.innerHTML = '<p class="muted small">Could not load the conversation.</p>'; return; }
+    const msgs = data.messages || [];
+    box.innerHTML = `
+      <h4 class="mini-title">Conversation — driver ${esc(data.driver || '')} &amp; customer</h4>
+      <div class="admin-chat" id="adminChatLog">${msgs.map(adminBubble).join('') || '<p class="muted small">No messages yet.</p>'}</div>
+      <form class="chat-form" id="adminChatForm">
+        <input type="text" id="adminChatInput" placeholder="Reply as the driver…" autocomplete="off" maxlength="2000">
+        <button type="submit" aria-label="Send">➤</button>
+      </form>
+      <p class="muted small">You send as the driver. Click any message to edit it.</p>`;
+    const log = $('#adminChatLog'); if (log) log.scrollTop = log.scrollHeight;
+    $('#adminChatForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const inp = $('#adminChatInput'); const text = inp.value.trim(); if (!text) return;
+      inp.value = '';
+      try { await api('/api/bookings/' + encodeURIComponent(b.id) + '/messages', { method: 'POST', body: JSON.stringify({ text, as: 'driver' }) }); loadAdminChat(b); }
+      catch (err) { toast(err.message, true); inp.value = text; }
+    });
+    $$('#adminChatLog [data-edit]').forEach((el) => el.addEventListener('click', () => startEdit(b, el.dataset.edit)));
+    $$('#adminChatLog [data-save]').forEach((el) => el.addEventListener('click', () => saveEdit(b, el.dataset.save)));
+  }
+
+  function adminBubble(m) {
+    const who = m.sender === 'customer' ? 'Customer' : m.sender === 'driver' ? 'Driver' : 'Admin';
+    const editing = chatEditId === m.id;
+    if (editing) {
+      return `<div class="abub ${m.sender}">
+        <span class="abub-who">${who}</span>
+        <input class="abub-edit" id="edit-${esc(m.id)}" value="${esc(m.text)}" maxlength="2000">
+        <button class="abub-act" data-save="${esc(m.id)}">Save</button>
+      </div>`;
+    }
+    return `<div class="abub ${m.sender}">
+      <span class="abub-who">${who}${m.editedAt ? ' · edited' : ''}</span>
+      <span class="abub-text">${esc(m.text)}</span>
+      <button class="abub-act" data-edit="${esc(m.id)}" title="Edit">✎</button>
+    </div>`;
+  }
+
+  function startEdit(b, mid) { chatEditId = mid; loadAdminChat(b).then(() => { const i = $('#edit-' + mid); if (i) { i.focus(); i.select(); } }); }
+
+  async function saveEdit(b, mid) {
+    const inp = $('#edit-' + mid); if (!inp) return;
+    const text = inp.value.trim(); if (!text) return;
+    try {
+      await api('/api/admin/bookings/' + encodeURIComponent(b.id) + '/messages/' + encodeURIComponent(mid), { method: 'POST', body: JSON.stringify({ text }) });
+      chatEditId = null; loadAdminChat(b); toast('Message updated.');
+    } catch (err) { toast(err.message, true); }
   }
 
   // ------------------------------------------------------------ modals --
