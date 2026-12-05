@@ -701,12 +701,11 @@
         <div class="lo-row">
           <span class="lo-radar" aria-hidden="true"><i></i><i></i><i></i></span>
           <div class="lo-main">
-            <div class="lo-title">Finding a driver near you…</div>
-            <div class="lo-sub">${esc(short(b.pickup.label))} → ${esc(short(last.label))} · <span id="liveElapsed">0:00</span></div>
+            <div class="lo-title">Finding a driver… <span class="lo-time"><span id="liveElapsed">0:00</span> · usually 30–60 min</span></div>
+            <div class="lo-sub">${esc(placeName(b.pickup))} → ${esc(placeName(last))}</div>
           </div>
-          <button class="lo-x" id="liveCancel" title="Cancel">Cancel</button>
-        </div>
-        <div class="lo-note">Usually 30 min – 1 hour. You can keep using the app; we'll keep searching.</div>`;
+          <button class="lo-cancel" id="liveCancel">Cancel</button>
+        </div>`;
       $('#liveCancel').addEventListener('click', () => liveCancel(b.id));
       return;
     }
@@ -719,7 +718,7 @@
           <span class="lo-avatar">${esc(initials)}</span>
           <div class="lo-main">
             <div class="lo-title">${b.status === 'COMPLETED' ? 'Delivered' : 'Driver on the way'}</div>
-            <div class="lo-sub">${esc(driver)} · ${esc(b.quote.vehicle.name)}</div>
+            <div class="lo-sub">${esc(driver)} · ${esc(b.quote.vehicle.name)} · ${esc(placeName(last))}</div>
           </div>
           <button class="lo-chat-btn" id="liveChatBtn">Message${msgBadge(messages)}</button>
           <button class="lo-x" id="liveClose" title="Hide">✕</button>
@@ -760,6 +759,9 @@
       stopLive();
     }
   }
+
+  /** "My location (14.5, 121.0)" → "Your location"; otherwise the first part of the address. */
+  const placeName = (p) => (/^my location/i.test(String(p && p.label)) ? 'Your location' : short(p && p.label));
 
   const msgBadge = (messages) => {
     const n = messages.filter((m) => m.sender !== 'customer').length;

@@ -818,3 +818,29 @@ textarea.input { height: auto; padding: 10px 14px; resize: vertical; }
 .abub-act { align-self: flex-end; margin-top: 2px; font-size: 11px; color: var(--brand-dark); font-weight: 700; padding: 2px 6px; border-radius: 6px; }
 .abub-act:hover { background: rgba(31,81,255,.1); }
 .abub-edit { width: 100%; height: 32px; padding: 0 8px; border: 1px solid var(--brand); border-radius: 7px; outline: 0; font: inherit; }
+
+/* ---------- live card: compact ---------- */
+.live-order { max-width: 440px; border-radius: 12px; left: 12px; right: 12px; bottom: 12px; }
+.lo-row { gap: 10px; padding: 9px 10px 9px 12px; }
+.lo-title { font-size: 13px; line-height: 1.3; display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.lo-time { font-size: 11px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.lo-sub { font-size: 11.5px; line-height: 1.35; }
+.lo-radar { width: 24px; height: 24px; }
+.lo-radar i { width: 8px; height: 8px; }
+@keyframes lo-ping { 0% { width: 8px; height: 8px; opacity: .7; } 100% { width: 24px; height: 24px; opacity: 0; } }
+.lo-cancel { flex: none; height: 26px; padding: 0 9px; border-radius: 7px; font-size: 12px; font-weight: 600; color: var(--danger); }
+.lo-cancel:hover { background: #fdecea; }
+.lo-note { display: none; }
+.lo-avatar { width: 32px; height: 32px; font-size: 12px; }
+.lo-chat-btn { height: 28px; padding: 0 11px; font-size: 12px; border-radius: 8px; }
+.lo-x { width: 26px; height: 26px; }
+.lo-foot { gap: 6px; padding: 0 10px 9px; }
+.lo-link { height: 28px; line-height: 28px; font-size: 12px; }
+.chat-log { max-height: 180px; padding: 10px 12px; }
+.chat-form { padding: 8px 10px; }
+.chat-form input { height: 34px; }
+.chat-form button { width: 34px; height: 34px; }
+
+/* toast at the top so it never covers the map card */
+.toast { bottom: auto; top: 76px; transform: translate(-50%, -12px); }
+.toast.show { transform: translate(-50%, 0); }
