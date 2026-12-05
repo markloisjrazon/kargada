@@ -183,9 +183,9 @@
     if (state.pickup) {
       points.push([state.pickup.lng, state.pickup.lat]);
       markers.push(
-        new maplibregl.Marker({ element: pinEl('pickup', ''), anchor: 'bottom' })
+        draggable(new maplibregl.Marker({ element: pinEl('pickup', ''), anchor: 'bottom', draggable: true })
           .setLngLat([state.pickup.lng, state.pickup.lat])
-          .setPopup(new maplibregl.Popup({ offset: 36, closeButton: false }).setText(state.pickup.label))
+          .setPopup(new maplibregl.Popup({ offset: 36, closeButton: false }).setText(state.pickup.label)), -1)
           .addTo(map)
       );
     }
@@ -194,9 +194,9 @@
       if (!d) return;
       points.push([d.lng, d.lat]);
       markers.push(
-        new maplibregl.Marker({ element: pinEl('drop', multi ? String(i + 1) : ''), anchor: 'bottom' })
+        draggable(new maplibregl.Marker({ element: pinEl('drop', multi ? String(i + 1) : ''), anchor: 'bottom', draggable: true })
           .setLngLat([d.lng, d.lat])
-          .setPopup(new maplibregl.Popup({ offset: 36, closeButton: false }).setText(d.label))
+          .setPopup(new maplibregl.Popup({ offset: 36, closeButton: false }).setText(d.label)), i)
           .addTo(map)
       );
     });
@@ -204,7 +204,35 @@
     const coords = (state.geometry || []).map((g) => [g[1], g[0]]);
     map.getSource('route').setData(lineFeature(coords.length > 1 ? coords : []));
 
-    fitTo(map, coords.length > 1 ? coords : points, mapPadding());
+    // After a pin is dragged, keep the user's zoom instead of jumping out to the whole route.
+    if (keepView) keepView = false;
+    else fitTo(map, coords.length > 1 ? coords : points, mapPadding());
+    $('#pinHint').hidden = !points.length;
+  }
+
+  /** Wrong spot? Drag the pin: we look up the address there and re-price the route. */
+  let keepView = false;
+  function draggable(marker, index) {
+    marker.on('dragstart', () => { marker.getElement().classList.add('dragging'); if (marker.getPopup()) marker.getPopup().remove(); });
+    marker.on('dragend', async () => {
+      marker.getElement().classList.remove('dragging');
+      const { lat, lng } = marker.getLngLat();
+      const input = index < 0 ? $('#pickupInput') : document.querySelectorAll('#destinations .stop-input')[index];
+      const old = index < 0 ? state.pickup : state.destinations[index];
+      const point = { ...old, lat, lng, label: 'Pinned location (' + lat.toFixed(5) + ', ' + lng.toFixed(5) + ')', name: 'Pinned location', pinned: true };
+      try {
+        const r = await api('/api/reverse?lat=' + lat + '&lng=' + lng);
+        point.label = r.label; point.name = r.name;
+      } catch (err) {
+        if (/outside/.test(err.message)) { toast(err.message, true); drawMap(); return; }
+      }
+      if (index < 0) state.pickup = point; else state.destinations[index] = point;
+      if (input) input.value = point.label;
+      keepView = true;
+      toast((index < 0 ? 'Pick-up' : 'Drop-off') + ' pin moved — price updated.');
+      refreshRoute();
+    });
+    return marker;
   }
 
   function updateRouteChip() {
@@ -1254,6 +1282,13 @@
           };
           $('#pickupInput').value = state.pickup.label;
           refreshRoute();
+          // Swap the coordinates for a readable address (the route doesn't change).
+          const here = state.pickup;
+          api('/api/reverse?lat=' + here.lat + '&lng=' + here.lng).then((r) => {
+            if (state.pickup !== here) return;
+            here.label = r.label; here.name = r.name;
+            $('#pickupInput').value = r.label;
+          }).catch(() => {});
         },
         (err) => {
           btn.disabled = false;

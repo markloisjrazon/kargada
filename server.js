@@ -267,6 +267,30 @@ async function apiGeocode(res, query, near) {
   sendJson(res, 200, { results: out, provider: 'photon+psgc' });
 }
 
+/** Address of a map point (for a dragged pin): Photon reverse, else the nearest barangay. */
+async function apiReverse(res, lat, lng) {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < PH_BOUNDS.minLat || lat > PH_BOUNDS.maxLat ||
+      lng < PH_BOUNDS.minLng || lng > PH_BOUNDS.maxLng) {
+    return sendJson(res, 400, { error: 'That point is outside the Philippines.' });
+  }
+  const area = phPlaces.nearest(lat, lng);
+  let street = null;
+  try {
+    const r = await fetchWithTimeout(`${PHOTON_URL}/reverse?lat=${lat}&lon=${lng}&limit=1&radius=0.15`);
+    if (r.ok) {
+      const f = ((await r.json()).features || [])[0];
+      if (f && (f.properties.countrycode || 'PH') === 'PH') {
+        const p = f.properties;
+        street = p.name && p.osm_key !== 'highway' && p.osm_key !== 'place' ? p.name
+          : [p.housenumber, p.street || (p.osm_key === 'highway' ? p.name : '')].filter(Boolean).join(' ') || null;
+      }
+    }
+  } catch (err) { /* offline: barangay only */ }
+  const base = area ? area.label : 'Philippines';
+  const label = street && !base.toLowerCase().startsWith(street.toLowerCase()) ? street + ', ' + base : base;
+  sendJson(res, 200, { label, name: street || (area && area.name) || 'Pinned location', lat, lng });
+}
+
 /** Road distance: OSRM when reachable, geometric estimate otherwise. */
 async function apiRoute(res, body) {
   const points = Array.isArray(body.points) ? body.points : [];
@@ -1180,6 +1204,10 @@ const server = http.createServer(async (req, res) => {
 
       if (req.method === 'GET' && pathname === '/api/config') return apiConfig(res);
       if (req.method === 'GET' && pathname === '/api/interisland') return sendJson(res, 200, interisland.priceList());
+      if (req.method === 'GET' && pathname === '/api/reverse') {
+        if (rateLimited(req, res, 'geo')) return;
+        return await apiReverse(res, Number(url.searchParams.get('lat')), Number(url.searchParams.get('lng')));
+      }
       if (req.method === 'GET' && pathname === '/api/geocode') {
         if (rateLimited(req, res, 'geo')) return;
         const nl = Number(url.searchParams.get('lat')), ng = Number(url.searchParams.get('lng'));
