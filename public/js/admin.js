@@ -1040,30 +1040,75 @@
     if (show) loadSms();
   }
 
-  /** SMS alerts (PhilSMS): status, balance, test button. */
+  /** Phone alerts: Telegram (connect / test) and SMS (PhilSMS) status. */
   async function loadSms() {
     const box = $('#smsBox');
     let s;
-    try { s = await api('/api/admin/sms'); } catch (e) { box.innerHTML = ''; return; }
-    if (!s.configured) {
-      box.innerHTML = `<div class="sms-line"><span class="sms-dot off"></span><b>SMS alerts off</b></div>
-        <p class="muted small">Add <code>PHILSMS_API_TOKEN</code> and <code>ADMIN_SMS_TO</code> (your mobile) in Railway → Variables to get a text for every new order.</p>`;
-      return;
+    try { s = await api('/api/admin/alerts'); } catch (e) { box.innerHTML = ''; return; }
+    const t = s.telegram, m = s.sms;
+    const tgOn = t.hasToken && t.chats.length > 0;
+    let tgHtml;
+    if (!t.hasToken) {
+      tgHtml = `<div class="sms-line"><span class="sms-dot off"></span><b>Telegram alerts off</b></div>
+        <p class="muted small">Create a bot with <b>@BotFather</b> in Telegram and add its token as <code>TELEGRAM_BOT_TOKEN</code> in Railway → Variables.</p>`;
+    } else if (t.error) {
+      tgHtml = `<div class="sms-line"><span class="sms-dot off"></span><b>Telegram</b></div><p class="small neg">Bot token problem: ${esc(t.error)}</p>`;
+    } else {
+      tgHtml = `<div class="sms-line"><span class="sms-dot ${tgOn ? 'on' : 'off'}"></span><b>Telegram ${tgOn ? 'alerts on' : '— not connected'}</b>
+          <button class="text-btn" data-alert="tg-link">${tgOn ? 'Add phone' : 'Connect'}</button></div>
+        <p class="muted small">Bot ${esc(t.bot)}${t.chats.length ? ' · to ' + t.chats.map((c) => `${esc(c.name)} <button class="link-x" data-alert="tg-off" data-id="${esc(c.id)}" title="Disconnect">✕</button>`).join(', ') : ''}</p>
+        <div id="tgConnect" hidden></div>`;
     }
-    const bal = s.balance && !s.balance.error ? s.balance : null;
-    const units = bal && (bal.remaining_unit ?? bal.remaining_balance ?? bal.sms_unit ?? bal.remaining ?? null);
-    const last = (s.log || [])[0];
-    box.innerHTML = `<div class="sms-line"><span class="sms-dot on"></span><b>SMS alerts on</b>
-        <button class="text-btn" id="smsTest">Send test SMS</button></div>
-      <p class="muted small">To ${s.recipients.map(esc).join(', ')} · sender ${esc(s.sender)} · ${s.events.map(esc).join(', ')}${units != null ? ' · <b>' + esc(String(units)) + '</b> credits left' : ''}</p>
-      ${last ? `<p class="small ${last.ok ? 'pos' : 'neg'}">Last ${esc(last.event)} SMS ${when(last.at)}: ${last.ok ? 'sent' : 'failed — ' + esc(last.error || '')}</p>` : ''}`;
-    $('#smsTest').addEventListener('click', async (e) => {
-      e.stopPropagation();
-      const b = e.target; b.disabled = true; b.textContent = 'Sending…';
-      try { await api('/api/admin/sms/test', { method: 'POST', body: '{}' }); toast('Test SMS sent — check your phone.'); }
-      catch (err) { toast(err.message, true); }
-      loadSms();
-    });
+    const smsOn = m.configured;
+    const units = m.balance && !m.balance.error ? (m.balance.remaining_balance ?? m.balance.remaining_unit ?? null) : null;
+    const smsHtml = `<div class="sms-line"><span class="sms-dot ${smsOn ? 'on' : 'off'}"></span><b>SMS ${smsOn ? 'alerts on' : 'alerts off'}</b></div>
+      <p class="muted small">${smsOn ? `To ${m.recipients.map(esc).join(', ')} · sender ${esc(m.sender)}${units != null ? ' · ' + esc(String(units)) + ' left' : ''}`
+        : 'Add <code>PHILSMS_API_TOKEN</code> and <code>ADMIN_SMS_TO</code> in Railway to also get texts.'}</p>`;
+    const last = (s.log || []).find((x) => x.channel === 'telegram') || (s.log || [])[0];
+    box.innerHTML = tgHtml + smsHtml +
+      ((tgOn || smsOn) ? `<div class="sms-line"><button class="btn secondary sm" data-alert="test">Send test alert</button></div>` : '') +
+      (last ? `<p class="small ${last.ok ? 'pos' : 'neg'}">Last ${esc(last.channel)} ${esc(last.event)} ${when(last.at)}: ${last.ok ? 'sent' : 'failed — ' + esc(last.error || '')}</p>` : '');
+  }
+
+  async function alertAction(e) {
+    const b = e.target.closest('[data-alert]');
+    if (!b) return;
+    e.stopPropagation();
+    const kind = b.dataset.alert;
+    try {
+      if (kind === 'test') {
+        b.disabled = true; b.textContent = 'Sending…';
+        const r = await api('/api/admin/alerts/test', { method: 'POST', body: '{}' });
+        const bad = r.results.filter((x) => !x.ok);
+        toast(bad.length ? 'Sent on ' + r.results.filter((x) => x.ok).map((x) => x.channel).join(', ') + '; ' + bad.map((x) => x.channel + ' failed: ' + x.error).join('; ') : 'Test alert sent — check your phone.', bad.length > 0);
+        return loadSms();
+      }
+      if (kind === 'tg-link') {
+        const r = await api('/api/admin/alerts/telegram/link', { method: 'POST', body: '{}' });
+        const box = $('#tgConnect');
+        box.hidden = false;
+        box.innerHTML = `<ol class="tg-steps">
+            <li>Open this link in Telegram (on this computer it opens Telegram Desktop or Telegram Web; or send it to yourself and open it on your phone), then tap <b>START</b>:</li></ol>
+          <a class="tg-link" href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.url)}</a>
+          <p class="muted small">This link works once and expires in 15 minutes — don't share it.</p>
+          <button class="btn primary sm" data-alert="tg-confirm">I pressed Start</button>`;
+        return;
+      }
+      if (kind === 'tg-confirm') {
+        b.disabled = true; b.textContent = 'Checking…';
+        const r = await api('/api/admin/alerts/telegram/confirm', { method: 'POST', body: '{}' });
+        toast('Telegram connected for ' + r.name + '.');
+        return loadSms();
+      }
+      if (kind === 'tg-off') {
+        if (!confirm('Stop sending alerts to this Telegram chat?')) return;
+        await api('/api/admin/alerts/telegram/disconnect', { method: 'POST', body: JSON.stringify({ id: b.dataset.id }) });
+        return loadSms();
+      }
+    } catch (err) {
+      toast(err.message, true);
+      if (b.disabled) { b.disabled = false; b.textContent = kind === 'tg-confirm' ? 'I pressed Start' : 'Send test alert'; }
+    }
   }
 
   async function markAllRead() {
@@ -1152,6 +1197,7 @@
     });
     $('#confirmDeleteBtn').addEventListener('click', confirmDelete);
     $('#bellBtn').addEventListener('click', (e) => { e.stopPropagation(); toggleBell(); });
+    $('#smsBox').addEventListener('click', alertAction);
     $('#bellRead').addEventListener('click', markAllRead);
     $('#bellList').addEventListener('click', onBellItem);
     document.addEventListener('click', (e) => { if (!e.target.closest('.bell-wrap')) toggleBell(false); });

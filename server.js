@@ -1321,8 +1321,10 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 200, { ...rateCard.settingsView(), updatedAt: saved.updatedAt || null, updatedBy: saved.updatedBy || null,
             names: Object.fromEntries(fleet.FLEET.map((v) => [v.id, v.name])) });
         }
-        if (req.method === 'GET' && pathname === '/api/admin/sms') {
-          return sendJson(res, 200, { ...notify.status(), balance: await notify.balance() });
+        if (req.method === 'GET' && pathname === '/api/admin/alerts') {
+          const st = await notify.status();
+          st.sms.balance = st.sms.hasToken ? await notify.smsBalance() : null;
+          return sendJson(res, 200, st);
         }
         if (req.method === 'GET' && pathname === '/api/admin/partners') {
           return sendJson(res, 200, { partners: store.listPartners(),
@@ -1375,11 +1377,28 @@ const server = http.createServer(async (req, res) => {
           store.updateUser(user.id, { notifSeenAt: new Date().toISOString() });
           return sendJson(res, 200, adminNotifications(store.getUser(user.id)));
         }
-        if (pathname === '/api/admin/sms/test') {
+        if (pathname.startsWith('/api/admin/alerts/')) {
           if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
-          if (rateLimited(req, res, 'smsTest')) return;
-          const r = await notify.send('KARGADA test alert: SMS notifications are working. You will get a text for new orders, cancellations and customer messages.', { event: 'test' });
-          return r.ok ? sendJson(res, 200, r) : sendJson(res, 400, { error: r.error });
+          try {
+            if (pathname === '/api/admin/alerts/test') {
+              if (rateLimited(req, res, 'smsTest')) return;
+              const results = await notify.test();
+              if (!results.length) return sendJson(res, 400, { error: 'No alert channel is set up yet.' });
+              const failed = results.filter((x) => !x.ok);
+              return failed.length === results.length
+                ? sendJson(res, 400, { error: failed.map((x) => x.channel + ': ' + x.error).join(' · '), results })
+                : sendJson(res, 200, { results });
+            }
+            if (pathname === '/api/admin/alerts/telegram/link') return sendJson(res, 200, await notify.telegramLink());
+            if (pathname === '/api/admin/alerts/telegram/confirm') return sendJson(res, 200, await notify.telegramConfirm());
+            if (pathname === '/api/admin/alerts/telegram/disconnect') {
+              notify.telegramDisconnect(String(body.id || ''));
+              return sendJson(res, 200, { ok: true });
+            }
+          } catch (err) {
+            return sendJson(res, 400, { error: err.message });
+          }
+          return sendJson(res, 404, { error: 'Not found' });
         }
         if (pathname === '/api/admin/partners') {
           if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });

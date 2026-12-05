@@ -1088,3 +1088,12 @@ b.thin { color: #b26a00; } b.pos { color: var(--ok); }
 .sms-line .text-btn { margin-left: auto; }
 .sms-dot { width: 8px; height: 8px; border-radius: 50%; background: #c4c9d4; }
 .sms-dot.on { background: #1f9d55; box-shadow: 0 0 0 3px #d9f2e3; }
+
+.sms-box .sms-line + p + .sms-line { margin-top: 8px; }
+.sms-box .btn.sm { margin-top: 8px; }
+.link-x { background: none; border: 0; color: var(--ink-2); cursor: pointer; font-size: 11px; padding: 0 2px; }
+.tg-steps { margin: 8px 0; padding-left: 18px; font-size: 12.5px; line-height: 1.5; }
+.tg-link { display: block; word-break: break-all; font-size: 12px; background: #f1f3f7; border-radius: 8px; padding: 6px 8px; margin: 4px 0 8px; }
+.bell-panel { max-height: 80vh; overflow: auto; }
+@media (max-width: 700px) { .bell-panel { position: fixed; top: 64px; right: 3vw; left: 3vw; width: auto; max-width: none; } }
+#tgConnect { margin-bottom: 12px; }
