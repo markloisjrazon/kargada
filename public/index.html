@@ -25,6 +25,7 @@
     <button class="tab active" data-view="book">Book</button>
     <button class="tab" data-view="orders">Orders</button>
     <button class="tab" data-view="fleet">Vehicles &amp; rates</button>
+    <button class="tab" data-view="interisland">Interisland</button>
   </nav>
 
   <div class="account">
@@ -169,10 +170,65 @@
 <main id="view-fleet" class="view">
   <div class="page">
     <h2 class="page-title">Vehicles &amp; rates</h2>
-    <p class="page-sub">Each price is a base fare covering the first kilometres, a per-kilometre rate after that, and the KARGADA Service Add-on.</p>
+    <p class="page-sub">Each price is a base fare plus a per-kilometre rate, VAT included. Your exact price shows when you set a route.</p>
     <div class="fleet-grid" id="fleetGrid"></div>
   </div>
 </main>
+
+<main id="view-interisland" class="view">
+  <div class="page">
+    <h2 class="page-title">Interisland trucking</h2>
+    <p class="page-sub">Door-to-door trucking between Luzon, Visayas and Mindanao by RORO ferry. One fixed price per truck, VAT included.</p>
+    <div class="ii-origins" id="iiOrigins" role="tablist" aria-label="Pick-up from"></div>
+    <div class="ii-table-wrap">
+      <table class="ii-table">
+        <thead><tr id="iiHead"></tr></thead>
+        <tbody id="iiRows"><tr><td class="muted">Loading routes…</td></tr></tbody>
+      </table>
+    </div>
+    <p class="muted small ii-tap">Tap a price to book that route.</p>
+    <div class="ii-info">
+      <div><h4>Price includes</h4><ul id="iiIncludes"></ul></div>
+      <div><h4>Good to know</h4>
+        <ul>
+          <li>Transit takes <b>1–5 days</b> depending on the route; bad weather can hold RORO ferries.</li>
+          <li>Book at least <b>48 hours</b> before pick-up so we can reserve ferry space.</li>
+          <li>Pick-up times may shift where local truck bans apply.</li>
+          <li>Perishables only if well packed. Frozen goods and vehicles can't be shipped yet.</li>
+          <li>For safety, passengers can't ride along with the cargo.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</main>
+
+<!-- ============================================== INTERISLAND BOOKING -->
+<div class="modal-backdrop" id="iiSheet">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="iiTitle">
+    <div class="modal-head">
+      <div><div class="eyebrow" id="iiRoute"></div><h3 id="iiTitle">Book interisland trucking</h3></div>
+      <button class="close" data-close aria-label="Close">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="ii-price"><span id="iiVehicle"></span><b id="iiPrice"></b><small>VAT inclusive · incl. RORO, tolls &amp; port fees</small></div>
+      <label class="ii-f"><span>Pick-up address in <b id="iiFromName"></b></span>
+        <div class="autocomplete"><input type="text" class="input" id="iiPickup" placeholder="Street, barangay, city" autocomplete="off"><div class="suggestions" id="iiPickupSuggest"></div></div></label>
+      <label class="ii-f"><span>Delivery address in <b id="iiToName"></b></span>
+        <div class="autocomplete"><input type="text" class="input" id="iiDropoff" placeholder="Street, barangay, city" autocomplete="off"><div class="suggestions" id="iiDropoffSuggest"></div></div></label>
+      <div class="ii-grid">
+        <label class="ii-f"><span>Pick-up date &amp; time</span><input type="datetime-local" class="input" id="iiWhen"></label>
+        <label class="ii-f"><span>Payment</span><select class="input" id="iiPay"><option value="cash">Cash / GCash</option><option value="billed">Bill my company</option></select></label>
+        <label class="ii-f"><span>Your name</span><input type="text" class="input" id="iiName" maxlength="120"></label>
+        <label class="ii-f"><span>Mobile</span><input type="tel" class="input" id="iiPhone" placeholder="9171234567" maxlength="13"></label>
+      </div>
+      <label class="ii-f"><span>What are you shipping? (optional)</span><input type="text" class="input" id="iiNotes" maxlength="500" placeholder="e.g. 40 boxes of dry goods, about 2 tons"></label>
+    </div>
+    <div class="modal-foot">
+      <button class="btn secondary" data-close>Cancel</button>
+      <button class="btn primary" id="iiBook">Request booking</button>
+    </div>
+  </div>
+</div>
 
 <!-- ===================================================== RECOMMENDER -->
 <div class="modal-backdrop" id="recommendSheet">

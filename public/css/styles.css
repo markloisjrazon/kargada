@@ -942,3 +942,34 @@ textarea.input { height: auto; padding: 10px 14px; resize: vertical; }
 .btn.danger { background: var(--danger); color: #fff; border: 0; }
 .btn.danger:hover { filter: brightness(.95); }
 .small-modal { max-width: 460px; }
+
+/* ----------------------------------------------------- interisland */
+.ii-origins { display: inline-flex; gap: 4px; padding: 4px; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; margin: 6px 0 16px; flex-wrap: wrap; }
+.ii-origins .seg { padding: 9px 16px; border-radius: 9px; font-weight: 700; color: var(--ink-2); }
+.ii-origins .seg.active { background: var(--brand); color: #fff; box-shadow: 0 4px 14px rgba(31,81,255,.3); }
+.ii-table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; background: #fff; }
+.ii-table { width: 100%; border-collapse: collapse; min-width: 640px; }
+.ii-table thead th { background: var(--brand-soft); color: var(--ink); font-size: 13px; font-weight: 700; padding: 12px 10px; text-align: center; vertical-align: bottom; }
+.ii-table thead th:first-child { text-align: left; color: var(--brand); width: 26%; }
+.ii-art { display: block; width: 86px; height: 52px; margin: 0 auto 4px; }
+.ii-art svg { width: 100%; height: 100%; }
+.ii-table tbody th { text-align: left; padding: 12px 14px; font-weight: 700; border-top: 1px solid var(--line); }
+.ii-table td { border-top: 1px solid var(--line); text-align: center; padding: 6px; }
+.ii-table tbody tr:nth-child(even) { background: #fafbfc; }
+.ii-cell { width: 100%; padding: 10px 6px; border-radius: 9px; font-weight: 800; font-size: 15px; color: var(--ink); }
+.ii-cell:hover { background: var(--brand); color: #fff; }
+.ii-tap { margin: 8px 2px 18px; }
+.ii-info { display: grid; grid-template-columns: 1fr 2fr; gap: 16px; }
+.ii-info > div { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 14px 18px; }
+.ii-info h4 { margin: 0 0 8px; }
+.ii-info ul { margin: 0; padding-left: 18px; color: var(--ink-2); line-height: 1.7; }
+.ii-price { display: flex; flex-direction: column; align-items: center; background: var(--brand-soft); border-radius: 12px; padding: 12px; margin-bottom: 14px; text-align: center; }
+.ii-price span { font-weight: 700; color: var(--ink-2); }
+.ii-price b { font-size: 26px; color: var(--brand); }
+.ii-price small { color: var(--muted); }
+.ii-f { display: flex; flex-direction: column; gap: 5px; margin-bottom: 12px; }
+.ii-f > span { font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.ii-f .input { margin: 0; width: 100%; }
+.ii-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+@media (max-width: 720px) { .ii-info, .ii-grid { grid-template-columns: 1fr; } }
+.ii-origins .seg { white-space: nowrap; }

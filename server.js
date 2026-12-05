@@ -11,6 +11,7 @@ const fleet = require('./lib/fleet');
 const pricing = require('./lib/pricing');
 const places = require('./lib/places');
 const phPlaces = require('./lib/phplaces');
+const interisland = require('./lib/interisland');
 const store = require('./lib/store');
 const { renderInvoice, renderQuotation } = require('./lib/invoice');
 const transportify = require('./lib/transportify');
@@ -326,7 +327,7 @@ const canSee = (user, record) => !!record && (user.role === 'admin' || record.us
 /** What a customer sees of an order: driver details only once approved, no internal fields. */
 function forCustomer(b, user) {
   if (!b || (user && user.role === 'admin')) return b;
-  const { driver, pricing, ...rest } = b;
+  const { driver, pricing, interisland: _cost, ...rest } = b;
   const shown = driver && (b.status === 'CONFIRMED' || b.status === 'COMPLETED');
   return {
     ...rest,
@@ -462,14 +463,14 @@ function pricingOf(b) {
   const km = Number(q.distanceKm) || 0;
   const card = rateCard.RATE_CARD[vid];
   const stops = Math.max(0, (Number(q.stops) || 1) - 1);
-  const fareCost = rateCard.carrierFare(vid, km) || 0;
-  const stopCost = card ? r2(card.addStop * stops) : 0;
+  const fareCost = b.interisland ? b.interisland.cost : (rateCard.carrierFare(vid, km) || 0);
+  const stopCost = card && !b.interisland ? r2(card.addStop * stops) : 0;
   const cost = r2(fareCost + stopCost);
   const transport = r2(lines.filter((l) => TRANSPORT.has(l.code)).reduce((t, l) => t + l.amount, 0));
   const others = r2(lines.filter((l) => !TRANSPORT.has(l.code)).reduce((t, l) => t + l.amount, 0));
   const markupPct = cost > 0 ? r2((transport / cost - 1) * 100) : null;
   return { cost, fareCost, stopCost, transport, others, total: q.total, margin: r2(transport - cost), markupPct,
-    defaultMarkupPct: rateCard.markupPct, adjusted: !!(b.pricing && b.pricing.history && b.pricing.history.length),
+    defaultMarkupPct: b.interisland ? interisland.MARKUP_PCT : rateCard.markupPct, adjusted: !!(b.pricing && b.pricing.history && b.pricing.history.length),
     history: (b.pricing && b.pricing.history) || [] };
 }
 
@@ -702,6 +703,72 @@ async function apiCreateBooking(res, body, user) {
   sendJson(res, 201, booking);
 }
 
+// ---------------------------------------------------------- interisland --
+async function apiCreateInterisland(res, body, user) {
+  const q = interisland.quote(body.from, body.to, body.vehicleId);
+  if (!q) return sendJson(res, 400, { error: 'That interisland route or vehicle is not available.' });
+  const place = (p) => p && p.label && Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng))
+    ? { label: String(p.label).slice(0, 300), lat: Number(p.lat), lng: Number(p.lng) } : null;
+  const pickup = place(body.pickup);
+  const dropoff = place(body.dropoff);
+  if (!pickup) return sendJson(res, 400, { error: 'Please choose the pick-up address in ' + q.from + '.' });
+  if (!dropoff) return sendJson(res, 400, { error: 'Please choose the delivery address in ' + q.to + '.' });
+  if (!body.contact || !body.contact.name || !/^9\d{9}$/.test(store.normPhone(body.contact.phone))) {
+    return sendJson(res, 400, { error: 'Your name and a valid mobile number are required.' });
+  }
+  const when = new Date(body.pickupAt);
+  if (Number.isNaN(when.getTime()) || when.getTime() < Date.now() + 47 * 3600 * 1000) {
+    return sendJson(res, 400, { error: 'Interisland pick-ups need to be booked at least 48 hours ahead.' });
+  }
+  const vehicle = fleet.FLEET.find((v) => v.id === q.vehicle.id) || {};
+  const r = Math.PI / 180;
+  const straightKm = Math.sqrt(((dropoff.lng - pickup.lng) * Math.cos(((pickup.lat + dropoff.lat) / 2) * r)) ** 2 +
+    (dropoff.lat - pickup.lat) ** 2) * r * 6371;
+  const total = q.price;
+  const vatableSales = Math.round((total / 1.12) * 100) / 100;
+  const quote = {
+    vehicle: { id: q.vehicle.id, name: q.vehicle.name, capacityKg: vehicle.capacityKg, dimensions: vehicle.dimensions },
+    distanceKm: Math.round(straightKm * 1.25 * 100) / 100,
+    chargeableKm: 0,
+    durationMin: null,
+    rateSource: 'interisland',
+    stops: 1,
+    night: false,
+    driverPreference: { id: 'all', name: 'Any available driver', fee: 0 },
+    services: [],
+    lines: [{ code: 'FARE', label: `Interisland trucking — ${q.from} → ${q.to}, ${q.vehicle.name} (incl. RORO ferry, tolls, port & terminal fees)`,
+      qty: 1, unit: total, amount: total }],
+    breakdown: { baseFare: total, distanceExtra: 0, distanceFare: total, stopFee: 0, nightFee: 0, servicesTotal: 0,
+      preferenceFee: 0, kargadaServiceFee: 0, subtotal: total, platformFee: 0, total, vatableSales,
+      vat: Math.round((total - vatableSales) * 100) / 100 },
+    currency: 'PHP',
+    total,
+    interisland: { from: q.from, to: q.to, transit: '1–5 days' }
+  };
+  const booking = store.createBooking({
+    userId: user.id,
+    pickup,
+    destinations: [dropoff],
+    pickupAt: when.toISOString(),
+    schedulingMode: 'schedule',
+    contact: {
+      name: String(body.contact.name).slice(0, 120),
+      phone: store.normPhone(body.contact.phone),
+      company: String(body.contact.company || '').slice(0, 160),
+      email: String(body.contact.email || '').slice(0, 160),
+      address: '', tin: ''
+    },
+    quotationId: null,
+    recipient: null,
+    assignedDriver: null,
+    paymentMethod: body.paymentMethod === 'billed' ? 'billed' : 'cash',
+    notes: String(body.notes || '').slice(0, 500),
+    quote,
+    interisland: { from: q.from, to: q.to, cost: q.cost, markupPct: q.markupPct }
+  });
+  sendJson(res, 201, forCustomer(booking, user));
+}
+
 // ------------------------------------------------------------ static files --
 
 const COMPRESSIBLE = new Set(['.html', '.css', '.js', '.json', '.svg', '.webmanifest', '.ttf', '.txt']);
@@ -811,6 +878,7 @@ const server = http.createServer(async (req, res) => {
       const isAdmin = user.role === 'admin';
 
       if (req.method === 'GET' && pathname === '/api/config') return apiConfig(res);
+      if (req.method === 'GET' && pathname === '/api/interisland') return sendJson(res, 200, interisland.priceList());
       if (req.method === 'GET' && pathname === '/api/geocode') {
         const nl = Number(url.searchParams.get('lat')), ng = Number(url.searchParams.get('lng'));
         const near = Number.isFinite(nl) && Number.isFinite(ng) && nl && ng ? { lat: nl, lng: ng } : null;
@@ -881,6 +949,7 @@ const server = http.createServer(async (req, res) => {
         if (postMsgMatch) return apiPostMessage(res, postMsgMatch[1], body, user);
         if (pathname === '/api/recommend') return apiRecommend(res, body);
         if (pathname === '/api/bookings') return await apiCreateBooking(res, body, user);
+        if (pathname === '/api/interisland/bookings') return await apiCreateInterisland(res, body, user);
         const statusMatch = pathname.match(/^\/api\/admin\/bookings\/([A-Za-z0-9-]+)\/status$/);
         if (statusMatch) {
           if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
