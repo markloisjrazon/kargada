@@ -13,6 +13,7 @@ const places = require('./lib/places');
 const phPlaces = require('./lib/phplaces');
 const interisland = require('./lib/interisland');
 const legal = require('./lib/legal');
+const notify = require('./lib/notify');
 const store = require('./lib/store');
 const { renderInvoice, renderQuotation } = require('./lib/invoice');
 const transportify = require('./lib/transportify');
@@ -435,6 +436,7 @@ function apiCancelBooking(res, id, body, user) {
     cancelledBy: user.role === 'admin' ? 'admin' : 'customer',
     cancelReason: String((body && body.reason) || '').slice(0, 300)
   });
+  notify.cancelled(updated);
   sendJson(res, 200, updated);
 }
 
@@ -484,6 +486,7 @@ function apiSignup(req, res, body) {
   }
   const user = store.createUser({ name, email, phone, passwordHash: auth.hashPassword(password) });
   takeConsent(req, body, user, 'signup', ['privacy', 'terms']);
+  notify.signup(user);
   auth.logIn(req, res, user);
   sendJson(res, 201, { user: auth.publicUser(user) });
 }
@@ -911,6 +914,7 @@ function apiPostMessage(res, id, body, user) {
   if (user.role === 'admin' && (body.as === 'driver' || body.as === 'admin')) sender = body.as;
   else if (!owner && user.role === 'admin') sender = 'driver';
   const message = store.addMessage(id, { sender, text, byUserId: user.id });
+  if (sender === 'customer') notify.chat(booking, text);
   sendJson(res, 201, message);
 }
 
@@ -1000,6 +1004,7 @@ async function apiCreateBooking(req, res, body, user) {
   });
 
   takeConsent(req, body, user, 'booking', ['privacy', 'carriage'], booking.id);
+  notify.newOrder(booking);
 
   // Remember the mobile number on accounts that don't have one yet (e.g. Google sign-ups).
   const phone = store.normPhone(body.contact.phone);
@@ -1075,6 +1080,7 @@ async function apiCreateInterisland(req, res, body, user) {
     interisland: { from: q.from, to: q.to, cost: q.cost, markupPct: q.markupPct }
   });
   takeConsent(req, body, user, 'interisland', ['privacy', 'carriage'], booking.id);
+  notify.newOrder(booking);
   sendJson(res, 201, forCustomer(booking, user));
 }
 
@@ -1183,7 +1189,8 @@ const LIMITS = {
   auth: { max: 10, windowMs: 10 * 60 * 1000 },      // login / signup attempts
   booking: { max: 20, windowMs: 60 * 60 * 1000 },   // orders placed
   message: { max: 60, windowMs: 10 * 60 * 1000 },   // chat messages
-  geo: { max: 120, windowMs: 60 * 1000 }            // address search (proxies Nominatim)
+  geo: { max: 120, windowMs: 60 * 1000 },           // address search (proxies Nominatim)
+  smsTest: { max: 5, windowMs: 60 * 60 * 1000 }     // admin "send test SMS" (costs credits)
 };
 function rateLimited(req, res, bucket) {
   const { max, windowMs } = LIMITS[bucket];
@@ -1314,6 +1321,9 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 200, { ...rateCard.settingsView(), updatedAt: saved.updatedAt || null, updatedBy: saved.updatedBy || null,
             names: Object.fromEntries(fleet.FLEET.map((v) => [v.id, v.name])) });
         }
+        if (req.method === 'GET' && pathname === '/api/admin/sms') {
+          return sendJson(res, 200, { ...notify.status(), balance: await notify.balance() });
+        }
         if (req.method === 'GET' && pathname === '/api/admin/partners') {
           return sendJson(res, 200, { partners: store.listPartners(),
             vehicleTypes: fleet.FLEET.map((v) => ({ id: v.id, name: v.name })) });
@@ -1364,6 +1374,12 @@ const server = http.createServer(async (req, res) => {
           if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
           store.updateUser(user.id, { notifSeenAt: new Date().toISOString() });
           return sendJson(res, 200, adminNotifications(store.getUser(user.id)));
+        }
+        if (pathname === '/api/admin/sms/test') {
+          if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
+          if (rateLimited(req, res, 'smsTest')) return;
+          const r = await notify.send('KARGADA test alert: SMS notifications are working. You will get a text for new orders, cancellations and customer messages.', { event: 'test' });
+          return r.ok ? sendJson(res, 200, r) : sendJson(res, 400, { error: r.error });
         }
         if (pathname === '/api/admin/partners') {
           if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });

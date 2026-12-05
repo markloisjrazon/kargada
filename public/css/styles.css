@@ -1079,3 +1079,12 @@ b.thin { color: #b26a00; } b.pos { color: var(--ok); }
 .req-notes span { font-size: 12px; font-weight: 600; color: #7a5a00; }
 .req-notes p { margin: 3px 0 0; white-space: pre-wrap; }
 .req-mini { display: block; color: var(--brand, #2f5bea) !important; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* SMS alerts (bell panel) */
+.sms-box { border-top: 1px solid var(--line); padding: 10px 14px 12px; }
+.sms-box p { margin: 4px 0 0; }
+.sms-box code { font-size: 11px; background: #f1f3f7; padding: 1px 4px; border-radius: 4px; }
+.sms-line { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.sms-line .text-btn { margin-left: auto; }
+.sms-dot { width: 8px; height: 8px; border-radius: 50%; background: #c4c9d4; }
+.sms-dot.on { background: #1f9d55; box-shadow: 0 0 0 3px #d9f2e3; }

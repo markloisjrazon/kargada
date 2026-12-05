@@ -1037,6 +1037,33 @@
     const show = open != null ? open : panel.hidden;
     panel.hidden = !show;
     $('#bellBtn').setAttribute('aria-expanded', String(show));
+    if (show) loadSms();
+  }
+
+  /** SMS alerts (PhilSMS): status, balance, test button. */
+  async function loadSms() {
+    const box = $('#smsBox');
+    let s;
+    try { s = await api('/api/admin/sms'); } catch (e) { box.innerHTML = ''; return; }
+    if (!s.configured) {
+      box.innerHTML = `<div class="sms-line"><span class="sms-dot off"></span><b>SMS alerts off</b></div>
+        <p class="muted small">Add <code>PHILSMS_API_TOKEN</code> and <code>ADMIN_SMS_TO</code> (your mobile) in Railway → Variables to get a text for every new order.</p>`;
+      return;
+    }
+    const bal = s.balance && !s.balance.error ? s.balance : null;
+    const units = bal && (bal.remaining_unit ?? bal.remaining_balance ?? bal.sms_unit ?? bal.remaining ?? null);
+    const last = (s.log || [])[0];
+    box.innerHTML = `<div class="sms-line"><span class="sms-dot on"></span><b>SMS alerts on</b>
+        <button class="text-btn" id="smsTest">Send test SMS</button></div>
+      <p class="muted small">To ${s.recipients.map(esc).join(', ')} · sender ${esc(s.sender)} · ${s.events.map(esc).join(', ')}${units != null ? ' · <b>' + esc(String(units)) + '</b> credits left' : ''}</p>
+      ${last ? `<p class="small ${last.ok ? 'pos' : 'neg'}">Last ${esc(last.event)} SMS ${when(last.at)}: ${last.ok ? 'sent' : 'failed — ' + esc(last.error || '')}</p>` : ''}`;
+    $('#smsTest').addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const b = e.target; b.disabled = true; b.textContent = 'Sending…';
+      try { await api('/api/admin/sms/test', { method: 'POST', body: '{}' }); toast('Test SMS sent — check your phone.'); }
+      catch (err) { toast(err.message, true); }
+      loadSms();
+    });
   }
 
   async function markAllRead() {
