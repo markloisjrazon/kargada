@@ -291,7 +291,7 @@ const canSee = (user, record) => !!record && (user.role === 'admin' || record.us
 /** What a customer sees of an order: driver details only once approved, no internal fields. */
 function forCustomer(b, user) {
   if (!b || (user && user.role === 'admin')) return b;
-  const { driver, ...rest } = b;
+  const { driver, pricing, ...rest } = b;
   const shown = driver && (b.status === 'CONFIRMED' || b.status === 'COMPLETED');
   return {
     ...rest,
@@ -358,7 +358,7 @@ const ADMIN_STATUSES = new Set(['SEARCHING', 'PENDING', 'CONFIRMED', 'COMPLETED'
 
 function withCustomer(b) {
   const u = b.userId ? store.getUser(b.userId) : null;
-  return { ...b, account: u ? auth.publicUser(u) : null };
+  return { ...b, account: u ? auth.publicUser(u) : null, pricingInfo: pricingOf(b) };
 }
 
 // -------------------------------------------------------- admin: rates --
@@ -381,6 +381,78 @@ function apiAdminSaveRates(res, body, user) {
   console.log('[rates] rate card updated by', user.email, '· markup', markupPct + '%');
   sendJson(res, 200, { ...rateCard.settingsView(), updatedAt: settings.updatedAt, updatedBy: settings.updatedBy,
     names: Object.fromEntries(fleet.FLEET.map((v) => [v.id, v.name])) });
+}
+
+// -------------------------------------------------- admin: order pricing --
+const r2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+const TRANSPORT = new Set(['FARE', 'STOP']);
+
+/** What the trip costs KARGADA (Transportify-matched rate card, no markup) and the rest of the bill. */
+function pricingOf(b) {
+  const q = b.quote || {};
+  const lines = q.lines || [];
+  const vid = q.vehicle && q.vehicle.id;
+  const km = Number(q.distanceKm) || 0;
+  const card = rateCard.RATE_CARD[vid];
+  const stops = Math.max(0, (Number(q.stops) || 1) - 1);
+  const fareCost = rateCard.carrierFare(vid, km) || 0;
+  const stopCost = card ? r2(card.addStop * stops) : 0;
+  const cost = r2(fareCost + stopCost);
+  const transport = r2(lines.filter((l) => TRANSPORT.has(l.code)).reduce((t, l) => t + l.amount, 0));
+  const others = r2(lines.filter((l) => !TRANSPORT.has(l.code)).reduce((t, l) => t + l.amount, 0));
+  const markupPct = cost > 0 ? r2((transport / cost - 1) * 100) : null;
+  return { cost, fareCost, stopCost, transport, others, total: q.total, margin: r2(transport - cost), markupPct,
+    defaultMarkupPct: rateCard.markupPct, adjusted: !!(b.pricing && b.pricing.history && b.pricing.history.length),
+    history: (b.pricing && b.pricing.history) || [] };
+}
+
+/** Rebuild the quote with a new transport amount (fare + stops), keeping one fixed, VAT-inclusive price. */
+function repriceQuote(q, p, transport) {
+  const fare = p.cost > 0 ? r2(transport * (p.fareCost / p.cost)) : transport;
+  const stop = r2(transport - fare);
+  const lines = q.lines.map((l) => {
+    if (l.code === 'FARE') return { ...l, unit: fare, amount: fare };
+    if (l.code === 'STOP') {
+      const unit = l.qty ? r2(stop / l.qty) : stop;
+      return { ...l, unit, amount: stop, label: l.label.replace(/×\s*₱[\d,.]+/, '× ₱' + unit) };
+    }
+    return l;
+  });
+  const total = r2(transport + p.others);
+  const vatableSales = r2(total / 1.12);
+  const breakdown = { ...q.breakdown, baseFare: fare, distanceFare: fare, stopFee: stop,
+    subtotal: r2(total - (q.breakdown.platformFee || 0)), total, vatableSales, vat: r2(total - vatableSales) };
+  return { ...q, lines, breakdown, total };
+}
+
+function apiAdminSetPrice(res, id, body, user) {
+  const booking = store.getBooking(id);
+  if (!booking) return sendJson(res, 404, { error: 'Order not found' });
+  if (booking.status === 'CANCELLED' || booking.status === 'COMPLETED') {
+    return sendJson(res, 409, { error: 'Prices can only be changed before the order is completed.' });
+  }
+  const p = pricingOf(booking);
+  let transport;
+  if (body.mode === 'markup') {
+    const m = Number(body.markupPct);
+    if (!(m >= -50 && m <= 300)) return sendJson(res, 400, { error: 'Markup must be between -50% and 300%.' });
+    if (!(p.cost > 0)) return sendJson(res, 400, { error: 'No rate card cost for this vehicle; set a total instead.' });
+    transport = r2(p.cost * (1 + m / 100));
+  } else {
+    const t = Number(body.total);
+    if (!(t > 0 && t < 10000000)) return sendJson(res, 400, { error: 'Enter a valid total price.' });
+    transport = r2(t - p.others);
+    if (!(transport > 0)) return sendJson(res, 400, { error: 'The total must be more than the extras (' + p.others + ').' });
+  }
+  const before = booking.quote.total;
+  const quote = repriceQuote(booking.quote, p, transport);
+  const entry = { at: new Date().toISOString(), by: user.email, from: before, to: quote.total,
+    mode: body.mode === 'markup' ? 'markup' : 'total', reason: String(body.reason || '').trim().slice(0, 200) };
+  const pricing = { ...(booking.pricing || {}), originalTotal: (booking.pricing && booking.pricing.originalTotal) || before,
+    history: [...((booking.pricing && booking.pricing.history) || []), entry] };
+  store.updateBooking(id, { quote, pricing, priceUpdatedAt: entry.at });
+  console.log('[price]', id, before, '->', quote.total, 'by', user.email);
+  sendJson(res, 200, withCustomer(store.getBooking(id)));
 }
 
 // ------------------------------------------------------- driver details --
@@ -745,6 +817,11 @@ const server = http.createServer(async (req, res) => {
         if (pathname === '/api/admin/rates') {
           if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
           return apiAdminSaveRates(res, body, user);
+        }
+        const priceMatch = pathname.match(/^\/api\/admin\/bookings\/([A-Za-z0-9-]+)\/price$/);
+        if (priceMatch) {
+          if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
+          return apiAdminSetPrice(res, priceMatch[1], body, user);
         }
         const driverMatch = pathname.match(/^\/api\/admin\/bookings\/([A-Za-z0-9-]+)\/driver$/);
         if (driverMatch) {

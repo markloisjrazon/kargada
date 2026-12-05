@@ -219,6 +219,8 @@
         ${b.status === 'SEARCHING' || b.status === 'PENDING' ? '<p class="muted small">Saved, not yet approved.</p>' : ''}`
         : `<p class="muted small">${b.assignedDriver ? esc(b.assignedDriver) + ' — no contact or truck details yet. Use <b>Edit driver</b> to add them.' : 'No driver yet.'}</p>`}
       <h4 class="mini-title">Charges</h4>
+      ${b.pricingInfo && b.pricingInfo.cost ? `<div class="kv admin-only"><span>Your cost · margin</span><span>${peso(b.pricingInfo.cost)} · <b class="${b.pricingInfo.margin < 0 ? 'neg' : 'pos'}">${peso(b.pricingInfo.margin)}</b> (${b.pricingInfo.markupPct}%)</span></div>` : ''}
+      ${(b.pricingInfo && b.pricingInfo.history || []).map((h) => `<div class="kv admin-only"><span>Price changed ${when(h.at)}</span><span>${peso(h.from)} → ${peso(h.to)} · ${esc(h.by)}</span></div>`).join('')}
       ${b.quote.lines.map((l) => kv(esc(l.label), peso(l.amount))).join('')}
       <div class="kv total"><span>Total (VAT inclusive)</span><span>${peso(b.quote.total)}</span></div>
       <h4 class="mini-title">History</h4>
@@ -445,6 +447,88 @@
     return '';
   }
 
+  // ------------------------------------------------- per-order pricing --
+  const pr = { info: null, total: null, dirty: false };
+  const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+
+  function fillPrice(b) {
+    const p = b.pricingInfo || {};
+    pr.info = p; pr.dirty = false;
+    const box = $('#priceBox');
+    const locked = b.status === 'COMPLETED' || b.status === 'CANCELLED';
+    box.classList.toggle('locked', locked);
+    $('#pCost').textContent = p.cost ? peso(p.cost) : '—';
+    $('#pMarkup').value = p.markupPct != null ? p.markupPct : '';
+    $('#pTotal').value = round2(b.quote.total);
+    $('#pMarkup').disabled = $('#pTotal').disabled = $('#pSave').disabled = $('#pReset').disabled = locked;
+    $('#priceFlag').textContent = p.adjusted ? 'Adjusted' : '';
+    priceMeta();
+  }
+
+  /** Recompute margin + warnings from the current inputs. */
+  function priceMeta() {
+    const p = pr.info || {};
+    const total = num($('#pTotal').value);
+    const transport = total - (p.others || 0);
+    const margin = transport - (p.cost || 0);
+    const el = $('#pMargin');
+    el.textContent = Number.isFinite(margin) && p.cost ? peso(margin) : '—';
+    el.className = margin < 0 ? 'neg' : margin < (p.cost || 0) * 0.05 ? 'thin' : 'pos';
+    const notes = [];
+    if (p.others) notes.push('Includes ' + peso(p.others) + ' extras the customer chose.');
+    if (margin < 0) notes.push('Below cost: you lose ' + peso(-margin) + '.');
+    notes.push('Default markup ' + p.defaultMarkupPct + '% (change in Rates).');
+    $('#pNote').textContent = notes.join(' ');
+  }
+
+  function onMarkup() {
+    const p = pr.info; const m = num($('#pMarkup').value);
+    if (!p || !p.cost || !Number.isFinite(m)) return;
+    $('#pTotal').value = round2(p.cost * (1 + m / 100) + (p.others || 0));
+    pr.dirty = 'markup'; priceMeta();
+  }
+
+  function onTotal() {
+    const p = pr.info; const t = num($('#pTotal').value);
+    if (p && p.cost && Number.isFinite(t)) $('#pMarkup').value = round2(((t - (p.others || 0)) / p.cost - 1) * 100);
+    pr.dirty = 'total'; priceMeta();
+  }
+
+  function resetPrice() {
+    const p = pr.info; if (!p) return;
+    $('#pMarkup').value = p.defaultMarkupPct;
+    onMarkup();
+  }
+
+  /** Save the price if it was changed. Returns the updated booking, or null if nothing to save. */
+  async function savePrice() {
+    if (!pr.dirty || !driverId) return null;
+    const p = pr.info || {};
+    const t = num($('#pTotal').value);
+    if (p.cost && t - (p.others || 0) < p.cost &&
+        !confirm('This price is below your cost of ' + peso(p.cost + (p.others || 0)) + '. You will lose money on this order. Save anyway?')) {
+      throw new Error('Price not saved.');
+    }
+    const body = pr.dirty === 'markup'
+      ? { mode: 'markup', markupPct: num($('#pMarkup').value) }
+      : { mode: 'total', total: num($('#pTotal').value) };
+    const updated = await api('/api/admin/bookings/' + encodeURIComponent(driverId) + '/price', { method: 'POST', body: JSON.stringify(body) });
+    const i = state.bookings.findIndex((x) => x.id === updated.id);
+    if (i >= 0) state.bookings[i] = updated;
+    pr.dirty = false;
+    return updated;
+  }
+
+  async function savePriceOnly() {
+    const err = $('#driverErr');
+    try {
+      const u = await savePrice();
+      if (!u) return toast('Price unchanged.');
+      err.hidden = true; fillPrice(u); render();
+      toast('Price updated to ' + peso(u.quote.total) + '.');
+    } catch (e) { err.textContent = e.message; err.hidden = false; }
+  }
+
   let driverId = null;
 
   function openDriver(id) {
@@ -472,6 +556,7 @@
       ? 'Fill in the required (*) fields, then approve. The customer sees the driver\'s name, truck, plate and mobile (if given) once approved.'
       : 'Changes show to the customer right away.';
     $('#driverErr').hidden = true;
+    fillPrice(b);
     closeModal($('#detailSheet'));
     openModal($('#driverSheet'));
     setTimeout(() => (f.elements.name.value ? f.elements.phone : f.elements.name).focus(), 60);
@@ -503,6 +588,7 @@
     const btns = [$('#driverSave'), $('#driverApprove')];
     btns.forEach((x) => (x.disabled = true));
     try {
+      await savePrice();
       const updated = await api('/api/admin/bookings/' + encodeURIComponent(driverId) + '/driver', {
         method: 'POST', body: JSON.stringify({ ...p, approve })
       });
@@ -580,6 +666,10 @@
     });
     $('#fitSheet').addEventListener('input', computeFit);
     $('#fitApply').addEventListener('click', applyFit);
+    $('#pMarkup').addEventListener('input', onMarkup);
+    $('#pTotal').addEventListener('input', onTotal);
+    $('#pReset').addEventListener('click', resetPrice);
+    $('#pSave').addEventListener('click', savePriceOnly);
     $('#driverSave').addEventListener('click', () => submitDriver(false));
     $('#driverApprove').addEventListener('click', () => submitDriver(true));
     $('#driverForm').addEventListener('submit', (e) => { e.preventDefault(); submitDriver(!$('#driverApprove').hidden); });

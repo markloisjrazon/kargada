@@ -1002,7 +1002,7 @@
             ${b.destinations.map((d) => `<div class="sum-stop"><span class="stop-dot drop"></span><span>${esc(d.label)}</span></div>`).join('')}
           </div>
           <div class="order-foot">
-            <span class="muted small">${esc(b.quote.vehicle.name)} · ${b.quote.distanceKm.toFixed(1)} km</span>
+            <span class="muted small">${esc(b.quote.vehicle.name)} · ${b.quote.distanceKm.toFixed(1)} km${b.priceUpdatedAt ? ' · <b class="price-upd">Price updated ' + new Date(b.priceUpdatedAt).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' }) + '</b>' : ''}</span>
             <span class="order-actions">
               ${b.status === 'SEARCHING' || b.status === 'CONFIRMED' || b.status === 'PENDING' ? `<button class="btn ghost-danger sm" data-cancel="${esc(b.id)}">Cancel</button>` : ''}
               <a class="btn secondary sm" href="/invoice/${encodeURIComponent(b.id)}" target="_blank" rel="noopener">Invoice</a>

@@ -884,3 +884,31 @@ textarea.input { height: auto; padding: 10px 14px; resize: vertical; }
 .fit-res { font-size: 15px; margin: 6px 0 8px; color: var(--brand); }
 .fit-out small.ok { color: var(--ok); font-weight: 700; }
 .fit-out small.warn { color: #b26a00; font-weight: 700; }
+
+/* ------------------------------------------- admin: per-order price box */
+.price-box { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 14px; background: var(--brand-soft); }
+.price-box.locked { opacity: .6; }
+.price-head { display: flex; align-items: center; justify-content: space-between; }
+.price-head .mini-title { margin: 0 0 8px; }
+.price-flag { font-size: 11px; font-weight: 700; color: var(--brand); text-transform: uppercase; letter-spacing: .5px; }
+.price-grid { display: grid; grid-template-columns: 1fr 90px 1.2fr 1fr; gap: 10px; align-items: end; }
+.price-cell { display: flex; flex-direction: column; gap: 5px; }
+.price-cell > span { font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.price-cell small { font-weight: 500; color: var(--muted); }
+.price-cell b { font-size: 15px; height: 40px; line-height: 40px; }
+.price-cell b.pos, b.pos { color: var(--ok); }
+.price-cell b.thin { color: #b26a00; }
+.price-cell b.neg, b.neg { color: var(--danger); }
+.peso-in { position: relative; }
+.peso-in i { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); font-style: normal; color: var(--muted); }
+.peso-in .input { padding-left: 24px; font-weight: 700; }
+.price-foot { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+.price-foot .muted { flex: 1; }
+@media (max-width: 560px) { .price-grid { grid-template-columns: 1fr 1fr; } }
+.price-upd { color: var(--brand); font-weight: 700; }
+.price-grid { grid-template-columns: 1fr 1fr; }
+.price-grid > :nth-child(1) { order: 1; } .price-grid > :nth-child(4) { order: 2; }
+.price-grid > :nth-child(2) { order: 3; } .price-grid > :nth-child(3) { order: 4; }
+.price-cell b { height: auto; line-height: 1.3; }
+.price-foot { flex-wrap: wrap; }
+.price-foot .muted { flex-basis: 100%; }

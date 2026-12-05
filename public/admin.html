@@ -138,6 +138,22 @@
       <button class="close" data-close aria-label="Close">✕</button>
     </div>
     <form class="modal-body drv-form" id="driverForm" novalidate>
+      <div class="price-box" id="priceBox">
+        <div class="price-head"><h4 class="mini-title">Price</h4><span class="price-flag" id="priceFlag"></span></div>
+        <div class="price-grid">
+          <div class="price-cell"><span>Your cost <small>(Transportify rate)</small></span><b id="pCost">—</b></div>
+          <label class="drv-f"><span>Markup %</span>
+            <input class="input" type="number" step="0.5" id="pMarkup"></label>
+          <label class="drv-f"><span>Customer pays (VAT incl.)</span>
+            <div class="peso-in"><i>₱</i><input class="input" type="number" step="0.01" min="1" id="pTotal"></div></label>
+          <div class="price-cell"><span>Your margin</span><b id="pMargin">—</b></div>
+        </div>
+        <div class="price-foot">
+          <span class="muted small" id="pNote"></span>
+          <button class="btn secondary sm" type="button" id="pReset">Use default</button>
+          <button class="btn secondary sm" type="button" id="pSave">Save price only</button>
+        </div>
+      </div>
       <h4 class="mini-title">Driver</h4>
       <div class="drv-grid">
         <label class="drv-f wide"><span>Full name <i>*</i></span>
