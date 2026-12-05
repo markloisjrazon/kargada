@@ -138,6 +138,7 @@
         <div class="card breakdown" id="breakdown"></div>
       </div>
 
+      <div class="site-foot compact" data-legal-footer></div>
     </div>
 
     <footer class="panel-foot">
@@ -163,6 +164,7 @@
     <h2 class="page-title">Orders</h2>
     <p class="page-sub">Your bookings, newest first. Each one has a printable invoice.</p>
     <div class="orders" id="ordersList"></div>
+    <div class="site-foot" data-legal-footer></div>
   </div>
 </main>
 
@@ -172,6 +174,7 @@
     <h2 class="page-title">Vehicles &amp; rates</h2>
     <p class="page-sub">Each price is a base fare plus a per-kilometre rate, VAT included. Your exact price shows when you set a route.</p>
     <div class="fleet-grid" id="fleetGrid"></div>
+    <div class="site-foot" data-legal-footer></div>
   </div>
 </main>
 
@@ -199,6 +202,7 @@
         </ul>
       </div>
     </div>
+    <div class="site-foot" data-legal-footer></div>
   </div>
 </main>
 
@@ -222,11 +226,32 @@
         <label class="ii-f"><span>Mobile</span><input type="tel" class="input" id="iiPhone" placeholder="9171234567" maxlength="13"></label>
       </div>
       <label class="ii-f"><span>What are you shipping? (optional)</span><input type="text" class="input" id="iiNotes" maxlength="500" placeholder="e.g. 40 boxes of dry goods, about 2 tons"></label>
+      <div class="consent" id="iiConsent">
+        <label class="consent-row"><input type="checkbox" data-consent="carriage">
+          <span>I agree to the <a href="/terms-of-carriage" target="_blank" rel="noopener">Terms of Carriage</a>, and confirm my cargo
+          is within the truck's weight limit and contains no prohibited items.</span></label>
+        <label class="consent-row"><input type="checkbox" data-consent="privacy">
+          <span>I have read the <a href="/privacy" target="_blank" rel="noopener">Privacy Notice</a> and agree to KARGADA processing my
+          booking details under the Data Privacy Act (RA 10173).</span></label>
+      </div>
     </div>
     <div class="modal-foot">
       <button class="btn secondary" data-close>Cancel</button>
-      <button class="btn primary" id="iiBook">Request booking</button>
+      <button class="btn primary" id="iiBook" disabled title="Tick both boxes to continue">Request booking</button>
     </div>
+  </div>
+</div>
+
+<!-- ===================================================== BIR COR -->
+<div class="modal-backdrop" id="corSheet">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="corTitle">
+    <div class="modal-head">
+      <div><div class="eyebrow">BIR Form 2303</div><h3 id="corTitle">Certificate of Registration</h3></div>
+      <button class="close" data-close aria-label="Close">✕</button>
+    </div>
+    <div class="modal-body" id="corBody"></div>
+    <div class="modal-foot"><a class="btn secondary" href="/bir-registration" target="_blank" rel="noopener">Open full page</a>
+      <button class="btn primary" data-close>Close</button></div>
   </div>
 </div>
 
@@ -284,9 +309,17 @@
     </div>
     <div class="quote-vehicle" id="quoteVehicle"></div>
     <div class="modal-body" id="quoteBody"></div>
+    <div class="consent" id="quoteConsent">
+      <label class="consent-row"><input type="checkbox" data-consent="carriage">
+        <span>I agree to the <a href="/terms-of-carriage" target="_blank" rel="noopener">Terms of Carriage</a>, and confirm my cargo
+        is within the vehicle's weight limit and contains no prohibited items.</span></label>
+      <label class="consent-row"><input type="checkbox" data-consent="privacy">
+        <span>I have read the <a href="/privacy" target="_blank" rel="noopener">Privacy Notice</a> and agree to KARGADA processing my
+        booking details under the Data Privacy Act (RA 10173).</span></label>
+    </div>
     <div class="modal-foot split">
       <a class="btn secondary" id="quoteDocLink" target="_blank" rel="noopener">View quotation</a>
-      <button class="btn primary" id="bookNowBtn">Book Now</button>
+      <button class="btn primary" id="bookNowBtn" disabled title="Tick both boxes to continue">Book Now</button>
     </div>
   </div>
 </div>

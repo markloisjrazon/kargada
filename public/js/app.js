@@ -412,6 +412,20 @@
   /** "Wing Van 32ft (12 tons)" → "Wing Van 32ft"; the card label leads with the payload. */
   const cardName = (v) => v.name.replace(/\s*\([^)]*\)/g, '').trim();
 
+  /** Legal cargo limits for a vehicle (Anti-Overloading Act RA 8794, LTO rules, prohibited goods). */
+  function cargoLimits(v) {
+    const truck = v.capacityKg > 1000;
+    return {
+      short: `Max ${v.capacityKg.toLocaleString()} kg · no dangerous or prohibited cargo`,
+      full: `Load no more than ${v.capacityKg.toLocaleString()} kg within ${v.dimensions}. ` +
+        'Overloading is illegal under the Anti-Overloading Act (RA 8794) and LTO rules' +
+        (truck ? ', including the 13,500 kg per-axle limit' : '') +
+        '; the driver may refuse an overloaded or unsafe load, and fines from false declarations are for the shipper. ' +
+        'Not allowed: explosives, fireworks, firearms/ammunition, LPG and fuels, flammable, toxic or corrosive chemicals, ' +
+        'illegal drugs, cash/valuables, and live animals or wildlife without permits. No passengers in the cargo area.'
+    };
+  }
+
   function renderVehicles() {
     const list = $('#vehicleList');
     const keep = list.scrollLeft;
@@ -422,6 +436,7 @@
         return `
         <button class="vcard${on ? ' selected' : ''}" data-id="${v.id}" role="option" aria-selected="${on}">
           <span class="vcard-art">${art3d(v)}</span>
+          <span class="vcard-warn" title="${esc(cargoLimits(v).full)}" aria-label="${esc(cargoLimits(v).short)}">!</span>
           <span class="vcard-name">${v.capacityKg.toLocaleString()} kg ${esc(cardName(v))}</span>
           <span class="vcard-price">${est ? peso(est) : 'from ' + peso(v.baseFare)}</span>
         </button>`;
@@ -441,7 +456,11 @@
           <span>${est ? peso(est) : 'from ' + peso(v.baseFare)}${state.rateSource === 'transportify' && state.rates[v.id] ? '<small>Transportify rate</small>' : ''}</span>
         </div>
         <div class="vd-specs">Up to ${v.capacityKg.toLocaleString()} kg · ${esc(v.dimensions)}</div>
-        <p>${esc(v.blurb)}</p>`;
+        <p>${esc(v.blurb)}</p>
+        <details class="vd-limits">
+          <summary><span class="warn-ic" aria-hidden="true">!</span> ${esc(cargoLimits(v).short)}</summary>
+          <p>${esc(cargoLimits(v).full)} <a href="/terms-of-carriage" target="_blank" rel="noopener">Terms of Carriage</a></p>
+        </details>`;
     }
   }
 
@@ -586,6 +605,43 @@
     el.innerHTML = rows.join('');
   }
 
+  // ------------------------------------------------------ legal footer --
+  async function renderLegalFooter() {
+    let L;
+    try { L = await (await fetch('/api/legal')).json(); } catch (e) { return; }
+    const html = `
+      <div class="sf-main"><b>${esc(L.registeredName)}</b>${L.businessName ? ' (' + esc(L.businessName) + ')' : ''}
+        · ${esc(L.address)} · TIN ${esc(L.tin)} · ${L.vatRegistered ? 'VAT-registered' : 'Non-VAT'}</div>
+      <div class="sf-links">
+        <button type="button" class="sf-cor" data-cor>BIR Certificate of Registration</button>
+        <a href="/privacy" target="_blank" rel="noopener">Privacy Notice</a>
+        <a href="/terms" target="_blank" rel="noopener">Terms of Service</a>
+        <a href="/terms-of-carriage" target="_blank" rel="noopener">Terms of Carriage</a>
+        <a href="mailto:${esc(L.email)}">${esc(L.email)}</a>
+      </div>
+      <div class="sf-sub">© ${new Date().getFullYear()} ${esc(L.registeredName)} · Powered by ${esc(L.poweredBy)}</div>`;
+    $$('[data-legal-footer]').forEach((el) => { el.innerHTML = html; });
+    const row = (k, v) => `<div class="kv"><span>${esc(k)}</span><span>${v ? esc(v) : '<span class="muted">To be posted</span>'}</span></div>`;
+    $('#corBody').innerHTML =
+      row('Registered name', L.registeredName) + row('Trade name', L.businessName) + row('Address', L.address) +
+      row('TIN', L.tin) + row('VAT status', L.vatRegistered ? 'VAT-registered' : 'Non-VAT') +
+      row('Revenue District Office', L.cor.rdo) + row('COR control no.', L.cor.ocn) + row('Registered on', L.cor.registeredOn) +
+      row('Tax types', L.cor.taxTypes) + row('Line of business', L.cor.lineOfBusiness) +
+      (L.cor.imageUrl ? `<img class="cor-img" src="${esc(L.cor.imageUrl)}" alt="BIR Certificate of Registration">`
+        : '<p class="muted small">A scanned copy of BIR Form 2303 will be posted here.</p>');
+    document.addEventListener('click', (e) => { if (e.target.closest('[data-cor]')) openModal($('#corSheet')); });
+  }
+
+  // ---------------------------------------------------------- consent --
+  /** Wire a .consent block so `button` only enables when every box is ticked. */
+  function wireConsent(box, button) {
+    const update = () => { button.disabled = $$('input[data-consent]', box).some((i) => !i.checked); };
+    box.addEventListener('change', update);
+    update();
+  }
+  const consentOf = (box) => Object.fromEntries($$('input[data-consent]', box).map((i) => [i.dataset.consent, i.checked]));
+  const consentGiven = (box) => $$('input[data-consent]', box).every((i) => i.checked);
+
   // ---------------------------------------------------------- booking --
   async function placeOrder() {
     const name = $('#senderName').value.trim();
@@ -593,6 +649,10 @@
     if (!name) return toast('Please enter your name.', true);
     if (!/^9\d{9}$/.test(phone)) return toast('Enter a valid mobile number, e.g. 9171234567.', true);
 
+    if (!consentGiven($('#quoteConsent'))) {
+      openModal($('#quoteSheet'));
+      return toast('Please agree to the Terms of Carriage and Privacy Notice first.', true);
+    }
     const btn = $('#nextBtn');
     btn.disabled = true;
     try {
@@ -607,6 +667,7 @@
           assignedDriver: $('#assignDriver').value.trim() || null,
           paymentMethod: state.paymentMethod,
           notes: $('#notes').value.trim(),
+          consent: consentOf($('#quoteConsent')),
           contact: {
             name, phone,
             company: $('#senderCompany').value.trim(),
@@ -974,6 +1035,7 @@
           </div>
         </div>
         <p class="fleet-blurb">${esc(v.blurb)}</p>
+        <p class="fleet-limit"><span class="warn-ic" aria-hidden="true">!</span>${esc(cargoLimits(v).full)}</p>
         <div class="kv"><span>Base fare</span><span>${peso(v.baseFare)}</span></div>
         <div class="kv"><span>Per km</span><span>₱${Number(v.perKm).toFixed(2)}</span></div>
       </div>`)
@@ -1009,7 +1071,7 @@
             <span class="muted small">${esc(b.quote.vehicle.name)} · ${b.quote.distanceKm.toFixed(1)} km${b.priceUpdatedAt ? ' · <b class="price-upd">Price updated ' + new Date(b.priceUpdatedAt).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' }) + '</b>' : ''}</span>
             <span class="order-actions">
               ${b.status === 'SEARCHING' || b.status === 'CONFIRMED' || b.status === 'PENDING' ? `<button class="btn ghost-danger sm" data-cancel="${esc(b.id)}">Cancel</button>` : ''}
-              <a class="btn secondary sm" href="/invoice/${encodeURIComponent(b.id)}" target="_blank" rel="noopener">Invoice</a>
+              <a class="btn secondary sm" href="/invoice/${encodeURIComponent(b.id)}" target="_blank" rel="noopener" title="Open, print or save as PDF">Invoice (PDF)</a>
               ${b.status === 'SEARCHING' ? `<button class="btn primary sm" data-live="${esc(b.id)}">View search</button>` : ''}
               ${b.status === 'CONFIRMED' ? `<button class="btn primary sm" data-live="${esc(b.id)}">Driver &amp; chat</button>` : ''}
             </span>
@@ -1090,6 +1152,7 @@
         ...ii.pick, pickup: ii.pickup, dropoff: ii.dropoff,
         pickupAt: new Date($('#iiWhen').value).toISOString(), paymentMethod: $('#iiPay').value,
         notes: $('#iiNotes').value.trim(),
+        consent: consentOf($('#iiConsent')),
         contact: { name: $('#iiName').value.trim(), phone, email: (state.user && state.user.email) || '' }
       }) });
       closeModal($('#iiSheet'));
@@ -1286,6 +1349,9 @@
       const c = e.target.closest('.ii-cell'); if (c) openInterisland(c.dataset.to, Number(c.dataset.v));
     });
     $('#iiBook').addEventListener('click', bookInterisland);
+    wireConsent($('#quoteConsent'), $('#bookNowBtn'));
+    renderLegalFooter();
+    wireConsent($('#iiConsent'), $('#iiBook'));
 
     $$('.tab').forEach((t) => t.addEventListener('click', () => showView(t.dataset.view)));
 

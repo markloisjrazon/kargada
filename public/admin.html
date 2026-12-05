@@ -49,6 +49,7 @@
   <nav class="admin-tabs" aria-label="Admin sections">
     <button class="admin-tab active" data-tab="orders">Orders</button>
     <button class="admin-tab" data-tab="customers" id="custTab">Customers</button>
+    <button class="admin-tab" data-tab="drivers" id="drvTab">Drivers</button>
     <button class="admin-tab" data-tab="rates">Rates</button>
   </nav>
 
@@ -91,6 +92,24 @@
         <tbody id="custRows"></tbody>
       </table>
       <div class="empty" id="custEmpty" hidden>No customers yet.</div>
+    </div>
+  </div>
+
+  <div id="driversSection" hidden>
+    <div class="rates-head">
+      <div>
+        <p class="muted small rates-intro">Drivers and vehicles you work with. KARGADA blocks approving an order when the driver's license
+          or the vehicle's registration has expired, and the bell warns you 30 days before.</p>
+        <p class="small" id="drvSummary"></p>
+      </div>
+      <div class="rates-actions"><button class="btn primary" id="drvAdd">Add driver</button></div>
+    </div>
+    <div class="table-wrap">
+      <table class="orders-table drv-table">
+        <thead><tr><th>Driver</th><th>License</th><th>Vehicle</th><th>OR / CR</th><th>Status</th><th></th></tr></thead>
+        <tbody id="drvRows"></tbody>
+      </table>
+      <div class="empty" id="drvEmpty" hidden>No saved drivers yet. Drivers you assign to orders are saved here automatically.</div>
     </div>
   </div>
 
@@ -164,13 +183,17 @@
           <button class="btn secondary sm" type="button" id="pSave">Save price only</button>
         </div>
       </div>
+      <label class="drv-f wide saved-pick" id="savedPickWrap"><span>Saved driver</span>
+        <select class="input" id="savedPick"><option value="">— New driver —</option></select></label>
+      <div class="comp-box" id="compBox" hidden></div>
+      <input type="hidden" name="savedDriverId">
       <h4 class="mini-title">Driver</h4>
       <div class="drv-grid">
         <label class="drv-f wide"><span>Full name <i>*</i></span>
           <input class="input" name="name" maxlength="80" placeholder="e.g. Juan Dela Cruz" required></label>
         <label class="drv-f"><span>Mobile number <em class="opt">optional</em></span>
           <div class="phone-row"><span class="cc">+63</span><input class="input" name="phone" inputmode="numeric" maxlength="13" placeholder="9171234567"></div></label>
-        <label class="drv-f"><span>Driver's license no.</span>
+        <label class="drv-f"><span>Driver's license no. (PDL)</span>
           <input class="input" name="licenseNo" maxlength="30" placeholder="N01-23-456789"></label>
       </div>
       <h4 class="mini-title">Truck</h4>
@@ -183,6 +206,16 @@
           <input class="input" name="vehicleModel" maxlength="80" placeholder="e.g. Isuzu Traviz"></label>
         <label class="drv-f"><span>Color</span>
           <input class="input" name="vehicleColor" maxlength="40" placeholder="e.g. White"></label>
+      </div>
+      <h4 class="mini-title">Documents <small class="muted">— protects KARGADA if something goes wrong</small></h4>
+      <div class="drv-grid">
+        <label class="drv-f"><span>License type</span>
+          <select class="input" name="licenseType"><option value="">—</option><option value="professional">Professional</option><option value="non-professional">Non-professional</option></select></label>
+        <label class="drv-f"><span>License expiry</span><input class="input" type="date" name="licenseExpiry"></label>
+        <label class="drv-f"><span>Restriction codes</span><input class="input" name="licenseRestrictions" maxlength="40" placeholder="e.g. B, B1, C"></label>
+        <label class="drv-f"><span>Registration (OR/CR) expiry</span><input class="input" type="date" name="registrationExpiry"></label>
+        <label class="drv-f"><span>OR no. (official receipt)</span><input class="input" name="orNumber" maxlength="30"></label>
+        <label class="drv-f"><span>CR no. (certificate of registration)</span><input class="input" name="crNumber" maxlength="30"></label>
         <label class="drv-f wide"><span>Notes (admin only)</span>
           <input class="input" name="notes" maxlength="300" placeholder="Optional"></label>
       </div>

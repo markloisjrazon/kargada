@@ -12,6 +12,7 @@ const pricing = require('./lib/pricing');
 const places = require('./lib/places');
 const phPlaces = require('./lib/phplaces');
 const interisland = require('./lib/interisland');
+const legal = require('./lib/legal');
 const store = require('./lib/store');
 const { renderInvoice, renderQuotation } = require('./lib/invoice');
 const transportify = require('./lib/transportify');
@@ -357,6 +358,32 @@ function apiCancelBooking(res, id, body, user) {
 
 // ------------------------------------------------------------ accounts --
 
+// ------------------------------------------------------- consent (RA 10173) --
+// Railway's proxy appends the real client address as the LAST X-Forwarded-For
+// entry; earlier entries come from the client and can be forged.
+const clientIp = (req) => String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',').pop().trim();
+
+/**
+ * Check that the user ticked the required agreements, and log the acceptance.
+ * Returns an error message, or null when consent is valid.
+ */
+function takeConsent(req, body, user, context, docs, ref) {
+  const c = body && body.consent;
+  if (!c || docs.some((d) => c[d] !== true)) {
+    const names = { privacy: 'the Privacy Notice', terms: 'the Terms of Service', carriage: 'the Terms of Carriage' };
+    return 'Please agree to ' + docs.map((d) => names[d]).join(' and ') + ' to continue.';
+  }
+  store.addConsent({
+    userId: user ? user.id : null,
+    context,                                   // 'signup' | 'booking' | 'interisland'
+    ref: ref || null,                          // order number once created
+    documents: Object.fromEntries(docs.map((d) => [d, legal.LEGAL_VERSIONS[d]])),
+    ip: clientIp(req),
+    userAgent: String(req.headers['user-agent'] || '').slice(0, 300)
+  });
+  return null;
+}
+
 function apiSignup(req, res, body) {
   const name = String(body.name || '').trim();
   const email = store.normEmail(body.email);
@@ -369,7 +396,12 @@ function apiSignup(req, res, body) {
   if (store.findUser(phone) || (email && store.findUser(email))) {
     return sendJson(res, 409, { error: 'An account with this mobile number or email already exists. Log in instead.' });
   }
+  const c = body.consent;
+  if (!c || c.privacy !== true || c.terms !== true) {
+    return sendJson(res, 400, { error: 'Please agree to the Privacy Notice and Terms of Service to create an account.' });
+  }
   const user = store.createUser({ name, email, phone, passwordHash: auth.hashPassword(password) });
+  takeConsent(req, body, user, 'signup', ['privacy', 'terms']);
   auth.logIn(req, res, user);
   sendJson(res, 201, { user: auth.publicUser(user) });
 }
@@ -394,7 +426,8 @@ const ADMIN_STATUSES = new Set(['SEARCHING', 'PENDING', 'CONFIRMED', 'COMPLETED'
 
 function withCustomer(b) {
   const u = b.userId ? store.getUser(b.userId) : null;
-  return { ...b, account: u ? auth.publicUser(u) : null, pricingInfo: pricingOf(b) };
+  return { ...b, account: u ? auth.publicUser(u) : null, pricingInfo: pricingOf(b),
+    consents: store.listConsents((c) => c.ref === b.id) };
 }
 
 // -------------------------------------------------------- admin: rates --
@@ -446,6 +479,15 @@ function adminNotifications(admin) {
     events.push({ id: 'u-' + u.id, type: 'signup', at: u.createdAt, title: 'New customer signed up',
       text: (u.name || 'Customer') + (u.email ? ' · ' + u.email : u.phone ? ' · +63 ' + u.phone : '') });
   }
+  for (const d of store.listDrivers()) {
+    const c = compliance(d);
+    if (c.status !== 'expired' && c.status !== 'expiring') continue;
+    // Dated the morning of the day it became urgent, so it shows once as unread.
+    const at = new Date().toISOString().slice(0, 10) + 'T00:00:00.000Z';
+    events.push({ id: 'd-' + d.id + '-' + at.slice(0, 10), type: 'compliance', at, driverId: d.id,
+      title: (c.status === 'expired' ? 'Expired documents: ' : 'Documents expiring: ') + d.name,
+      text: [...c.blocking, ...c.warnings.filter((w) => /expires/.test(w))].join(' · ') });
+  }
   events.sort((a, b) => String(b.at).localeCompare(String(a.at)));
   const list = events.slice(0, 40).map((e) => ({ ...e, unread: String(e.at) > seen }));
   return { unread: events.filter((e) => String(e.at) > seen).length, notifications: list };
@@ -493,6 +535,37 @@ function repriceQuote(q, p, transport) {
   return { ...q, lines, breakdown, total };
 }
 
+/** Set the order's VAT treatment: VATable (12% included), zero-rated, or VAT-exempt. */
+function apiAdminSetVat(res, id, body, user) {
+  const booking = store.getBooking(id);
+  if (!booking) return sendJson(res, 404, { error: 'Order not found' });
+  if (booking.status === 'CANCELLED' || booking.status === 'COMPLETED') {
+    return sendJson(res, 409, { error: 'The VAT treatment can only be changed before the order is completed.' });
+  }
+  const type = ['vatable', 'zero_rated', 'exempt'].includes(body.vatType) ? body.vatType : null;
+  if (!type) return sendJson(res, 400, { error: 'Choose VATable, zero-rated or VAT-exempt.' });
+  const reference = String(body.reference || '').trim().slice(0, 200);
+  if (type !== 'vatable' && reference.length < 3) {
+    return sendJson(res, 400, { error: 'Enter the basis for this treatment, e.g. the buyer\'s PEZA/BOI certificate number.' });
+  }
+  const from = booking.vatType || 'vatable';
+  const q = booking.quote;
+  // Prices are VAT-inclusive when VATable; zero-rated/exempt prices exclude the 12%.
+  const factor = from === type ? 1 : from === 'vatable' ? 1 / 1.12 : type === 'vatable' ? 1.12 : 1;
+  const lines = q.lines.map((l) => ({ ...l, unit: r2(l.unit * factor), amount: r2(l.amount * factor) }));
+  const total = r2(lines.reduce((t, l) => t + l.amount, 0));
+  const vatableSales = type === 'vatable' ? r2(total / 1.12) : total;
+  const quote = { ...q, lines, total,
+    services: (q.services || []).map((x) => ({ ...x, price: r2(x.price * factor) })),
+    breakdown: { ...q.breakdown, baseFare: r2(q.breakdown.baseFare * factor), distanceFare: r2(q.breakdown.distanceFare * factor),
+      stopFee: r2(q.breakdown.stopFee * factor), servicesTotal: r2(q.breakdown.servicesTotal * factor),
+      subtotal: total, total, vatableSales, vat: type === 'vatable' ? r2(total - vatableSales) : 0 } };
+  store.updateBooking(id, { quote, vatType: type, vatReference: type === 'vatable' ? '' : reference,
+    vatSetBy: user.email, vatSetAt: new Date().toISOString() });
+  console.log('[vat]', id, from, '->', type, 'by', user.email);
+  sendJson(res, 200, withCustomer(store.getBooking(id)));
+}
+
 function apiAdminSetPrice(res, id, body, user) {
   const booking = store.getBooking(id);
   if (!booking) return sendJson(res, 404, { error: 'Order not found' });
@@ -527,8 +600,13 @@ function apiAdminSetPrice(res, id, body, user) {
 // The admin records the real driver and truck before approving an order.
 const PLATE_RE = /^[A-Z0-9]{1,4}[ -]?[A-Z0-9]{2,5}$/;
 
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+// LTO license number, e.g. N01-23-456789 (letter + 2 digits, 2 digits, 6 digits).
+const LICENSE_RE = /^[A-Z]\d{2}-\d{2}-\d{6}$/;
+
 function cleanDriver(body, fallbackVehicle) {
   const s = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
+  const date = (v) => (DATE_RE.test(s(v, 10)) && !Number.isNaN(new Date(s(v, 10)).getTime()) ? s(v, 10) : '');
   const phone = store.normPhone(body.phone);
   const plate = s(body.plateNumber, 12).toUpperCase().replace(/\s+/g, ' ');
   const d = {
@@ -538,7 +616,14 @@ function cleanDriver(body, fallbackVehicle) {
     plateNumber: plate,
     vehicleModel: s(body.vehicleModel, 80),
     vehicleColor: s(body.vehicleColor, 40),
-    licenseNo: s(body.licenseNo, 30).toUpperCase(),
+    licenseNo: s(body.licenseNo, 30).toUpperCase().replace(/\s+/g, ''),
+    licenseType: body.licenseType === 'non-professional' ? 'non-professional' : body.licenseType === 'professional' ? 'professional' : '',
+    licenseExpiry: date(body.licenseExpiry),
+    licenseRestrictions: s(body.licenseRestrictions, 40).toUpperCase(),
+    orNumber: s(body.orNumber, 30).toUpperCase(),
+    crNumber: s(body.crNumber, 30).toUpperCase(),
+    registrationExpiry: date(body.registrationExpiry),
+    savedDriverId: s(body.savedDriverId, 40),
     notes: s(body.notes, 300)
   };
   const errors = [];
@@ -546,7 +631,37 @@ function cleanDriver(body, fallbackVehicle) {
   if (String(body.phone || '').trim() && !/^9\d{9}$/.test(phone)) errors.push('a valid driver mobile (e.g. 9171234567), or leave it blank');
   if (!d.vehicleType) errors.push('truck / vehicle type');
   if (!PLATE_RE.test(plate)) errors.push('a valid plate number (e.g. ABC 1234)');
+  if (d.licenseNo && !LICENSE_RE.test(d.licenseNo)) errors.push('a license number in the LTO format N01-23-456789, or leave it blank');
+  if (s(body.licenseExpiry, 10) && !d.licenseExpiry) errors.push('a valid license expiry date');
+  if (s(body.registrationExpiry, 10) && !d.registrationExpiry) errors.push('a valid registration expiry date');
   return { d, errors };
+}
+
+/**
+ * Compliance check for a driver/vehicle record.
+ * blocking: problems that stop approval (expired documents).
+ * warnings: missing or soon-to-expire documents.
+ */
+function compliance(d, onDate) {
+  const today = (onDate ? new Date(onDate) : new Date()).toISOString().slice(0, 10);
+  const soon = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+  const blocking = [];
+  const warnings = [];
+  const check = (label, exp) => {
+    if (!exp) { warnings.push(label + ' expiry not recorded'); return 'missing'; }
+    if (exp < today) { blocking.push(label + ' expired on ' + exp); return 'expired'; }
+    if (exp <= soon) { warnings.push(label + ' expires on ' + exp); return 'expiring'; }
+    return 'ok';
+  };
+  const license = check("Driver's license", d.licenseExpiry);
+  const registration = check('Vehicle registration (OR/CR)', d.registrationExpiry);
+  if (!d.licenseNo) warnings.push('license number not recorded');
+  if (d.licenseType === 'non-professional') warnings.push('non-professional license — drivers for hire need a Professional license');
+  else if (!d.licenseType) warnings.push('license type not recorded');
+  if (!d.orNumber || !d.crNumber) warnings.push('OR/CR numbers not recorded');
+  const status = blocking.length ? 'expired' : [license, registration].includes('expiring') ? 'expiring'
+    : warnings.length ? 'incomplete' : 'ok';
+  return { status, license, registration, blocking, warnings };
 }
 
 const driverComplete = (d) => !!(d && d.name && d.vehicleType && d.plateNumber);
@@ -559,6 +674,18 @@ function greet(booking, d) {
 }
 
 /** Save the driver's details; with approve=true also assigns the driver (CONFIRMED). */
+function driverView(d) { return { ...d, compliance: compliance(d) }; }
+
+function apiAdminSaveProfile(res, body, user) {
+  const { d, errors } = cleanDriver(body, '');
+  if (errors.length) return sendJson(res, 400, { error: 'Please enter ' + errors.join(', ') + '.' });
+  if (body.id && !store.getDriver(String(body.id))) return sendJson(res, 404, { error: 'Driver not found' });
+  const { savedDriverId: _s, ...profile } = d;
+  const saved = store.saveDriver({ ...(body.id ? store.getDriver(String(body.id)) : {}), ...profile,
+    id: body.id ? String(body.id) : undefined, updatedBy: user.email });
+  sendJson(res, 200, driverView(saved));
+}
+
 function apiAdminSetDriver(res, id, body, user) {
   const booking = store.getBooking(id);
   if (!booking) return sendJson(res, 404, { error: 'Order not found' });
@@ -571,9 +698,19 @@ function apiAdminSetDriver(res, id, body, user) {
     updatedAt: now, updatedBy: user.email };
   const patch = { driver, assignedDriver: d.name };
   const approving = body.approve === true && (booking.status === 'SEARCHING' || booking.status === 'PENDING');
+  const comp = compliance(d);
+  if (approving && comp.blocking.length) {
+    return sendJson(res, 400, { error: 'Cannot approve: ' + comp.blocking.join('; ') + '. Update the documents or choose another driver.' });
+  }
   if (approving) Object.assign(patch, { status: 'CONFIRMED', confirmedAt: now, confirmedBy: user.email });
   const updated = store.updateBooking(id, patch);
   if (approving) greet(updated, d);
+  // Keep the saved-drivers register up to date (matched by saved id, else by name + plate).
+  const { savedDriverId, notes: _n, ...profile } = d;
+  const match = (savedDriverId && store.getDriver(savedDriverId)) ||
+    store.listDrivers().find((x) => x.name.toLowerCase() === d.name.toLowerCase() && x.plateNumber === d.plateNumber);
+  const saved = store.saveDriver({ ...(match || {}), ...profile, id: match ? match.id : undefined, lastOrder: id, updatedBy: user.email });
+  if (!match) store.updateBooking(id, { driver: { ...updated.driver, savedDriverId: saved.id } });
   sendJson(res, 200, withCustomer(store.getBooking(id)));
 }
 
@@ -588,6 +725,8 @@ function apiAdminSetStatus(res, id, body, user) {
     if (!driverComplete(booking.driver)) {
       return sendJson(res, 400, { error: 'Add the driver\'s name, truck type and plate number before approving.' });
     }
+    const comp = compliance(booking.driver);
+    if (comp.blocking.length) return sendJson(res, 400, { error: 'Cannot approve: ' + comp.blocking.join('; ') + '.' });
     Object.assign(patch, { confirmedAt: now, confirmedBy: user.email, assignedDriver: booking.driver.name });
   }
   if (status === 'COMPLETED') patch.completedAt = now;
@@ -659,7 +798,7 @@ function apiRecommend(res, body) {
   sendJson(res, 200, result);
 }
 
-async function apiCreateBooking(res, body, user) {
+async function apiCreateBooking(req, res, body, user) {
   const required = ['vehicleId', 'pickup', 'destinations'];
   for (const key of required) {
     if (!body[key]) return sendJson(res, 400, { error: `Missing field: ${key}` });
@@ -667,34 +806,56 @@ async function apiCreateBooking(res, body, user) {
   if (!Array.isArray(body.destinations) || !body.destinations.length) {
     return sendJson(res, 400, { error: 'At least one destination is required.' });
   }
-  if (!body.contact || !body.contact.name || !body.contact.phone) {
+  if (!body.contact || !str(body.contact.name, 120) || !str(body.contact.phone, 20)) {
     return sendJson(res, 400, { error: 'Sender name and phone number are required.' });
   }
 
-  const quote = await quoteFor({ ...body, stops: body.destinations.length });
+  if (!body.consent || body.consent.privacy !== true || body.consent.carriage !== true) {
+    return sendJson(res, 400, { error: 'Please agree to the Privacy Notice and the Terms of Carriage to continue.' });
+  }
+
+  // Never trust client geometry: points must be real places in the Philippines,
+  // and the billed distance can't be shorter than the straight line between them.
+  const pickup = cleanPlace(body.pickup);
+  const destinations = body.destinations.slice(0, 20).map(cleanPlace);
+  if (!pickup || destinations.some((d) => !d)) {
+    return sendJson(res, 400, { error: 'Please choose the pick-up and drop-off addresses from the suggestions (Philippines only).' });
+  }
+  if (!fleet.FLEET.some((v) => v.id === body.vehicleId)) return sendJson(res, 400, { error: 'Unknown vehicle type.' });
+  let straightKm = 0;
+  [pickup, ...destinations].reduce((a, b) => { straightKm += haversineKm(a, b); return b; });
+  const claimedKm = Number(body.distanceKm);
+  const distanceKm = Math.round(Math.max(Number.isFinite(claimedKm) ? claimedKm : 0, straightKm) * 100) / 100;
+  if (distanceKm > 3000) return sendJson(res, 400, { error: 'That route is too long for land delivery — try Interisland.' });
+  const pickupAt = body.pickupAt && !Number.isNaN(new Date(body.pickupAt).getTime()) ? new Date(body.pickupAt).toISOString() : new Date().toISOString();
+
+  const quote = await quoteFor({ ...body, pickup, destinations, points: [pickup, ...destinations], distanceKm, pickupAt, stops: destinations.length });
   const quotationId = body.quotationId && store.getQuotation(body.quotationId) ? body.quotationId : null;
 
   const booking = store.createBooking({
     userId: user.id,
-    pickup: body.pickup,
-    destinations: body.destinations,
-    pickupAt: body.pickupAt || new Date().toISOString(),
+    pickup,
+    destinations,
+    pickupAt,
     schedulingMode: body.schedulingMode === 'schedule' ? 'schedule' : 'quick',
     contact: {
-      name: String(body.contact.name).slice(0, 120),
-      phone: String(body.contact.phone).slice(0, 20),
-      company: String(body.contact.company || '').slice(0, 160),
-      email: String(body.contact.email || '').slice(0, 160),
-      address: String(body.contact.address || '').slice(0, 300),
-      tin: String(body.contact.tin || '').slice(0, 30)
+      name: str(body.contact.name, 120),
+      phone: str(body.contact.phone, 20),
+      company: str(body.contact.company, 160),
+      email: str(body.contact.email, 160),
+      address: str(body.contact.address, 300),
+      tin: str(body.contact.tin, 30)
     },
     quotationId,
-    recipient: body.recipient || null,
-    assignedDriver: body.assignedDriver || null,
-    paymentMethod: body.paymentMethod || 'cash',
-    notes: body.notes || '',
+    recipient: body.recipient && (body.recipient.name || body.recipient.phone)
+      ? { name: str(body.recipient.name, 120), phone: str(body.recipient.phone, 20) } : null,
+    assignedDriver: str(body.assignedDriver, 120) || null,
+    paymentMethod: body.paymentMethod === 'billed' ? 'billed' : 'cash',
+    notes: str(body.notes, 1000),
     quote
   });
+
+  takeConsent(req, body, user, 'booking', ['privacy', 'carriage'], booking.id);
 
   // Remember the mobile number on accounts that don't have one yet (e.g. Google sign-ups).
   const phone = store.normPhone(body.contact.phone);
@@ -704,9 +865,12 @@ async function apiCreateBooking(res, body, user) {
 }
 
 // ---------------------------------------------------------- interisland --
-async function apiCreateInterisland(res, body, user) {
+async function apiCreateInterisland(req, res, body, user) {
   const q = interisland.quote(body.from, body.to, body.vehicleId);
   if (!q) return sendJson(res, 400, { error: 'That interisland route or vehicle is not available.' });
+  if (!body.consent || body.consent.privacy !== true || body.consent.carriage !== true) {
+    return sendJson(res, 400, { error: 'Please agree to the Privacy Notice and the Terms of Carriage to continue.' });
+  }
   const place = (p) => p && p.label && Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng))
     ? { label: String(p.label).slice(0, 300), lat: Number(p.lat), lng: Number(p.lng) } : null;
   const pickup = place(body.pickup);
@@ -766,6 +930,7 @@ async function apiCreateInterisland(res, body, user) {
     quote,
     interisland: { from: q.from, to: q.to, cost: q.cost, markupPct: q.markupPct }
   });
+  takeConsent(req, body, user, 'interisland', ['privacy', 'carriage'], booking.id);
   sendJson(res, 201, forCustomer(booking, user));
 }
 
@@ -837,14 +1002,89 @@ function serveStatic(req, res, pathname) {
   });
 }
 
+// ---------------------------------------------------------------- security --
+
+/** Strict CSP: no inline or third-party scripts, so injected markup cannot run.
+    The map needs blob: workers and its tile host; images may come from https
+    (e.g. the BIR certificate image URL). */
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "worker-src 'self' blob:",
+  "child-src 'self' blob:",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob: https:",
+  "font-src 'self' data:",
+  "connect-src 'self' https://tiles.openfreemap.org" + (process.env.MAP_CONNECT_SRC ? ' ' + process.env.MAP_CONNECT_SRC : ''),
+  "frame-ancestors 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "object-src 'none'"
+].join('; ');
+
+function setSecurityHeaders(req, res) {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Content-Security-Policy', CSP);
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), payment=(), geolocation=(self)');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+  if (auth.isHttps(req)) res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+}
+
+/** Small in-memory fixed-window limiter (per IP + bucket). Enough for one
+    Railway instance; move to a shared store if you scale out. */
+const hits = new Map();
+const LIMITS = {
+  auth: { max: 10, windowMs: 10 * 60 * 1000 },      // login / signup attempts
+  booking: { max: 20, windowMs: 60 * 60 * 1000 },   // orders placed
+  message: { max: 60, windowMs: 10 * 60 * 1000 },   // chat messages
+  geo: { max: 120, windowMs: 60 * 1000 }            // address search (proxies Nominatim)
+};
+function rateLimited(req, res, bucket) {
+  const { max, windowMs } = LIMITS[bucket];
+  const key = bucket + '|' + clientIp(req);
+  const now = Date.now();
+  let h = hits.get(key);
+  if (!h || now - h.start > windowMs) { h = { start: now, n: 0 }; hits.set(key, h); }
+  h.n += 1;
+  if (h.n <= max) return false;
+  res.setHeader('Retry-After', String(Math.ceil((h.start + windowMs - now) / 1000)));
+  sendJson(res, 429, { error: 'Too many requests. Please wait a few minutes and try again.' });
+  return true;
+}
+setInterval(() => { const now = Date.now(); for (const [k, h] of hits) if (now - h.start > 3600 * 1000) hits.delete(k); }, 10 * 60 * 1000).unref();
+
+// ------------------------------------------------------------- validation --
+
+const PH_BOUNDS = { minLat: 4.2, maxLat: 21.5, minLng: 116.0, maxLng: 127.0 };
+const str = (v, n) => String(v == null ? '' : v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim().slice(0, n);
+
+/** A map point inside the Philippines, or null. Drops any extra fields. */
+function cleanPlace(p) {
+  if (!p || typeof p !== 'object') return null;
+  const lat = Number(p.lat), lng = Number(p.lng);
+  const label = str(p.label, 300);
+  if (!label || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  if (lat < PH_BOUNDS.minLat || lat > PH_BOUNDS.maxLat || lng < PH_BOUNDS.minLng || lng > PH_BOUNDS.maxLng) return null;
+  const out = { label, lat, lng };
+  for (const k of ['details', 'contactName', 'contactPhone', 'notes']) if (p[k]) out[k] = str(p[k], 200);
+  return out;
+}
+
+function haversineKm(a, b) {
+  const r = Math.PI / 180;
+  const h = Math.sin((b.lat - a.lat) * r / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin((b.lng - a.lng) * r / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.sqrt(h));
+}
+
 // ------------------------------------------------------------------ router --
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   const { pathname } = url;
 
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Referrer-Policy', 'no-referrer');
+  setSecurityHeaders(req, res);
 
   try {
     if (pathname === '/healthz') {
@@ -866,12 +1106,15 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 415, { error: 'JSON required' });
         }
         const body = await readBody(req);
+        if ((pathname === '/api/auth/signup' || pathname === '/api/auth/login') && rateLimited(req, res, 'auth')) return;
         if (pathname === '/api/auth/signup') return apiSignup(req, res, body);
         if (pathname === '/api/auth/login') return apiLogin(req, res, body);
         if (pathname === '/api/auth/logout') { auth.logOut(req, res); return sendJson(res, 200, { ok: true }); }
       }
       return sendJson(res, 404, { error: 'Unknown endpoint' });
     }
+
+    if (req.method === 'GET' && pathname === '/api/legal') return sendJson(res, 200, legal.publicInfo());
 
     if (pathname.startsWith('/api/')) {
       if (!user) return sendJson(res, 401, { error: 'Please log in.' });
@@ -880,6 +1123,7 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'GET' && pathname === '/api/config') return apiConfig(res);
       if (req.method === 'GET' && pathname === '/api/interisland') return sendJson(res, 200, interisland.priceList());
       if (req.method === 'GET' && pathname === '/api/geocode') {
+        if (rateLimited(req, res, 'geo')) return;
         const nl = Number(url.searchParams.get('lat')), ng = Number(url.searchParams.get('lng'));
         const near = Number.isFinite(nl) && Number.isFinite(ng) && nl && ng ? { lat: nl, lng: ng } : null;
         return await apiGeocode(res, url.searchParams.get('q'), near);
@@ -922,6 +1166,9 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 200, { ...rateCard.settingsView(), updatedAt: saved.updatedAt || null, updatedBy: saved.updatedBy || null,
             names: Object.fromEntries(fleet.FLEET.map((v) => [v.id, v.name])) });
         }
+        if (req.method === 'GET' && pathname === '/api/admin/drivers') {
+          return sendJson(res, 200, { drivers: store.listDrivers().map(driverView) });
+        }
         if (req.method === 'GET' && pathname === '/api/admin/notifications') {
           return sendJson(res, 200, adminNotifications(user));
         }
@@ -946,10 +1193,12 @@ const server = http.createServer(async (req, res) => {
         const cancelMatch = pathname.match(/^\/api\/bookings\/([A-Za-z0-9-]+)\/cancel$/);
         if (cancelMatch) return apiCancelBooking(res, cancelMatch[1], body, user);
         const postMsgMatch = pathname.match(/^\/api\/bookings\/([A-Za-z0-9-]+)\/messages$/);
+        if (postMsgMatch && rateLimited(req, res, 'message')) return;
         if (postMsgMatch) return apiPostMessage(res, postMsgMatch[1], body, user);
         if (pathname === '/api/recommend') return apiRecommend(res, body);
-        if (pathname === '/api/bookings') return await apiCreateBooking(res, body, user);
-        if (pathname === '/api/interisland/bookings') return await apiCreateInterisland(res, body, user);
+        if (!isAdmin && (pathname === '/api/interisland/bookings' || pathname === '/api/bookings') && rateLimited(req, res, 'booking')) return;
+        if (pathname === '/api/bookings') return await apiCreateBooking(req, res, body, user);
+        if (pathname === '/api/interisland/bookings') return await apiCreateInterisland(req, res, body, user);
         const statusMatch = pathname.match(/^\/api\/admin\/bookings\/([A-Za-z0-9-]+)\/status$/);
         if (statusMatch) {
           if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
@@ -964,6 +1213,15 @@ const server = http.createServer(async (req, res) => {
           store.updateUser(user.id, { notifSeenAt: new Date().toISOString() });
           return sendJson(res, 200, adminNotifications(store.getUser(user.id)));
         }
+        if (pathname === '/api/admin/drivers') {
+          if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
+          return apiAdminSaveProfile(res, body, user);
+        }
+        const drvArch = pathname.match(/^\/api\/admin\/drivers\/([A-Za-z0-9]+)\/archive$/);
+        if (drvArch) {
+          if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
+          return store.archiveDriver(drvArch[1], user.email) ? sendJson(res, 200, { ok: true }) : sendJson(res, 404, { error: 'Driver not found' });
+        }
         const delMatch = pathname.match(/^\/api\/admin\/bookings\/([A-Za-z0-9-]+)\/delete$/);
         if (delMatch) {
           if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
@@ -971,6 +1229,11 @@ const server = http.createServer(async (req, res) => {
           if (!gone) return sendJson(res, 404, { error: 'Order not found' });
           console.log('[delete]', gone.id, 'by', user.email);
           return sendJson(res, 200, { ok: true, id: gone.id });
+        }
+        const vatMatch = pathname.match(/^\/api\/admin\/bookings\/([A-Za-z0-9-]+)\/vat$/);
+        if (vatMatch) {
+          if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
+          return apiAdminSetVat(res, vatMatch[1], body, user);
         }
         const priceMatch = pathname.match(/^\/api\/admin\/bookings\/([A-Za-z0-9-]+)\/price$/);
         if (priceMatch) {
@@ -999,7 +1262,9 @@ const server = http.createServer(async (req, res) => {
     // ------------------------------------------------------------- pages
     const nextParam = (p) => '/login?next=' + encodeURIComponent(p);
 
-    if (pathname === '/privacy' || pathname === '/terms') return serveStatic(req, res, pathname + '.html');
+    const LEGAL_PAGES = { '/privacy': legal.privacy, '/terms': legal.terms,
+      '/terms-of-carriage': legal.carriage, '/bir-registration': legal.birRegistration };
+    if (req.method === 'GET' && LEGAL_PAGES[pathname]) return sendText(res, 200, LEGAL_PAGES[pathname](), 'text/html; charset=utf-8');
 
     if (pathname === '/login' || pathname === '/signup') {
       if (user) return redirect(res, user.role === 'admin' ? '/admin' : '/');

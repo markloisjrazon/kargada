@@ -185,7 +185,9 @@
     $('#ordersSection').hidden = tab !== 'orders';
     $('#customersSection').hidden = tab !== 'customers';
     $('#ratesSection').hidden = tab !== 'rates';
-    $('#pageTitle').textContent = { orders: 'Orders', customers: 'Customers', rates: 'Rates' }[tab];
+    $('#driversSection').hidden = tab !== 'drivers';
+    $('#pageTitle').textContent = { orders: 'Orders', customers: 'Customers', rates: 'Rates', drivers: 'Drivers' }[tab];
+    if (tab === 'drivers') loadDrivers();
     if (tab === 'customers') loadCustomers();
     if (tab === 'rates') loadRates();
   }
@@ -216,7 +218,11 @@
       <h4 class="mini-title">Driver &amp; truck</h4>
       ${b.driver ? `${kv('Driver', esc(b.driver.name))}${kv('Mobile', b.driver.phone ? '+63 ' + esc(b.driver.phone) : '')}${kv('License', esc(b.driver.licenseNo))}
         ${kv('Truck', esc([b.driver.vehicleColor, b.driver.vehicleModel].filter(Boolean).join(' ') || '') + (b.driver.vehicleModel || b.driver.vehicleColor ? ' · ' : '') + esc(b.driver.vehicleType))}
-        ${kv('Plate no.', '<b class="plate-tag">' + esc(b.driver.plateNumber) + '</b>')}${kv('Notes', esc(b.driver.notes))}
+        ${kv('Plate no.', '<b class="plate-tag">' + esc(b.driver.plateNumber) + '</b>')}
+        ${kv('License', esc([b.driver.licenseType, b.driver.licenseExpiry && 'exp. ' + b.driver.licenseExpiry, b.driver.licenseRestrictions].filter(Boolean).join(' · ')))}
+        ${kv('OR / CR', esc([b.driver.orNumber && 'OR ' + b.driver.orNumber, b.driver.crNumber && 'CR ' + b.driver.crNumber, b.driver.registrationExpiry && 'exp. ' + b.driver.registrationExpiry].filter(Boolean).join(' · ')))}
+        ${(() => { const c = complianceOf(b.driver); return c.status === 'ok' ? '' : `<p class="comp-box ${c.status}">${c.blocking.concat(c.warnings).map(esc).join(' · ')}</p>`; })()}
+        ${kv('Notes', esc(b.driver.notes))}
         ${kv('Last edited', when(b.driver.updatedAt) + ' by ' + esc(b.driver.updatedBy || '—'))}
         ${b.status === 'SEARCHING' || b.status === 'PENDING' ? '<p class="muted small">Saved, not yet approved.</p>' : ''}`
         : `<p class="muted small">${b.assignedDriver ? esc(b.assignedDriver) + ' — no contact or truck details yet. Use <b>Edit driver</b> to add them.' : 'No driver yet.'}</p>`}
@@ -225,6 +231,22 @@
       ${(b.pricingInfo && b.pricingInfo.history || []).map((h) => `<div class="kv admin-only"><span>Price changed ${when(h.at)}</span><span>${peso(h.from)} → ${peso(h.to)} · ${esc(h.by)}</span></div>`).join('')}
       ${b.quote.lines.map((l) => kv(esc(l.label), peso(l.amount))).join('')}
       <div class="kv total"><span>Total (VAT inclusive)</span><span>${peso(b.quote.total)}</span></div>
+      <h4 class="mini-title">VAT treatment (invoice)</h4>
+      <div class="vat-box" data-vat-id="${esc(b.id)}">
+        <select class="input" data-vat-type ${b.status === 'COMPLETED' || b.status === 'CANCELLED' ? 'disabled' : ''}>
+          ${[['vatable', 'VATable — 12% VAT included'], ['zero_rated', 'Zero-rated sale (0% VAT)'], ['exempt', 'VAT-exempt sale']]
+            .map(([v, t]) => `<option value="${v}"${(b.vatType || 'vatable') === v ? ' selected' : ''}>${t}</option>`).join('')}
+        </select>
+        <input class="input" data-vat-ref placeholder="Basis, e.g. buyer's PEZA/BOI cert. no." value="${esc(b.vatReference || '')}"
+          ${b.status === 'COMPLETED' || b.status === 'CANCELLED' ? 'disabled' : ''}>
+        <button class="btn secondary sm" data-vat-save ${b.status === 'COMPLETED' || b.status === 'CANCELLED' ? 'disabled' : ''}>Apply</button>
+      </div>
+      <p class="muted small">Zero-rated or exempt removes the 12% VAT from the price. Keep the buyer's supporting document on file.</p>
+            <h4 class="mini-title">Customer consent</h4>
+      ${(b.consents || []).length ? b.consents.map((c) => kv('Agreed ' + when(c.at),
+        Object.entries(c.documents).map(([d, v]) => ({ privacy: 'Privacy Notice', carriage: 'Terms of Carriage', terms: 'Terms of Service' }[d] || d) + ' v' + v).map(esc).join(', ') +
+        '<br><small class="muted">IP ' + esc(c.ip || '—') + '</small>')).join('')
+        : '<p class="muted small">No consent on record (order placed before consent was required).</p>'}
       <h4 class="mini-title">History</h4>
       ${kv('Placed', when(b.createdAt))}${kv('Confirmed', b.confirmedAt && when(b.confirmedAt))}
       ${kv('Completed', b.completedAt && when(b.completedAt))}
@@ -531,12 +553,126 @@
     } catch (e) { err.textContent = e.message; err.hidden = false; }
   }
 
+  // ------------------------------------------- driver & vehicle compliance --
+  const DOC_FIELDS = ['licenseType', 'licenseExpiry', 'licenseRestrictions', 'orNumber', 'crNumber', 'registrationExpiry'];
+  const drv = { list: [], editing: null };
+  const STATUS = { ok: ['OK', 's-completed'], expiring: ['Expiring soon', 's-pending'], expired: ['Expired', 's-cancelled'], incomplete: ['Incomplete', 's-searching'] };
+
+  /** Same rules as the server: expired blocks approval; missing/expiring warns. */
+  function complianceOf(d) {
+    const today = new Date().toISOString().slice(0, 10);
+    const soon = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+    const blocking = [], warnings = [];
+    const check = (label, exp) => {
+      if (!exp) { warnings.push(label + ' expiry not recorded'); return 'missing'; }
+      if (exp < today) { blocking.push(label + ' expired on ' + exp); return 'expired'; }
+      if (exp <= soon) { warnings.push(label + ' expires on ' + exp); return 'expiring'; }
+      return 'ok';
+    };
+    const lic = check("Driver's license", d.licenseExpiry);
+    const reg = check('Vehicle registration (OR/CR)', d.registrationExpiry);
+    if (!d.licenseNo) warnings.push('license number not recorded');
+    if (d.licenseType === 'non-professional') warnings.push('non-professional license — drivers for hire need a Professional license');
+    else if (!d.licenseType) warnings.push('license type not recorded');
+    if (!d.orNumber || !d.crNumber) warnings.push('OR/CR numbers not recorded');
+    const status = blocking.length ? 'expired' : [lic, reg].includes('expiring') ? 'expiring' : warnings.length ? 'incomplete' : 'ok';
+    return { status, blocking, warnings };
+  }
+
+  function showCompliance() {
+    const c = complianceOf(driverPayload());
+    const box = $('#compBox');
+    box.hidden = c.status === 'ok' && !c.warnings.length;
+    box.className = 'comp-box ' + c.status;
+    box.innerHTML = (c.blocking.length ? '<b>Approval blocked:</b> ' + c.blocking.map(esc).join('; ') + '.<br>' : '') +
+      (c.warnings.length ? '<span>' + c.warnings.map(esc).join(' · ') + '</span>' : '');
+    if (!$('#driverApprove').hidden) $('#driverApprove').disabled = c.blocking.length > 0;
+  }
+
+  function fillSavedPick(selected) {
+    $('#savedPick').innerHTML = '<option value="">— New driver —</option>' + drv.list.map((d) =>
+      `<option value="${esc(d.id)}"${d.id === selected ? ' selected' : ''}>${esc(d.name)} · ${esc(d.plateNumber)} · ${esc(STATUS[d.compliance.status][0])}</option>`).join('');
+  }
+
+  function useSaved() {
+    const d = drv.list.find((x) => x.id === $('#savedPick').value);
+    const f = $('#driverForm');
+    f.elements.savedDriverId.value = d ? d.id : '';
+    if (d) {
+      for (const k of ['name', 'phone', 'licenseNo', 'vehicleType', 'plateNumber', 'vehicleModel', 'vehicleColor', ...DOC_FIELDS]) {
+        f.elements[k].value = d[k] || '';
+      }
+    }
+    showCompliance();
+  }
+
+  async function loadDrivers(quiet) {
+    try { drv.list = (await api('/api/admin/drivers')).drivers; } catch (e) { if (!quiet) toast(e.message, true); return; }
+    const counts = { expired: 0, expiring: 0, incomplete: 0 };
+    drv.list.forEach((d) => { if (counts[d.compliance.status] != null) counts[d.compliance.status]++; });
+    $('#drvTab').textContent = 'Drivers (' + drv.list.length + ')' + (counts.expired ? ' ⚠' : '');
+    $('#drvSummary').innerHTML = [
+      counts.expired && `<b class="neg">${counts.expired} with expired documents</b>`,
+      counts.expiring && `<b class="thin">${counts.expiring} expiring within 30 days</b>`,
+      counts.incomplete && `${counts.incomplete} with missing documents`
+    ].filter(Boolean).join(' · ') || (drv.list.length ? '<b class="pos">All documents valid.</b>' : '');
+    $('#drvEmpty').hidden = drv.list.length > 0;
+    const exp = (d, k) => d[k] ? `<small class="${d[k] < new Date().toISOString().slice(0, 10) ? 'neg' : ''}">exp. ${esc(d[k])}</small>` : '<small class="muted">no expiry</small>';
+    $('#drvRows').innerHTML = drv.list.map((d) => `
+      <tr>
+        <td><b>${esc(d.name)}</b><small>${d.phone ? '+63 ' + esc(d.phone) : 'No mobile'}</small></td>
+        <td><span>${esc(d.licenseNo || '—')}</span><small>${esc(d.licenseType || 'type?')}${d.licenseRestrictions ? ' · ' + esc(d.licenseRestrictions) : ''}</small>${exp(d, 'licenseExpiry')}</td>
+        <td><span class="plate-tag">${esc(d.plateNumber)}</span><small>${esc([d.vehicleColor, d.vehicleModel].filter(Boolean).join(' ') || d.vehicleType)}</small></td>
+        <td><span>OR ${esc(d.orNumber || '—')}</span><small>CR ${esc(d.crNumber || '—')}</small>${exp(d, 'registrationExpiry')}</td>
+        <td><span class="badge ${STATUS[d.compliance.status][1]}">${STATUS[d.compliance.status][0]}</span>
+          ${d.compliance.blocking.concat(d.compliance.warnings).length ? `<small class="drv-line">${esc(d.compliance.blocking.concat(d.compliance.warnings)[0])}</small>` : ''}</td>
+        <td class="actions"><button class="btn secondary sm" data-drv-edit="${esc(d.id)}">Edit</button>
+          <button class="btn icon-danger sm" data-drv-arch="${esc(d.id)}" title="Remove from saved drivers">✕</button></td>
+      </tr>`).join('');
+  }
+
+  /** Edit a saved driver using the same form (without an order). */
+  function editProfile(id) {
+    const d = drv.list.find((x) => x.id === id) || {};
+    drv.editing = id || 'new';
+    driverId = null;
+    const f = $('#driverForm');
+    for (const k of ['name', 'phone', 'licenseNo', 'vehicleType', 'plateNumber', 'vehicleModel', 'vehicleColor', 'notes', ...DOC_FIELDS]) f.elements[k].value = d[k] || '';
+    f.elements.savedDriverId.value = d.id || '';
+    $('#priceBox').hidden = true;
+    $('#savedPickWrap').hidden = true;
+    $('#driverRef').textContent = 'Saved drivers';
+    $('#driverTitle').textContent = id ? 'Edit ' + d.name : 'Add a driver';
+    $('#driverApprove').hidden = true;
+    $('#driverSave').textContent = 'Save driver';
+    $('#driverSave').className = 'btn primary';
+    $('#driverHint').textContent = 'Saved drivers can be picked when you assign an order.';
+    $('#driverErr').hidden = true;
+    showCompliance();
+    openModal($('#driverSheet'));
+  }
+
+  async function saveProfile() {
+    const p = driverPayload();
+    const err = $('#driverErr');
+    try {
+      await api('/api/admin/drivers', { method: 'POST', body: JSON.stringify({ ...p, id: drv.editing === 'new' ? undefined : drv.editing }) });
+      closeModal($('#driverSheet'));
+      toast('Driver saved.');
+      loadDrivers();
+    } catch (e) { err.textContent = e.message; err.hidden = false; }
+  }
+
   let driverId = null;
 
   function openDriver(id) {
     const b = state.bookings.find((x) => x.id === id);
     if (!b) return;
     driverId = id;
+    drv.editing = null;
+    $('#priceBox').hidden = false;
+    $('#savedPickWrap').hidden = false;
+    loadDrivers(true).then(() => fillSavedPick($('#driverForm').elements.savedDriverId.value));
     const d = b.driver || {};
     const f = $('#driverForm');
     f.elements.name.value = d.name || (b.driver ? '' : (b.assignedDriver || ''));
@@ -547,6 +683,10 @@
     f.elements.vehicleModel.value = d.vehicleModel || '';
     f.elements.vehicleColor.value = d.vehicleColor || '';
     f.elements.notes.value = d.notes || '';
+    for (const k of DOC_FIELDS) f.elements[k].value = d[k] || '';
+    f.elements.savedDriverId.value = d.savedDriverId || '';
+    fillSavedPick(d.savedDriverId || '');
+    showCompliance();
     $('#vehTypes').innerHTML = (state.fleet || []).map((v) => `<option value="${esc(v.name)}">`).join('');
     const pending = b.status === 'SEARCHING' || b.status === 'PENDING';
     $('#driverRef').textContent = 'Order ' + b.id + ' · ' + b.quote.vehicle.name;
@@ -568,7 +708,10 @@
     const f = $('#driverForm');
     const v = (n) => f.elements[n].value.trim();
     return { name: v('name'), phone: v('phone'), licenseNo: v('licenseNo'), vehicleType: v('vehicleType'),
-      plateNumber: v('plateNumber'), vehicleModel: v('vehicleModel'), vehicleColor: v('vehicleColor'), notes: v('notes') };
+      plateNumber: v('plateNumber'), vehicleModel: v('vehicleModel'), vehicleColor: v('vehicleColor'), notes: v('notes'),
+      licenseType: v('licenseType'), licenseExpiry: v('licenseExpiry'), licenseRestrictions: v('licenseRestrictions'),
+      orNumber: v('orNumber'), crNumber: v('crNumber'), registrationExpiry: v('registrationExpiry'),
+      savedDriverId: v('savedDriverId') };
   }
 
   function checkDriver(p) {
@@ -581,6 +724,7 @@
   }
 
   async function submitDriver(approve) {
+    if (drv.editing) return saveProfile();
     if (!driverId) return;
     const p = driverPayload();
     const miss = checkDriver(p);
@@ -642,7 +786,7 @@
 
   // ------------------------------------------------------ notifications --
   const bell = { unread: 0, list: [], first: true };
-  const BELL_ICON = { order: '📦', cancel: '✕', message: '💬', signup: '👤' };
+  const BELL_ICON = { order: '📦', cancel: '✕', message: '💬', signup: '👤', compliance: '⚠' };
 
   function ago(iso) {
     const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
@@ -698,6 +842,7 @@
     if (!item) return;
     toggleBell(false);
     if (item.dataset.type === 'signup') { showTab('customers'); return; }
+    if (item.dataset.type === 'compliance') { showTab('drivers'); return; }
     const id = item.dataset.booking;
     if (!id) return;
     showTab('orders');
@@ -757,6 +902,18 @@
       if (row) openDetail(row.dataset.row);
     });
     $('#detailFoot').addEventListener('click', onAction);
+    $('#detailBody').addEventListener('click', async (e) => {
+      const btn = e.target.closest('[data-vat-save]'); if (!btn) return;
+      const box = btn.closest('[data-vat-id]');
+      const vatType = $('[data-vat-type]', box).value;
+      if (vatType !== 'vatable' && !confirm('Change this order to ' + (vatType === 'exempt' ? 'VAT-exempt' : 'zero-rated') + '? The 12% VAT will be removed from the price and invoice.')) return;
+      try {
+        const u = await api('/api/admin/bookings/' + encodeURIComponent(box.dataset.vatId) + '/vat', { method: 'POST',
+          body: JSON.stringify({ vatType, reference: $('[data-vat-ref]', box).value }) });
+        const i = state.bookings.findIndex((x) => x.id === u.id); if (i >= 0) state.bookings[i] = u;
+        render(); openDetail(u.id); toast('VAT treatment updated. Total ' + peso(u.quote.total) + '.');
+      } catch (err) { toast(err.message, true); }
+    });
     $('#confirmDeleteBtn').addEventListener('click', confirmDelete);
     $('#bellBtn').addEventListener('click', (e) => { e.stopPropagation(); toggleBell(); });
     $('#bellRead').addEventListener('click', markAllRead);
@@ -772,6 +929,17 @@
     });
     $('#fitSheet').addEventListener('input', computeFit);
     $('#fitApply').addEventListener('click', applyFit);
+    $('#savedPick').addEventListener('change', useSaved);
+    $('#driverForm').addEventListener('input', showCompliance);
+    $('#driverForm').addEventListener('change', showCompliance);
+    $('#drvAdd').addEventListener('click', () => editProfile(null));
+    $('#drvRows').addEventListener('click', async (e) => {
+      const ed = e.target.closest('[data-drv-edit]'); if (ed) return editProfile(ed.dataset.drvEdit);
+      const ar = e.target.closest('[data-drv-arch]'); if (!ar) return;
+      if (!confirm('Remove this driver from your saved drivers? Past orders keep their driver details.')) return;
+      try { await api('/api/admin/drivers/' + encodeURIComponent(ar.dataset.drvArch) + '/archive', { method: 'POST', body: '{}' }); loadDrivers(); toast('Driver removed.'); }
+      catch (err) { toast(err.message, true); }
+    });
     $('#pMarkup').addEventListener('input', onMarkup);
     $('#pTotal').addEventListener('input', onTotal);
     $('#pReset').addEventListener('click', resetPrice);

@@ -43,6 +43,8 @@
         <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
         Continue with Google
       </a>
+      <p class="google-note">By continuing with Google you agree to the <a href="/terms" target="_blank" rel="noopener">Terms of Service</a>
+      and acknowledge the <a href="/privacy" target="_blank" rel="noopener">Privacy Notice</a>.</p>
     </div>
 
     <p class="auth-switch">New to KARGADA? <a href="/signup" data-switch="signup">Create a free account</a></p>
@@ -71,6 +73,11 @@
       <button type="button" class="pw-toggle" data-pw="suPw" aria-label="Show password">Show</button>
     </div>
 
+    <label class="consent-row">
+      <input type="checkbox" id="suConsent">
+      <span>I agree to the <a href="/terms" target="_blank" rel="noopener">Terms of Service</a> and have read the
+      <a href="/privacy" target="_blank" rel="noopener">Privacy Notice</a>, which explains how KARGADA uses my data under the Data Privacy Act (RA 10173).</span>
+    </label>
     <p class="auth-error" id="signupError" role="alert"></p>
     <button class="btn primary full" type="submit">Create account</button>
 
@@ -80,100 +87,18 @@
         <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
         Sign up with Google
       </a>
+      <p class="google-note">By continuing with Google you agree to the <a href="/terms" target="_blank" rel="noopener">Terms of Service</a>
+      and acknowledge the <a href="/privacy" target="_blank" rel="noopener">Privacy Notice</a>.</p>
     </div>
 
     <p class="auth-switch">Already have an account? <a href="/login" data-switch="login">Log in</a></p>
   </form>
 </main>
 
-<p class="auth-foot">© Kargada Philippines, Inc. · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · 24/7 support<br>Powered by SolidMax Construction Management Service</p>
+<p class="auth-foot">© Kargada Philippines, Inc. · TIN 805-367-061-00000 · <a href="/privacy">Privacy Notice</a> · <a href="/terms">Terms</a> ·
+  <a href="/terms-of-carriage">Terms of Carriage</a> · <a href="/bir-registration">BIR Registration</a><br>Powered by SolidMax Construction Management Service</p>
 
 <script src="/js/vehicles3d.js"></script>
-<script>
-(function () {
-  'use strict';
-  const $ = (s) => document.querySelector(s);
-  const next = (() => {
-    const n = new URLSearchParams(location.search).get('next') || '';
-    return /^\/(?!\/)/.test(n) ? n : null;     // same-site paths only
-  })();
-
-  function show(which) {
-    $('#loginForm').hidden = which !== 'login';
-    $('#signupForm').hidden = which !== 'signup';
-    document.title = (which === 'login' ? 'Log in' : 'Create account') + ' — KARGADA';
-    history.replaceState(null, '', '/' + which + location.search);
-    (which === 'login' ? $('#loginId') : $('#suName')).focus();
-  }
-  // Google sign-in: shown only once the server has it configured.
-  fetch('/api/auth/providers').then((r) => r.json()).then((p) => {
-    if (!p.google) return;
-    document.querySelectorAll('.google-wrap').forEach((w) => {
-      w.hidden = false;
-      if (next) w.querySelector('a').href = '/auth/google?next=' + encodeURIComponent(next);
-    });
-  }).catch(() => {});
-  const err = new URLSearchParams(location.search).get('error');
-  if (err) $('#loginError').textContent = err.slice(0, 160);
-
-  document.querySelectorAll('[data-switch]').forEach((a) =>
-    a.addEventListener('click', (e) => { e.preventDefault(); show(a.dataset.switch); }));
-  if (location.pathname === '/signup') show('signup');
-
-  document.querySelectorAll('.pw-toggle').forEach((b) =>
-    b.addEventListener('click', () => {
-      const input = document.getElementById(b.dataset.pw);
-      const showing = input.type === 'text';
-      input.type = showing ? 'password' : 'text';
-      b.textContent = showing ? 'Show' : 'Hide';
-      b.setAttribute('aria-label', showing ? 'Show password' : 'Hide password');
-    }));
-
-  async function post(path, body, errEl, btn) {
-    errEl.textContent = '';
-    btn.disabled = true;
-    try {
-      const res = await fetch(path, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body)
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || 'Something went wrong. Please try again.');
-      location.href = next || (data.user.role === 'admin' ? '/admin' : '/');
-    } catch (err) {
-      errEl.textContent = err.message;
-      btn.disabled = false;
-    }
-  }
-
-  $('#loginForm').addEventListener('submit', (e) => {
-    e.preventDefault();
-    const id = $('#loginId').value.trim();
-    const pw = $('#loginPw').value;
-    if (!id || !pw) { $('#loginError').textContent = 'Enter your mobile number or email, and your password.'; return; }
-    post('/api/auth/login', { identifier: id, password: pw }, $('#loginError'), e.submitter || $('#loginForm button[type=submit]'));
-  });
-
-  $('#signupForm').addEventListener('submit', (e) => {
-    e.preventDefault();
-    post('/api/auth/signup', {
-      name: $('#suName').value.trim(),
-      phone: $('#suPhone').value.replace(/\s/g, ''),
-      email: $('#suEmail').value.trim(),
-      password: $('#suPw').value
-    }, $('#signupError'), e.submitter || $('#signupForm button[type=submit]'));
-  });
-
-  // Background: KARGADA's own 3D fleet, parked around the card.
-  const v3 = window.KARGADA_VEH3D;
-  if (v3) {
-    $('#authArt').innerHTML = [
-      ['wingvan', 'a-wing'], ['fwd', 'a-truck'], ['pickup', 'a-pickup'],
-      ['suv', 'a-mpv'], ['sedan', 'a-sedan'], ['closedvan', 'a-van']
-    ].map(([k, cls]) => `<span class="${cls}">${v3.render(k)}</span>`).join('');
-  }
-})();
-</script>
+<script src="/js/login.js"></script>
 </body>
 </html>

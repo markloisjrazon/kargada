@@ -1,0 +1,89 @@
+(function () {
+  'use strict';
+  const $ = (s) => document.querySelector(s);
+  const next = (() => {
+    const n = new URLSearchParams(location.search).get('next') || '';
+    return /^\/(?!\/)/.test(n) ? n : null;     // same-site paths only
+  })();
+
+  function show(which) {
+    $('#loginForm').hidden = which !== 'login';
+    $('#signupForm').hidden = which !== 'signup';
+    document.title = (which === 'login' ? 'Log in' : 'Create account') + ' — KARGADA';
+    history.replaceState(null, '', '/' + which + location.search);
+    (which === 'login' ? $('#loginId') : $('#suName')).focus();
+  }
+  // Google sign-in: shown only once the server has it configured.
+  fetch('/api/auth/providers').then((r) => r.json()).then((p) => {
+    if (!p.google) return;
+    document.querySelectorAll('.google-wrap').forEach((w) => {
+      w.hidden = false;
+      if (next) w.querySelector('a').href = '/auth/google?next=' + encodeURIComponent(next);
+    });
+  }).catch(() => {});
+  const err = new URLSearchParams(location.search).get('error');
+  if (err) $('#loginError').textContent = err.slice(0, 160);
+
+  document.querySelectorAll('[data-switch]').forEach((a) =>
+    a.addEventListener('click', (e) => { e.preventDefault(); show(a.dataset.switch); }));
+  if (location.pathname === '/signup') show('signup');
+
+  document.querySelectorAll('.pw-toggle').forEach((b) =>
+    b.addEventListener('click', () => {
+      const input = document.getElementById(b.dataset.pw);
+      const showing = input.type === 'text';
+      input.type = showing ? 'password' : 'text';
+      b.textContent = showing ? 'Show' : 'Hide';
+      b.setAttribute('aria-label', showing ? 'Show password' : 'Hide password');
+    }));
+
+  async function post(path, body, errEl, btn) {
+    errEl.textContent = '';
+    btn.disabled = true;
+    try {
+      const res = await fetch(path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Something went wrong. Please try again.');
+      location.href = next || (data.user.role === 'admin' ? '/admin' : '/');
+    } catch (err) {
+      errEl.textContent = err.message;
+      btn.disabled = false;
+    }
+  }
+
+  $('#loginForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const id = $('#loginId').value.trim();
+    const pw = $('#loginPw').value;
+    if (!id || !pw) { $('#loginError').textContent = 'Enter your mobile number or email, and your password.'; return; }
+    post('/api/auth/login', { identifier: id, password: pw }, $('#loginError'), e.submitter || $('#loginForm button[type=submit]'));
+  });
+
+  $('#signupForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (!$('#suConsent').checked) {
+      $('#signupError').textContent = 'Please agree to the Terms of Service and Privacy Notice to create your account.';
+      return;
+    }
+    post('/api/auth/signup', {
+      consent: { privacy: true, terms: true },
+      name: $('#suName').value.trim(),
+      phone: $('#suPhone').value.replace(/\s/g, ''),
+      email: $('#suEmail').value.trim(),
+      password: $('#suPw').value
+    }, $('#signupError'), e.submitter || $('#signupForm button[type=submit]'));
+  });
+
+  // Background: KARGADA's own 3D fleet, parked around the card.
+  const v3 = window.KARGADA_VEH3D;
+  if (v3) {
+    $('#authArt').innerHTML = [
+      ['wingvan', 'a-wing'], ['fwd', 'a-truck'], ['pickup', 'a-pickup'],
+      ['suv', 'a-mpv'], ['sedan', 'a-sedan'], ['closedvan', 'a-van']
+    ].map(([k, cls]) => `<span class="${cls}">${v3.render(k)}</span>`).join('');
+  }
+})();
