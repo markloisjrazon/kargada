@@ -10,6 +10,7 @@ const { URL } = require('url');
 const fleet = require('./lib/fleet');
 const pricing = require('./lib/pricing');
 const places = require('./lib/places');
+const phPlaces = require('./lib/phplaces');
 const store = require('./lib/store');
 const { renderInvoice, renderQuotation } = require('./lib/invoice');
 const transportify = require('./lib/transportify');
@@ -140,36 +141,70 @@ function apiConfig(res) {
 }
 
 /** Address search: OpenStreetMap when reachable, local gazetteer otherwise. */
-async function apiGeocode(res, query) {
+/** Looks like a street address or a landmark rather than a barangay / town name. */
+const STREETISH = /\d|\b(st|street|ave|avenue|road|rd|blvd|boulevard|highway|hwy|drive|dr|lane|ln|ext|corner|cor|mall|sm|robinsons|hospital|school|university|church|market|terminal|port|airport|building|bldg|tower|plaza|subd|subdivision|village|phase|blk|block|lot|purok|sitio)\b/i;
+
+async function apiGeocode(res, query, near) {
   const q = (query || '').trim();
   if (q.length < 2) return sendJson(res, 200, { results: [] });
 
-  const local = places.searchPlaces(q);
+  // 1. Every barangay, city/municipality and province (official PSGC list, offline).
+  const official = phPlaces.search(q, 6, near);
 
+  // 2. Streets and landmarks from OpenStreetMap.
+  let osm = [];
   try {
-    const url =
-      'https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=ph&limit=6&q=' +
+    let url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=ph&addressdetails=0&limit=6&q=' +
       encodeURIComponent(q);
+    if (near) {
+      const d = 1.5;   // ~150 km box around the pick-up, preferred but not required
+      url += `&viewbox=${near.lng - d},${near.lat + d},${near.lng + d},${near.lat - d}`;
+    }
     const r = await fetchWithTimeout(url);
     if (r.ok) {
       const data = await r.json();
-      const remote = (Array.isArray(data) ? data : []).map((item) => ({
+      osm = (Array.isArray(data) ? data : []).map((item) => ({
         label: item.display_name,
         name: item.name || item.display_name.split(',')[0],
-        region: (item.display_name.split(',')[1] || '').trim(),
+        region: item.display_name.split(',').slice(1, 3).join(',').trim(),
         lat: Number(item.lat),
         lng: Number(item.lon),
         source: 'osm'
       }));
-      if (remote.length) {
-        return sendJson(res, 200, { results: remote, provider: 'osm' });
+    }
+  } catch (err) { /* offline: the official list still answers */ }
+
+  // 3. A street the map doesn't know: keep what they typed and pin it to the barangay/town in it.
+  if (STREETISH.test(q) && osm.length < 2) {
+    const parts = q.split(',').map((x) => x.trim()).filter(Boolean);
+    let street = '', area = null;
+    if (parts.length > 1) {
+      street = parts[0];
+      area = phPlaces.search(parts.slice(1).join(' '), 1, near)[0] || null;
+    } else {
+      const words = q.split(/\s+/);
+      for (let i = 1; i < words.length && !area; i++) {      // shortest street prefix whose rest is a real place
+        const hit = phPlaces.search(words.slice(i).join(' '), 1, near)[0];
+        if (hit) { street = words.slice(0, i).join(' '); area = hit; }
       }
     }
-  } catch (err) {
-    // Fall through to the offline gazetteer.
+    if (area && street) {
+      osm.push({ ...area, name: street, label: street + ', ' + area.label, region: 'Street · ' + area.label.replace(/, Philippines$/, ''),
+        source: 'street' });
+    }
   }
 
-  sendJson(res, 200, { results: local, provider: 'kargada' });
+  // Street-like queries show map results first; town/barangay names show the official list first.
+  const first = STREETISH.test(q) ? osm : official;
+  const second = first === osm ? official : osm;
+  const out = [];
+  const close = (a, b) => Math.abs(a.lat - b.lat) < 0.002 && Math.abs(a.lng - b.lng) < 0.002;
+  for (const r of [...first, ...second]) {
+    if (out.length >= 8) break;
+    if (out.some((o) => o.name.toLowerCase() === r.name.toLowerCase() && close(o, r))) continue;
+    out.push(r);
+  }
+  sendJson(res, 200, { results: out, provider: 'psgc+osm' });
 }
 
 /** Road distance: OSRM when reachable, geometric estimate otherwise. */
@@ -777,7 +812,9 @@ const server = http.createServer(async (req, res) => {
 
       if (req.method === 'GET' && pathname === '/api/config') return apiConfig(res);
       if (req.method === 'GET' && pathname === '/api/geocode') {
-        return await apiGeocode(res, url.searchParams.get('q'));
+        const nl = Number(url.searchParams.get('lat')), ng = Number(url.searchParams.get('lng'));
+        const near = Number.isFinite(nl) && Number.isFinite(ng) && nl && ng ? { lat: nl, lng: ng } : null;
+        return await apiGeocode(res, url.searchParams.get('q'), near);
       }
       if (req.method === 'GET' && pathname === '/api/bookings') {
         return sendJson(res, 200, { bookings: store.listBookings(100, (b) => b.userId === user.id).map((b) => forCustomer(b, user)) });
@@ -957,6 +994,8 @@ function rebuildRateTable() {
   rateCard.buildTable();
   return store.saveRateTable(rateCard.tableSnapshot());
 }
+
+setTimeout(() => phPlaces.load(), 0);   // load the PH places index once at startup
 
 (function initRateTable() {
   try {

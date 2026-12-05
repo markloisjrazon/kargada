@@ -228,14 +228,17 @@
       if (q.length < 2) return close();
       timer = setTimeout(async () => {
         try {
-          const data = await api('/api/geocode?q=' + encodeURIComponent(q));
+          // Bias to the pick-up (or the user's area) so nearby barangays come first.
+          const ref = state.pickup && input.id !== 'pickupInput' ? state.pickup : null;
+          const near = ref ? '&lat=' + ref.lat + '&lng=' + ref.lng : '';
+          const data = await api('/api/geocode?q=' + encodeURIComponent(q) + near);
           results = data.results || [];
           if (!results.length) return close();
           box.innerHTML = results
             .map((r, i) =>
               `<button type="button" class="suggestion" data-i="${i}">
                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>
-                 <span><b>${esc(r.name)}</b><small>${esc(r.label)}</small></span>
+                 <span><b>${esc(r.name)}</b><small>${esc(r.source === 'psgc' ? r.region : r.label)}</small></span>
                </button>`)
             .join('');
           box.classList.add('open');
