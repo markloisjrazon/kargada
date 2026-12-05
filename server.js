@@ -142,41 +142,91 @@ function apiConfig(res) {
   });
 }
 
-/** Address search: OpenStreetMap when reachable, local gazetteer otherwise. */
+/** Address search, best source first:
+    1. Photon (OpenStreetMap search built for type-ahead: partial words, typos,
+       shops/malls/landmarks, nearest first). Set PHOTON_URL to self-host.
+    2. The official PSGC list of every barangay, city and province (offline).
+    3. Nominatim, only when the first two find little.
+    4. A typed street pinned to the barangay/town named in it. */
 /** Looks like a street address or a landmark rather than a barangay / town name. */
 const STREETISH = /\d|\b(st|street|ave|avenue|road|rd|blvd|boulevard|highway|hwy|drive|dr|lane|ln|ext|corner|cor|mall|sm|robinsons|hospital|school|university|church|market|terminal|port|airport|building|bldg|tower|plaza|subd|subdivision|village|phase|blk|block|lot|purok|sitio)\b/i;
+const PHOTON_URL = (process.env.PHOTON_URL || 'https://photon.komoot.io').replace(/\/$/, '');
+const geoCache = new Map();          // query -> { at, results }
+const GEO_TTL_MS = 24 * 3600 * 1000;
+
+function photonLabel(p) {
+  const city = p.city || p.county || '';
+  const parts = [p.name, p.housenumber && p.street ? p.housenumber + ' ' + p.street : p.street,
+    p.locality, p.district, city, p.state];
+  const seen = new Set();
+  const out = parts.filter((x) => x && !seen.has(x.toLowerCase()) && seen.add(x.toLowerCase()));
+  return out.join(', ') + ', Philippines';
+}
+
+async function photonSearch(q, near) {
+  let url = PHOTON_URL + '/api/?limit=8&bbox=116,4.2,127,21.5&q=' + encodeURIComponent(q);
+  if (near) url += `&lat=${near.lat}&lon=${near.lng}&location_bias_scale=0.3`;
+  const r = await fetchWithTimeout(url);
+  if (!r.ok) return [];
+  const data = await r.json();
+  return (data.features || [])
+    .filter((f) => (f.properties.countrycode || 'PH') === 'PH')
+    .map((f) => {
+      const p = f.properties;
+      const label = photonLabel(p);
+      const name = p.name || [p.housenumber, p.street].filter(Boolean).join(' ') || label.split(',')[0];
+      return {
+        label,
+        name,
+        region: label.split(', ').slice(1, -1).slice(0, 3).join(', '),
+        lat: f.geometry.coordinates[1],
+        lng: f.geometry.coordinates[0],
+        kind: p.osm_value || p.type,
+        source: 'osm'
+      };
+    });
+}
+
+async function nominatimSearch(q, near) {
+  let url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=ph&addressdetails=0&limit=6&q=' +
+    encodeURIComponent(q);
+  if (near) {
+    const d = 1.5;
+    url += `&viewbox=${near.lng - d},${near.lat + d},${near.lng + d},${near.lat - d}`;
+  }
+  const r = await fetchWithTimeout(url);
+  if (!r.ok) return [];
+  const data = await r.json();
+  return (Array.isArray(data) ? data : []).map((item) => ({
+    label: item.display_name,
+    name: item.name || item.display_name.split(',')[0],
+    region: item.display_name.split(',').slice(1, 3).join(',').trim(),
+    lat: Number(item.lat),
+    lng: Number(item.lon),
+    source: 'osm'
+  }));
+}
 
 async function apiGeocode(res, query, near) {
-  const q = (query || '').trim();
+  const q = String(query || '').trim().slice(0, 200);
   if (q.length < 2) return sendJson(res, 200, { results: [] });
+  const key = q.toLowerCase() + '|' + (near ? near.lat.toFixed(1) + ',' + near.lng.toFixed(1) : '');
+  const hit = geoCache.get(key);
+  if (hit && Date.now() - hit.at < GEO_TTL_MS) return sendJson(res, 200, { results: hit.results, provider: 'cache' });
 
-  // 1. Every barangay, city/municipality and province (official PSGC list, offline).
   const official = phPlaces.search(q, 6, near);
 
-  // 2. Streets and landmarks from OpenStreetMap.
   let osm = [];
-  try {
-    let url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=ph&addressdetails=0&limit=6&q=' +
-      encodeURIComponent(q);
-    if (near) {
-      const d = 1.5;   // ~150 km box around the pick-up, preferred but not required
-      url += `&viewbox=${near.lng - d},${near.lat + d},${near.lng + d},${near.lat - d}`;
-    }
-    const r = await fetchWithTimeout(url);
-    if (r.ok) {
-      const data = await r.json();
-      osm = (Array.isArray(data) ? data : []).map((item) => ({
-        label: item.display_name,
-        name: item.name || item.display_name.split(',')[0],
-        region: item.display_name.split(',').slice(1, 3).join(',').trim(),
-        lat: Number(item.lat),
-        lng: Number(item.lon),
-        source: 'osm'
-      }));
-    }
-  } catch (err) { /* offline: the official list still answers */ }
+  try { osm = await photonSearch(q, near); } catch (err) { /* fall through */ }
+  if (osm.length < 2) {
+    // Photon also tries without the "City"/"Municipality" words people often add.
+    const loose = q.replace(/\b(city|municipality|of|brgy\.?|barangay)\b/gi, ' ').replace(/\s+/g, ' ').trim();
+    if (loose && loose !== q) { try { osm = osm.concat(await photonSearch(loose, near)); } catch (err) { /* ignore */ } }
+  }
+  if (osm.length < 2 && !official.length) {
+    try { osm = osm.concat(await nominatimSearch(q, near)); } catch (err) { /* offline */ }
+  }
 
-  // 3. A street the map doesn't know: keep what they typed and pin it to the barangay/town in it.
   if (STREETISH.test(q) && osm.length < 2) {
     const parts = q.split(',').map((x) => x.trim()).filter(Boolean);
     let street = '', area = null;
@@ -185,9 +235,9 @@ async function apiGeocode(res, query, near) {
       area = phPlaces.search(parts.slice(1).join(' '), 1, near)[0] || null;
     } else {
       const words = q.split(/\s+/);
-      for (let i = 1; i < words.length && !area; i++) {      // shortest street prefix whose rest is a real place
-        const hit = phPlaces.search(words.slice(i).join(' '), 1, near)[0];
-        if (hit) { street = words.slice(0, i).join(' '); area = hit; }
+      for (let i = 1; i < words.length && !area; i++) {
+        const h = phPlaces.search(words.slice(i).join(' '), 1, near)[0];
+        if (h) { street = words.slice(0, i).join(' '); area = h; }
       }
     }
     if (area && street) {
@@ -196,17 +246,25 @@ async function apiGeocode(res, query, near) {
     }
   }
 
-  // Street-like queries show map results first; town/barangay names show the official list first.
-  const first = STREETISH.test(q) ? osm : official;
+  // A query that IS a barangay/town name ("sibut", "baesa") shows the official
+  // entry first; anything else (shops, malls, streets) shows map results first.
+  const head = q.split(',')[0].trim().toLowerCase();
+  const exactPlace = official.length && official[0].name.toLowerCase().startsWith(head) && !STREETISH.test(q) &&
+    !(osm[0] && osm[0].kind && !/^(village|suburb|neighbourhood|hamlet|city|town|municipality|administrative|quarter|locality|district|state|county)$/.test(osm[0].kind));
+  const first = exactPlace ? official : osm;
   const second = first === osm ? official : osm;
   const out = [];
-  const close = (a, b) => Math.abs(a.lat - b.lat) < 0.002 && Math.abs(a.lng - b.lng) < 0.002;
+  const close = (a, b) => Math.abs(a.lat - b.lat) < 0.003 && Math.abs(a.lng - b.lng) < 0.003;
   for (const r of [...first, ...second]) {
     if (out.length >= 8) break;
     if (out.some((o) => o.name.toLowerCase() === r.name.toLowerCase() && close(o, r))) continue;
     out.push(r);
   }
-  sendJson(res, 200, { results: out, provider: 'psgc+osm' });
+  if (out.length) {
+    geoCache.set(key, { at: Date.now(), results: out });
+    if (geoCache.size > 5000) geoCache.delete(geoCache.keys().next().value);
+  }
+  sendJson(res, 200, { results: out, provider: 'photon+psgc' });
 }
 
 /** Road distance: OSRM when reachable, geometric estimate otherwise. */

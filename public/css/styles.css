@@ -1022,3 +1022,5 @@ textarea.input { height: auto; padding: 10px 14px; resize: vertical; }
 .drv-table td small.neg, b.neg { color: var(--danger); }
 b.thin { color: #b26a00; } b.pos { color: var(--ok); }
 .mini-title small { font-weight: 500; font-size: 12px; }
+
+.suggest-empty { padding: 12px 14px; font-size: 13px; color: var(--ink-2); }

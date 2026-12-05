@@ -220,6 +220,7 @@
   function attachAutocomplete(input, box, onPick) {
     let timer = null;
     let results = [];
+    let seq = 0;                     // ignore answers that arrive after a newer keystroke
     const close = () => box.classList.remove('open');
 
     input.addEventListener('input', () => {
@@ -231,9 +232,15 @@
           // Bias to the pick-up (or the user's area) so nearby barangays come first.
           const ref = state.pickup && input.id !== 'pickupInput' ? state.pickup : null;
           const near = ref ? '&lat=' + ref.lat + '&lng=' + ref.lng : '';
+          const mine = ++seq;
           const data = await api('/api/geocode?q=' + encodeURIComponent(q) + near);
+          if (mine !== seq) return;
           results = data.results || [];
-          if (!results.length) return close();
+          if (!results.length) {
+            box.innerHTML = '<div class="suggest-empty">No match yet — try the store or landmark name with the town, e.g. “WalterMart San Jose”.</div>';
+            box.classList.add('open');
+            return;
+          }
           box.innerHTML = results
             .map((r, i) =>
               `<button type="button" class="suggestion" data-i="${i}">
