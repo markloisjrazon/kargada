@@ -383,6 +383,38 @@ function apiAdminSaveRates(res, body, user) {
     names: Object.fromEntries(fleet.FLEET.map((v) => [v.id, v.name])) });
 }
 
+// ------------------------------------------------- admin: notifications --
+/** Things a customer did that the admin should see: new orders, cancellations, messages, sign-ups. */
+function adminNotifications(admin) {
+  const seen = admin.notifSeenAt || '';
+  const events = [];
+  for (const b of store.listBookings(2000)) {
+    const who = (b.contact && b.contact.name) || 'A customer';
+    const mine = b.userId && b.userId === admin.id;   // the admin's own test orders
+    if (!mine) {
+      events.push({ id: 'o-' + b.id, type: 'order', at: b.createdAt, bookingId: b.id,
+        title: 'New order ' + b.id, text: who + ' · ' + b.quote.vehicle.name + ' · ₱' + b.quote.total.toLocaleString('en-PH', { minimumFractionDigits: 2 }) });
+      if (b.status === 'CANCELLED' && b.cancelledBy !== 'admin' && b.cancelledAt) {
+        events.push({ id: 'c-' + b.id, type: 'cancel', at: b.cancelledAt, bookingId: b.id,
+          title: 'Order cancelled by customer', text: b.id + ' · ' + who + (b.cancelReason ? ' · "' + b.cancelReason + '"' : '') });
+      }
+    }
+    for (const m of b.messages || []) {
+      if (m.sender !== 'customer' || (m.byUserId && m.byUserId === admin.id)) continue;
+      events.push({ id: 'm-' + m.id, type: 'message', at: m.at, bookingId: b.id,
+        title: 'Message from ' + who, text: b.id + ' · ' + String(m.text).slice(0, 90) });
+    }
+  }
+  for (const u of store.listUsers()) {
+    if (u.role === 'admin' || !u.createdAt) continue;
+    events.push({ id: 'u-' + u.id, type: 'signup', at: u.createdAt, title: 'New customer signed up',
+      text: (u.name || 'Customer') + (u.email ? ' · ' + u.email : u.phone ? ' · +63 ' + u.phone : '') });
+  }
+  events.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  const list = events.slice(0, 40).map((e) => ({ ...e, unread: String(e.at) > seen }));
+  return { unread: events.filter((e) => String(e.at) > seen).length, notifications: list };
+}
+
 // -------------------------------------------------- admin: order pricing --
 const r2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 const TRANSPORT = new Set(['FARE', 'STOP']);
@@ -785,6 +817,9 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 200, { ...rateCard.settingsView(), updatedAt: saved.updatedAt || null, updatedBy: saved.updatedBy || null,
             names: Object.fromEntries(fleet.FLEET.map((v) => [v.id, v.name])) });
         }
+        if (req.method === 'GET' && pathname === '/api/admin/notifications') {
+          return sendJson(res, 200, adminNotifications(user));
+        }
         if (req.method === 'GET' && pathname === '/api/admin/bookings') {
           return sendJson(res, 200, {
             bookings: store.listBookings(2000).map(withCustomer),
@@ -817,6 +852,19 @@ const server = http.createServer(async (req, res) => {
         if (pathname === '/api/admin/rates') {
           if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
           return apiAdminSaveRates(res, body, user);
+        }
+        if (pathname === '/api/admin/notifications/seen') {
+          if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
+          store.updateUser(user.id, { notifSeenAt: new Date().toISOString() });
+          return sendJson(res, 200, adminNotifications(store.getUser(user.id)));
+        }
+        const delMatch = pathname.match(/^\/api\/admin\/bookings\/([A-Za-z0-9-]+)\/delete$/);
+        if (delMatch) {
+          if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
+          const gone = store.deleteBooking(delMatch[1], user.email, body.reason);
+          if (!gone) return sendJson(res, 404, { error: 'Order not found' });
+          console.log('[delete]', gone.id, 'by', user.email);
+          return sendJson(res, 200, { ok: true, id: gone.id });
         }
         const priceMatch = pathname.match(/^\/api\/admin\/bookings\/([A-Za-z0-9-]+)\/price$/);
         if (priceMatch) {

@@ -113,6 +113,7 @@
     if (b.status === 'CONFIRMED' || b.status === 'COMPLETED') out.push(`<button class="btn secondary${sz}" data-act="DRIVER" data-id="${esc(b.id)}">Edit driver</button>`);
     if (b.status === 'SEARCHING' || b.status === 'PENDING' || b.status === 'CONFIRMED') out.push(`<button class="btn ghost-danger${sz}" data-act="CANCEL" data-id="${esc(b.id)}">Cancel</button>`);
     out.push(`<a class="btn secondary${sz}" href="/invoice/${encodeURIComponent(b.id)}" target="_blank" rel="noopener">Invoice</a>`);
+    out.push(`<button class="btn icon-danger${sz}" data-act="DELETE" data-id="${esc(b.id)}" title="Delete order" aria-label="Delete order ${esc(b.id)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg>${big ? ' Delete' : ''}</button>`);
     return out.join('');
   }
 
@@ -605,6 +606,104 @@
     }
   }
 
+  // ------------------------------------------------------------ delete --
+  let deleteId = null;
+
+  function askDelete(id) {
+    const b = state.bookings.find((x) => x.id === id);
+    if (!b) return;
+    deleteId = id;
+    const c = b.contact || {};
+    $('#deleteRef').textContent = 'Order ' + b.id;
+    $('#deleteWhat').innerHTML = `<b>${esc(b.id)}</b> · ${esc(c.name || 'Customer')} · ${esc(b.quote.vehicle.name)} · <b>${peso(b.quote.total)}</b>`;
+    $('#deleteActive').hidden = !(b.status === 'SEARCHING' || b.status === 'PENDING' || b.status === 'CONFIRMED');
+    $('#deleteReason').value = '';
+    closeModal($('#detailSheet'));
+    openModal($('#deleteSheet'));
+  }
+
+  async function confirmDelete() {
+    if (!deleteId) return;
+    const btn = $('#confirmDeleteBtn'); btn.disabled = true;
+    try {
+      await api('/api/admin/bookings/' + encodeURIComponent(deleteId) + '/delete', {
+        method: 'POST', body: JSON.stringify({ reason: $('#deleteReason').value.trim() })
+      });
+      state.bookings = state.bookings.filter((b) => b.id !== deleteId);
+      if (state.seen) state.seen.delete(deleteId);
+      closeModal($('#deleteSheet'));
+      render();
+      toast('Order ' + deleteId + ' deleted.');
+      deleteId = null;
+    } catch (e) { toast(e.message, true); }
+    finally { btn.disabled = false; }
+  }
+
+  // ------------------------------------------------------ notifications --
+  const bell = { unread: 0, list: [], first: true };
+  const BELL_ICON = { order: '📦', cancel: '✕', message: '💬', signup: '👤' };
+
+  function ago(iso) {
+    const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+    if (s < 60) return 'just now';
+    if (s < 3600) return Math.floor(s / 60) + 'm ago';
+    if (s < 86400) return Math.floor(s / 3600) + 'h ago';
+    return when(iso);
+  }
+
+  async function loadBell() {
+    let data;
+    try { data = await api('/api/admin/notifications'); } catch (e) { return; }
+    const grew = !bell.first && data.unread > bell.unread;
+    bell.unread = data.unread; bell.list = data.notifications;
+    renderBell();
+    if (grew) {
+      const top = bell.list.find((n) => n.unread);
+      toast('🔔 ' + (top ? top.title : 'New notification'));
+      $('#bellBtn').classList.remove('ring'); void $('#bellBtn').offsetWidth; $('#bellBtn').classList.add('ring');
+    }
+    bell.first = false;
+  }
+
+  function renderBell() {
+    const badge = $('#bellBadge');
+    badge.hidden = !bell.unread;
+    badge.textContent = bell.unread > 99 ? '99+' : bell.unread;
+    document.title = (bell.unread ? '(' + bell.unread + ') ' : '') + 'Admin — KARGADA';
+    $('#bellList').innerHTML = bell.list.length ? bell.list.map((n) => `
+      <button class="bell-item${n.unread ? ' unread' : ''}" data-booking="${esc(n.bookingId || '')}" data-type="${n.type}">
+        <span class="bell-ic t-${n.type}">${BELL_ICON[n.type] || '•'}</span>
+        <span class="bell-body"><b>${esc(n.title)}</b><small>${esc(n.text)}</small></span>
+        <span class="bell-time">${ago(n.at)}</span>
+      </button>`).join('') : '<p class="muted small bell-empty">No notifications yet.</p>';
+  }
+
+  function toggleBell(open) {
+    const panel = $('#bellPanel');
+    const show = open != null ? open : panel.hidden;
+    panel.hidden = !show;
+    $('#bellBtn').setAttribute('aria-expanded', String(show));
+  }
+
+  async function markAllRead() {
+    try {
+      const data = await api('/api/admin/notifications/seen', { method: 'POST', body: '{}' });
+      bell.unread = data.unread; bell.list = data.notifications; renderBell();
+    } catch (e) { toast(e.message, true); }
+  }
+
+  function onBellItem(e) {
+    const item = e.target.closest('.bell-item');
+    if (!item) return;
+    toggleBell(false);
+    if (item.dataset.type === 'signup') { showTab('customers'); return; }
+    const id = item.dataset.booking;
+    if (!id) return;
+    showTab('orders');
+    if (state.bookings.some((b) => b.id === id)) openDetail(id);
+    else toast('That order was deleted.', true);
+  }
+
   // ------------------------------------------------------------ modals --
   const openModal = (el) => el.classList.add('open');
   const closeModal = (el) => el.classList.remove('open');
@@ -622,6 +721,7 @@
       e.stopPropagation();
       if (btn.dataset.act === 'CANCEL') askCancel(btn.dataset.id);
       else if (btn.dataset.act === 'DRIVER') openDriver(btn.dataset.id);
+      else if (btn.dataset.act === 'DELETE') askDelete(btn.dataset.id);
       else setStatus(btn.dataset.id, btn.dataset.act);
       return true;
     }
@@ -656,6 +756,11 @@
       if (row) openDetail(row.dataset.row);
     });
     $('#detailFoot').addEventListener('click', onAction);
+    $('#confirmDeleteBtn').addEventListener('click', confirmDelete);
+    $('#bellBtn').addEventListener('click', (e) => { e.stopPropagation(); toggleBell(); });
+    $('#bellRead').addEventListener('click', markAllRead);
+    $('#bellList').addEventListener('click', onBellItem);
+    document.addEventListener('click', (e) => { if (!e.target.closest('.bell-wrap')) toggleBell(false); });
     $('#saveRates').addEventListener('click', saveRates);
     $('#rateRows').addEventListener('input', updatePreviews);
     $('#markupPct').addEventListener('input', updatePreviews);
@@ -692,6 +797,8 @@
 
     await load();
     loadCustomers(true);
+    loadBell();
+    setInterval(loadBell, 15000);
     setInterval(() => {
       if (document.hidden) return;
       load(true);
