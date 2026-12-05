@@ -13,6 +13,7 @@ const places = require('./lib/places');
 const store = require('./lib/store');
 const { renderInvoice, renderQuotation } = require('./lib/invoice');
 const transportify = require('./lib/transportify');
+const rateCard = require('./lib/rates');
 const auth = require('./lib/auth');
 const google = require('./lib/google');
 
@@ -253,8 +254,21 @@ async function apiQuote(res, body) {
 
 /** Fare per vehicle for the vehicle list, before one is chosen. */
 async function apiRates(res, body) {
-  const rates = await fleetRates(body);
-  sendJson(res, 200, { source: rates ? 'transportify' : 'kargada', rates: rates || {} });
+  const live = await fleetRates(body);
+  if (live) return sendJson(res, 200, { source: 'transportify', rates: live });
+  // No live provider: return the calibrated KARGADA rate-card fare per vehicle
+  // for this route, so the vehicle cards match the quote exactly.
+  const points = routePoints(body);
+  let km = Number(body.distanceKm) || 0;
+  if (!km && points.length >= 2) km = pricing.estimateRouteKm(points);
+  const out = {};
+  if (km > 0) {
+    for (const v of fleet.FLEET) {
+      const amount = rateCard.fareFor(v.id, km);
+      if (amount) out[v.id] = { amount, distanceKm: km };
+    }
+  }
+  sendJson(res, 200, { source: 'kargada', rates: out });
 }
 
 async function apiCreateQuotation(res, body, user) {
@@ -274,7 +288,7 @@ async function apiCreateQuotation(res, body, user) {
 
 const canSee = (user, record) => !!record && (user.role === 'admin' || record.userId === user.id);
 
-const CANCELLABLE = new Set(['PENDING', 'CONFIRMED']);
+const CANCELLABLE = new Set(['SEARCHING', 'PENDING', 'CONFIRMED']);
 
 function apiCancelBooking(res, id, body, user) {
   const booking = store.getBooking(id);
@@ -327,7 +341,7 @@ function apiLogin(req, res, body) {
 
 // --------------------------------------------------------------- admin --
 
-const ADMIN_STATUSES = new Set(['PENDING', 'CONFIRMED', 'COMPLETED', 'CANCELLED']);
+const ADMIN_STATUSES = new Set(['SEARCHING', 'PENDING', 'CONFIRMED', 'COMPLETED', 'CANCELLED']);
 
 function withCustomer(b) {
   const u = b.userId ? store.getUser(b.userId) : null;
@@ -608,6 +622,15 @@ const server = http.createServer(async (req, res) => {
       if (!user) return redirect(res, '/login');
     }
 
+    // "Finding a driver" page, shown right after an order is placed.
+    const findingMatch = pathname.match(/^\/finding\/([A-Za-z0-9-]+)$/);
+    if (findingMatch) {
+      if (!user) return redirect(res, nextParam(pathname));
+      const booking = store.getBooking(findingMatch[1]);
+      if (!canSee(user, booking)) return redirect(res, '/');
+      return serveStatic(req, res, '/finding.html');
+    }
+
     // Printable invoice page.
     const invoiceMatch = pathname.match(/^\/invoice\/([A-Za-z0-9-]+)$/);
     if (invoiceMatch) {
@@ -638,6 +661,22 @@ const server = http.createServer(async (req, res) => {
 });
 
 auth.ensureAdmin();
+
+// Precomputed fare table: load the persisted snapshot from the database, or
+// build it (~96k rows across the fleet) and persist it for next time.
+(function initRateTable() {
+  try {
+    if (rateCard.loadSnapshot(store.getRateTable())) {
+      console.log('[rates] loaded fare table from database');
+    } else {
+      rateCard.buildTable();
+      const ok = store.saveRateTable(rateCard.tableSnapshot());
+      console.log('[rates] built fare table' + (ok ? ' and persisted to database' : ' (in memory; database read-only)'));
+    }
+  } catch (err) {
+    console.warn('[rates] table init failed, using on-the-fly pricing:', err.message);
+  }
+})();
 
 server.listen(PORT, HOST, () => {
   console.log(`KARGADA listening on http://${HOST}:${PORT}`);

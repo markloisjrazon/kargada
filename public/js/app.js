@@ -435,7 +435,7 @@
       box.innerHTML = `
         <div class="vd-head">
           <b>${esc(v.name)}</b>
-          <span>${est ? peso(est) : 'from ' + peso(v.baseFare)}${state.rates[v.id] ? '<small>Transportify rate</small>' : ''}</span>
+          <span>${est ? peso(est) : 'from ' + peso(v.baseFare)}${state.rateSource === 'transportify' && state.rates[v.id] ? '<small>Transportify rate</small>' : ''}</span>
         </div>
         <div class="vd-specs">Up to ${v.capacityKg.toLocaleString()} kg · ${esc(v.dimensions)}</div>
         <p>${esc(v.blurb)}</p>`;
@@ -573,14 +573,10 @@
     if (!q) { el.innerHTML = '<p class="muted">Choose a route and vehicle to see the price.</p>'; return; }
     const b = q.breakdown;
     const row = (label, amount) => `<div class="kv"><span>${esc(label)}</span><span>${peso(amount)}</span></div>`;
-    const rows = [row(`Base fare (first ${q.vehicle.baseKm} km)`, b.baseFare)];
-    if (b.distanceExtra > 0) rows.push(row(`Distance · ${q.chargeableKm.toFixed(1)} km × ₱${q.vehicle.perKm}`, b.distanceExtra));
-    if (b.stopFee > 0) rows.push(row(`Additional stops (${q.stops - 1})`, b.stopFee));
-    if (b.nightFee > 0) rows.push(row('Night surcharge (+10%)', b.nightFee));
-    q.services.forEach((s) => rows.push(s.price > 0 ? row(s.name, s.price) : `<div class="kv"><span>${esc(s.name)}</span><span class="free">Free</span></div>`));
-    if (b.preferenceFee > 0) rows.push(row('Driver · ' + q.driverPreference.name, b.preferenceFee));
-    rows.push(row('KARGADA Service Add-on', b.kargadaServiceFee));
-    rows.push(row('Platform fee', b.platformFee));
+    // Render straight from the quote's line items so it always matches the invoice.
+    const rows = q.lines.map((l) => row(l.label, l.amount));
+    q.services.filter((s) => s.price === 0).forEach((s) =>
+      rows.push(`<div class="kv"><span>${esc(s.name)}</span><span class="free">Free</span></div>`));
     rows.push(`<div class="kv total"><span>Total</span><span>${peso(b.total)}</span></div>`);
     rows.push(`<p class="vat">Includes VAT 12% ${peso(b.vat)} · VATable sales ${peso(b.vatableSales)}</p>`);
     el.innerHTML = rows.join('');
@@ -621,8 +617,8 @@
         })
       });
 
-      // Straight to the sales invoice.
-      window.location.href = '/invoice/' + encodeURIComponent(booking.id);
+      // Off to the "finding a driver" screen; the invoice is linked from there.
+      window.location.href = '/finding/' + encodeURIComponent(booking.id);
     } catch (err) {
       toast(err.message, true);
     } finally {
@@ -789,7 +785,8 @@
   }
 
   const STATUS_LABEL = {
-    PENDING: 'Awaiting confirmation', CONFIRMED: 'Confirmed', COMPLETED: 'Completed', CANCELLED: 'Cancelled'
+    SEARCHING: 'Finding a driver', PENDING: 'Awaiting confirmation',
+    CONFIRMED: 'Driver assigned', COMPLETED: 'Completed', CANCELLED: 'Cancelled'
   };
 
   async function loadOrders() {
@@ -815,8 +812,9 @@
           <div class="order-foot">
             <span class="muted small">${esc(b.quote.vehicle.name)} · ${b.quote.distanceKm.toFixed(1)} km</span>
             <span class="order-actions">
-              ${b.status === 'CONFIRMED' || b.status === 'PENDING' ? `<button class="btn ghost-danger sm" data-cancel="${esc(b.id)}">Cancel</button>` : ''}
+              ${b.status === 'SEARCHING' || b.status === 'CONFIRMED' || b.status === 'PENDING' ? `<button class="btn ghost-danger sm" data-cancel="${esc(b.id)}">Cancel</button>` : ''}
               <a class="btn secondary sm" href="/invoice/${encodeURIComponent(b.id)}" target="_blank" rel="noopener">Invoice</a>
+              ${b.status === 'SEARCHING' ? `<a class="btn primary sm" href="/finding/${encodeURIComponent(b.id)}">View search</a>` : ''}
               ${b.status === 'CONFIRMED' ? `<button class="btn primary sm" data-track="${esc(b.id)}">Track</button>` : ''}
             </span>
           </div>
@@ -1054,7 +1052,7 @@
     wireUI();
     try { initMap(); } catch (err) { console.error('[kargada] map init failed', err); }
 
-    // Links from the invoice page: /#track=KG-…
+    // Links from the invoice / finding pages: /#track=KG-… or /#orders
     const m = location.hash.match(/^#track=([A-Za-z0-9-]+)$/);
     if (m) {
       history.replaceState(null, '', '/');
@@ -1063,6 +1061,9 @@
         const booking = await api('/api/bookings/' + encodeURIComponent(m[1]));
         if (booking.status === 'CONFIRMED') openTracking(booking);
       } catch (err) { toast('Order not found.', true); }
+    } else if (location.hash === '#orders') {
+      history.replaceState(null, '', '/');
+      showView('orders');
     }
   }
 

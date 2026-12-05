@@ -19,7 +19,7 @@
       : d.toLocaleString('en-PH', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   };
 
-  const LABEL = { PENDING: 'Awaiting', CONFIRMED: 'Confirmed', COMPLETED: 'Completed', CANCELLED: 'Cancelled' };
+  const LABEL = { SEARCHING: 'Finding driver', PENDING: 'Awaiting', CONFIRMED: 'Driver assigned', COMPLETED: 'Completed', CANCELLED: 'Cancelled' };
   const state = { bookings: [], customers: 0, filter: 'ALL', query: '', cancelId: null, seen: null,
     tab: 'orders', people: [], custQuery: '' };
 
@@ -81,7 +81,7 @@
       .filter((b) => b.status === 'CONFIRMED' || b.status === 'COMPLETED')
       .reduce((t, b) => t + b.quote.total, 0);
     const tiles = [
-      ['Awaiting confirmation', count('PENDING'), 'hot'],
+      ['Finding a driver', count('SEARCHING'), 'hot'],
       ['Confirmed', count('CONFIRMED')],
       ['Completed', count('COMPLETED')],
       ['Cancelled', count('CANCELLED')],
@@ -108,9 +108,9 @@
   function actionButtons(b, big) {
     const sz = big ? '' : ' sm';
     const out = [];
-    if (b.status === 'PENDING') out.push(`<button class="btn primary${sz}" data-act="CONFIRMED" data-id="${esc(b.id)}">Confirm</button>`);
+    if (b.status === 'SEARCHING' || b.status === 'PENDING') out.push(`<button class="btn primary${sz}" data-act="CONFIRMED" data-id="${esc(b.id)}">Assign driver</button>`);
     if (b.status === 'CONFIRMED') out.push(`<button class="btn primary${sz}" data-act="COMPLETED" data-id="${esc(b.id)}">Mark completed</button>`);
-    if (b.status === 'PENDING' || b.status === 'CONFIRMED') out.push(`<button class="btn ghost-danger${sz}" data-act="CANCEL" data-id="${esc(b.id)}">Cancel</button>`);
+    if (b.status === 'SEARCHING' || b.status === 'PENDING' || b.status === 'CONFIRMED') out.push(`<button class="btn ghost-danger${sz}" data-act="CANCEL" data-id="${esc(b.id)}">Cancel</button>`);
     out.push(`<a class="btn secondary${sz}" href="/invoice/${encodeURIComponent(b.id)}" target="_blank" rel="noopener">Invoice</a>`);
     return out.join('');
   }
