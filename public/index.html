@@ -39,9 +39,16 @@
 <main id="view-book" class="view active">
 
   <section class="panel">
+    <nav class="stepper" id="stepper" aria-label="Booking steps">
+      <button class="step" type="button" data-step="1"><span class="step-num">1</span><span class="step-label">Route &amp; vehicle</span></button>
+      <span class="step-bar" aria-hidden="true"></span>
+      <button class="step" type="button" data-step="2"><span class="step-num">2</span><span class="step-label">Extras</span></button>
+      <span class="step-bar" aria-hidden="true"></span>
+      <button class="step" type="button" data-step="3"><span class="step-num">3</span><span class="step-label">Details &amp; payment</span></button>
+    </nav>
     <div class="panel-scroll">
 
-      <!-- STEP 1 · route, vehicle, services -->
+      <!-- STEP 1 · route & vehicle -->
       <div class="pane active" data-pane="1">
 
         <div class="card route-card">
@@ -88,7 +95,19 @@
         </div>
         <div class="veh-detail" id="vehicleDetail" hidden></div>
 
+      </div>
+
+      <!-- STEP 2 · extras (shown after Book Now) -->
+      <div class="pane" data-pane="2">
+        <button class="back-link" type="button" data-back="1">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>
+          Edit route &amp; vehicle
+        </button>
+
+        <div class="card summary-card" data-trip-summary></div>
+
         <h3 class="section-title">Additional services</h3>
+        <p class="field-help">Standard Service and one extra helper are included. Add anything else your load needs — the total updates as you go.</p>
         <div class="svc-list" id="serviceList"></div>
 
         <h3 class="section-title">Driver</h3>
@@ -96,14 +115,14 @@
         <input type="text" id="assignDriver" class="input" placeholder="Driver name or ID" hidden>
       </div>
 
-      <!-- STEP 2 · order details -->
-      <div class="pane" data-pane="2">
-        <button class="back-link" id="backBtn">
+      <!-- STEP 3 · contact, invoice, payment -->
+      <div class="pane" data-pane="3">
+        <button class="back-link" type="button" data-back="2" id="backBtn">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>
-          Edit route &amp; vehicle
+          Edit extras
         </button>
 
-        <div class="card summary-card" id="tripSummary"></div>
+        <div class="card summary-card" data-trip-summary id="tripSummary"></div>
 
         <h3 class="section-title">Your contact</h3>
         <input type="text" id="senderName" class="input" placeholder="Full name *">
@@ -148,7 +167,10 @@
         <span class="total-amount" id="priceAmount">₱0.00</span>
         <span class="total-meta" id="priceKm">Set a route to see the price</span>
       </div>
-      <button class="btn primary" id="nextBtn">Next</button>
+      <div class="next-wrap">
+        <button class="btn primary" id="nextBtn">Next</button>
+        <span class="next-hint" id="nextHint" aria-live="polite"></span>
+      </div>
     </footer>
   </section>
 

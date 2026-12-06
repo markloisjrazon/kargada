@@ -24,6 +24,9 @@
     routeProvider: null,
     quote: null,
     quotation: null,         // saved quotation { id, ... }
+    step: 1,
+    maxStep: 1,              // furthest step unlocked (2 needs Book Now)
+    bookedSig: null,         // route + vehicle that Book Now was pressed for
     rates: {},               // live per-vehicle fares { vehicleId: { amount, distanceKm } }
     rateSource: 'kargada',
     recommender: { weightKg: null, volumeM3: null, weatherSensitive: false, oversized: false }
@@ -421,7 +424,7 @@
       toast(err.message, true);
     }
     updateFooter();
-    if (state.step === 2) renderBreakdown();
+    if (state.step === 3) renderBreakdown();
     return state.quote;
   }
 
@@ -432,6 +435,7 @@
     else if (!state.vehicleId) meta = state.distanceKm.toFixed(1) + ' km · choose a vehicle';
     else meta = (state.quote ? state.quote.distanceKm : state.distanceKm).toFixed(1) + ' km · VAT inclusive';
     $('#priceKm').textContent = meta;
+    refreshSteps();
   }
 
   /** Client-side estimate for the vehicle list; the server quote is the real price. */
@@ -545,34 +549,96 @@
     if (state.destinations.some((d) => !d)) return 'Fill in or remove the empty stop.';
     if (!state.distanceKm) return 'Still calculating the route. Try again in a moment.';
     if (!state.vehicleId) return 'Please choose a vehicle.';
+    if (state.schedulingMode === 'schedule' && (!state.pickupAt || new Date(state.pickupAt) < new Date())) {
+      return 'Choose a pick-up date and time in the future.';
+    }
     return null;
   }
 
-  function goToStep(n) {
-    state.step = n;
-    $$('.pane').forEach((p) => p.classList.toggle('active', Number(p.dataset.pane) === n));
-    $('#nextBtn').textContent = n === 1 ? 'Next' : 'Place order';
-    $('.panel-scroll').scrollTop = 0;
+  // ------------------------------------------------------- step flow --
+  // 1 Route & vehicle → (quotation + Book Now) → 2 Extras → 3 Details & payment.
+  // Each step's button only unlocks once that step's requirements are met.
+  const STEP_BUTTON = { 1: 'Next', 2: 'Continue', 3: 'Place order' };
+
+  /** Normalise a PH mobile to 9XXXXXXXXX ('' if invalid). */
+  function phMobile(v) {
+    const d = String(v || '').replace(/\D/g, '');
+    const m = d.match(/^(?:63|0)?(9\d{9})$/);
+    return m ? m[1] : '';
+  }
+
+  const routeSig = () => JSON.stringify([
+    state.pickup && [state.pickup.lat, state.pickup.lng],
+    state.destinations.map((d) => d && [d.lat, d.lng]),
+    state.vehicleId, state.schedulingMode, state.pickupAt
+  ]);
+
+  function stepProblem(n) {
+    if (n === 1) return validateStep1();
     if (n === 2) {
-      renderSummary();
-      renderBreakdown();
+      if (state.driverPreference === 'assign' && !$('#assignDriver').value.trim()) return 'Enter the driver name or ID you want.';
+      return null;
     }
+    if (!$('#senderName').value.trim()) return 'Enter your full name.';
+    if (!phMobile($('#senderPhone').value)) return 'Enter a valid mobile number, e.g. 917 123 4567.';
+    const rp = $('#recipientPhone').value.trim();
+    if (rp && !phMobile(rp)) return 'Check the recipient\'s mobile number.';
+    const email = $('#senderEmail').value.trim();
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return 'Check your email address.';
+    if (!consentGiven($('#quoteConsent'))) return 'Agree to the Terms of Carriage and Privacy Notice.';
+    return null;
+  }
+
+  /** Enable/disable the step button, show what's missing, and update the stepper. */
+  function refreshSteps() {
+    // Changing the route or vehicle after Book Now needs a fresh quotation.
+    if (state.step === 1 && state.bookedSig && routeSig() !== state.bookedSig) { state.maxStep = 1; state.bookedSig = null; }
+    const problem = stepProblem(state.step);
+    const btn = $('#nextBtn');
+    if (!btn.dataset.busy) btn.disabled = Boolean(problem);
+    $('#nextHint').textContent = problem || '';
+    $$('#stepper .step').forEach((el) => {
+      const n = Number(el.dataset.step);
+      const open = n <= state.maxStep && n !== state.step;
+      el.classList.toggle('current', n === state.step);
+      el.classList.toggle('done', n < state.step || (n <= state.maxStep && n !== state.step && !stepProblem(n)));
+      el.classList.toggle('locked', n > state.maxStep);
+      el.disabled = !open;
+      el.setAttribute('aria-current', n === state.step ? 'step' : 'false');
+      el.title = n > state.maxStep ? (n === 2 ? 'Choose your route and vehicle, then press Book Now' : 'Finish the extras first') : '';
+    });
+    $$('#stepper .step-bar').forEach((bar, i) => bar.classList.toggle('filled', i + 1 < state.maxStep || i + 1 < state.step));
+  }
+
+  function goToStep(n) {
+    const prev = state.step;
+    state.step = n;
+    state.maxStep = Math.max(state.maxStep, n);
+    $$('.pane').forEach((p) => {
+      const on = Number(p.dataset.pane) === n;
+      p.classList.toggle('active', on);
+      p.classList.remove('slide-next', 'slide-prev');
+      if (on && prev !== n) { void p.offsetWidth; p.classList.add(n > prev ? 'slide-next' : 'slide-prev'); }
+    });
+    $('#nextBtn').textContent = STEP_BUTTON[n];
+    $('.panel-scroll').scrollTop = 0;
+    if (n > 1) renderSummary();
+    if (n === 3) renderBreakdown();
+    refreshSteps();
   }
 
   async function handleNext() {
-    if (state.step === 1) {
-      const problem = validateStep1();
-      if (problem) return toast(problem, true);
-      await showQuotation();
-      return;
-    }
-    await placeOrder();
+    const problem = stepProblem(state.step);
+    if (problem) return toast(problem, true);
+    if (state.step === 1) return showQuotation();
+    if (state.step === 2) return goToStep(3);
+    return placeOrder();
   }
 
   /** Saves a quotation on the server and shows it with Book Now. */
   async function showQuotation() {
     const btn = $('#nextBtn');
-    btn.disabled = true;
+    btn.disabled = true; btn.dataset.busy = '1';
     try {
       const qt = await api('/api/quotations', {
         method: 'POST',
@@ -605,7 +671,8 @@
     } catch (err) {
       toast(err.message, true);
     } finally {
-      btn.disabled = false;
+      delete btn.dataset.busy;
+      refreshSteps();
     }
   }
 
@@ -616,13 +683,14 @@
       ? 'Now'
       : new Date(state.pickupAt).toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' });
 
-    $('#tripSummary').innerHTML = `
+    const html = `
       <div class="sum-stop"><span class="stop-dot pickup"></span><span>${esc(state.pickup.label)}</span></div>
       ${dests.map((d, i) => `
         <div class="sum-stop"><span class="stop-dot drop">${dests.length > 1 ? i + 1 : ''}</span><span>${esc(d.label)}</span></div>`).join('')}
       <div class="sum-meta">
         <span>${esc(v.name)}</span><span>${state.distanceKm.toFixed(1)} km</span><span>${esc(when)}</span>
       </div>`;
+    $$('[data-trip-summary]').forEach((el) => { el.innerHTML = html; });
   }
 
   function renderBreakdown() {
@@ -680,16 +748,16 @@
   // ---------------------------------------------------------- booking --
   async function placeOrder() {
     const name = $('#senderName').value.trim();
-    const phone = $('#senderPhone').value.replace(/\s/g, '');
+    const phone = phMobile($('#senderPhone').value);
     if (!name) return toast('Please enter your name.', true);
-    if (!/^9\d{9}$/.test(phone)) return toast('Enter a valid mobile number, e.g. 9171234567.', true);
+    if (!phone) return toast('Enter a valid mobile number, e.g. 9171234567.', true);
 
     if (!consentGiven($('#quoteConsent'))) {
       openModal($('#quoteSheet'));
       return toast('Please agree to the Terms of Carriage and Privacy Notice first.', true);
     }
     const btn = $('#nextBtn');
-    btn.disabled = true;
+    btn.disabled = true; btn.dataset.busy = '1';
     try {
       const booking = await api('/api/bookings', {
         method: 'POST',
@@ -712,20 +780,22 @@
           },
           recipient: {
             name: $('#recipientName').value.trim(),
-            phone: $('#recipientPhone').value.trim()
+            phone: phMobile($('#recipientPhone').value) || $('#recipientPhone').value.trim()
           }
         })
       });
 
       // Show the live "finding a driver" card over the map and keep the route.
       booking._geometry = state.geometry;
+      state.maxStep = 1; state.bookedSig = null;
       goToStep(1);
       showLiveOrder(booking);
       toast('Order placed — finding a driver near you…');
     } catch (err) {
       toast(err.message, true);
     } finally {
-      btn.disabled = false;
+      delete btn.dataset.busy;
+      refreshSteps();
     }
   }
 
@@ -1335,6 +1405,7 @@
       state.driverPreference = btn.dataset.pref;
       renderDriverPrefs();
       $('#assignDriver').hidden = state.driverPreference !== 'assign';
+      refreshSteps();
       await refreshQuote();
     });
 
@@ -1373,9 +1444,19 @@
     $('#nextBtn').addEventListener('click', handleNext);
     $('#bookNowBtn').addEventListener('click', () => {
       closeModal($('#quoteSheet'));
+      state.bookedSig = routeSig();
       goToStep(2);
     });
-    $('#backBtn').addEventListener('click', () => goToStep(1));
+    $$('[data-back]').forEach((b) => b.addEventListener('click', () => goToStep(Number(b.dataset.back))));
+    $('#stepper').addEventListener('click', (e) => {
+      const st = e.target.closest('.step');
+      if (st && !st.disabled) goToStep(Number(st.dataset.step));
+    });
+    // Re-check requirements as the customer types or ticks boxes.
+    $('.panel').addEventListener('input', refreshSteps);
+    $('.panel').addEventListener('change', refreshSteps);
+    $('#quoteConsent').addEventListener('change', refreshSteps);
+    refreshSteps();
 
     $('#recommendBtn').addEventListener('click', () => {
       $('#recResult').innerHTML = '';
