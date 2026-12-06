@@ -78,7 +78,8 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 
 /* -------------------------------------------------------------- panel */
 .panel {
-  width: 420px; flex: none;
+  /* 50% wider than the original 420px, but never more than half the screen */
+  width: min(630px, 50vw); flex: none;
   display: flex; flex-direction: column;
   background: #fff;
   border-right: 1px solid var(--line);
