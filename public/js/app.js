@@ -230,6 +230,7 @@
         if (/outside/.test(err.message)) { toast(err.message, true); drawMap(); return; }
       }
       if (index < 0) state.pickup = point; else state.destinations[index] = point;
+      if (!/^Pinned location/.test(point.label)) places.remember(point);
       if (input) input.value = point.label;
       keepView = true;
       toast((index < 0 ? 'Pick-up' : 'Drop-off') + ' pin moved — price updated.');
@@ -247,17 +248,88 @@
       (state.routeProvider === 'estimate' ? ' (estimated)' : '');
   }
 
+  // --------------------------------------------------- recent places --
+  // Places this customer used before, so they can pick them again in one tap.
+  // Kept in this browser only (per account) plus the places on their past
+  // orders; nothing new is sent to the server. "Clear" removes them.
+  const places = {
+    MAX: 15,
+    key: () => 'kargada.places.v1.' + ((state.user && state.user.id) || 'guest'),
+    load() {
+      try { return JSON.parse(localStorage.getItem(this.key()) || '[]').filter((p) => p && p.label && isFinite(p.lat)); }
+      catch (e) { return []; }
+    },
+    save(list) {
+      try { localStorage.setItem(this.key(), JSON.stringify(list.slice(0, this.MAX))); } catch (e) { /* storage off */ }
+    },
+    same: (a, b) => a.label === b.label || (Math.abs(a.lat - b.lat) < 0.0003 && Math.abs(a.lng - b.lng) < 0.0003),
+    remember(p) {
+      if (!p || !p.label || !isFinite(p.lat) || !isFinite(p.lng) || /^My location \(/.test(p.label)) return;
+      const item = { label: p.label, name: p.name || p.label.split(',')[0], region: p.region || '', lat: p.lat, lng: p.lng, usedAt: Date.now() };
+      this.save([item, ...this.load().filter((x) => !this.same(x, item))]);
+    },
+    forget(i) { const l = this.load(); l.splice(i, 1); this.save(l); },
+    clear() { this.save([]); this.fromOrdersList = []; },
+    fromOrdersList: [],
+    /** Pick-ups and drop-offs from the customer's past orders (lower priority). */
+    fromOrders(bookings) {
+      const seen = [];
+      (bookings || []).forEach((b) => [b.pickup, ...(b.destinations || [])].forEach((p) => {
+        if (p && p.label && isFinite(p.lat) && !seen.some((x) => this.same(x, p))) {
+          seen.push({ label: p.label, name: p.name || p.label.split(',')[0], lat: p.lat, lng: p.lng, past: true });
+        }
+      }));
+      this.fromOrdersList = seen.slice(0, this.MAX);
+    },
+    /** Saved places first, then past-order places, de-duplicated; filtered by the typed words. */
+    list(q) {
+      const mine = this.load();
+      const all = [...mine, ...this.fromOrdersList.filter((p) => !mine.some((x) => this.same(x, p)))];
+      const words = String(q || '').toLowerCase().split(/\s+/).filter(Boolean);
+      return all.filter((p) => words.every((w) => p.label.toLowerCase().includes(w)));
+    }
+  };
+
   // ----------------------------------------------------- autocomplete --
+  const ICON_PIN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>';
+  const ICON_CLOCK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
+
   function attachAutocomplete(input, box, onPick) {
     let timer = null;
     let results = [];
     let seq = 0;                     // ignore answers that arrive after a newer keystroke
     const close = () => box.classList.remove('open');
 
+    const row = (r, i) => `<button type="button" class="suggestion${r.recent ? ' recent' : ''}" data-i="${i}">
+        ${r.recent ? ICON_CLOCK : ICON_PIN}
+        <span><b>${esc(r.name)}</b><small>${esc(r.recent ? r.label : r.source === 'psgc' ? r.region : r.label)}</small></span>
+        ${r.recent && r.saved ? `<span class="forget" data-forget="${r.savedIndex}" title="Remove from recent places" role="button">✕</span>` : ''}
+      </button>`;
+
+    /** Recent places when the box is empty (or matching ones while typing). */
+    function recentFor(q) {
+      const mine = places.load();
+      return places.list(q).slice(0, q ? 3 : 8).map((p) => {
+        const savedIndex = mine.findIndex((x) => places.same(x, p));
+        return { ...p, recent: true, saved: savedIndex >= 0, savedIndex };
+      });
+    }
+
+    function showRecent() {
+      if (input.value.trim().length >= 2) return;
+      results = recentFor('');
+      if (!results.length) return close();
+      box.innerHTML = '<div class="suggest-head">Recent places<button type="button" class="suggest-clear" data-clear>Clear</button></div>' +
+        results.map(row).join('');
+      box.classList.add('open');
+    }
+    input.addEventListener('focus', showRecent);
+    input.addEventListener('click', showRecent);
+
     input.addEventListener('input', () => {
       const q = input.value.trim();
       clearTimeout(timer);
-      if (q.length < 2) return close();
+      if (q.length < 2) { showRecent(); return; }
       timer = setTimeout(async () => {
         try {
           // Bias to the pick-up (or the user's area) so nearby barangays come first.
@@ -266,19 +338,14 @@
           const mine = ++seq;
           const data = await api('/api/geocode?q=' + encodeURIComponent(q) + near);
           if (mine !== seq) return;
-          results = data.results || [];
+          const recent = recentFor(q);
+          results = [...recent, ...(data.results || []).filter((r) => !recent.some((p) => places.same(p, r)))];
           if (!results.length) {
             box.innerHTML = '<div class="suggest-empty">No match yet — try the store or landmark name with the town, e.g. “WalterMart San Jose”.</div>';
             box.classList.add('open');
             return;
           }
-          box.innerHTML = results
-            .map((r, i) =>
-              `<button type="button" class="suggestion" data-i="${i}">
-                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>
-                 <span><b>${esc(r.name)}</b><small>${esc(r.source === 'psgc' ? r.region : r.label)}</small></span>
-               </button>`)
-            .join('');
+          box.innerHTML = results.map(row).join('');
           box.classList.add('open');
         } catch (err) {
           close();
@@ -288,12 +355,26 @@
 
     // mousedown fires before blur, so the pick lands before the list closes.
     box.addEventListener('mousedown', (e) => {
+      if (e.target.closest('[data-clear]')) {
+        e.preventDefault();
+        places.clear(); close(); toast('Recent places cleared.');
+        return;
+      }
+      const forget = e.target.closest('[data-forget]');
+      if (forget) {
+        e.preventDefault();
+        places.forget(Number(forget.dataset.forget));
+        input.value.trim().length >= 2 ? input.dispatchEvent(new Event('input')) : showRecent();
+        return;
+      }
       const el = e.target.closest('.suggestion');
       if (!el) return;
       e.preventDefault();
-      const picked = results[Number(el.dataset.i)];
+      const r = results[Number(el.dataset.i)];
+      const picked = { label: r.label, name: r.name, region: r.region, lat: r.lat, lng: r.lng, source: r.source };
       input.value = picked.label;
       close();
+      places.remember(picked);
       onPick(picked);
     });
 
@@ -983,6 +1064,7 @@
   async function resumeLiveOrder() {
     try {
       const data = await api('/api/bookings');
+      places.fromOrders(data.bookings);
       const active = (data.bookings || []).find((b) => b.status === 'SEARCHING' || b.status === 'CONFIRMED');
       if (active) showLiveOrder(active);
     } catch (err) { /* ignore */ }
@@ -1358,6 +1440,7 @@
             if (state.pickup !== here) return;
             here.label = r.label; here.name = r.name;
             $('#pickupInput').value = r.label;
+            places.remember(here);
           }).catch(() => {});
         },
         (err) => {
