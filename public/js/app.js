@@ -1305,7 +1305,7 @@
       `<button class="seg${o === ii.from ? ' active' : ''}" role="tab" data-from="${esc(o)}">From ${esc(o)}</button>`).join('');
     $('#iiHead').innerHTML = '<th>To</th>' + d.vehicles.map((v) =>
       `<th><span class="ii-art">${art3d(vehicleById(v.id) || { icon: v.icon || v.id })}</span>${esc(v.name)}</th>`).join('');
-    $('#iiRows').innerHTML = d.origins[ii.from].map((r) => `<tr><th scope="row">${esc(r.to)}</th>${
+    $('#iiRows').innerHTML = d.origins[ii.from].map((r) => `<tr><th scope="row">${esc(r.to)}${r.estimate ? '<sup class="ii-est" title="Island-by-island estimate, confirmed before approval">*</sup>' : ''}</th>${
       r.prices.map((p, i) => `<td><button class="ii-cell" data-to="${esc(r.to)}" data-v="${i}">${peso(p).replace('.00', '')}</button></td>`).join('')}</tr>`).join('');
   }
 
@@ -1478,7 +1478,21 @@
   function closeModal(el) {
     el.classList.remove('open');
     if (el.id === 'trackSheet') stopTracking();
+    if (el.id === 'promoSheet') promo.dismiss();
   }
+
+  // ----------------------------------------------------- promo poster --
+  // Teaser for the promo posted on Dec 8, 2026. Pops up once a day until
+  // closed (✕, "Got it", backdrop or Esc); the banner strip reopens it.
+  const promo = {
+    key: 'kargada.promo.2026-12-08',
+    until: Date.parse('2026-12-09T00:00:00+08:00'),   // stop the teaser after Dec 8 (PH time)
+    today: () => new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10),
+    dismiss() { try { localStorage.setItem(this.key, this.today()); } catch (e) { /* storage off */ } },
+    seenToday() { try { return localStorage.getItem(this.key) === this.today(); } catch (e) { return false; } },
+    open() { openModal($('#promoSheet')); setTimeout(() => $('#promoSheet .promo-close').focus(), 50); },
+    maybeShow() { if (Date.now() < this.until && !this.seenToday()) setTimeout(() => this.open(), 1200); }
+  };
 
   function wireModals() {
     $$('.modal-backdrop').forEach((bd) =>
@@ -1657,6 +1671,8 @@
     $$('.tab').forEach((t) => t.addEventListener('click', () => showView(t.dataset.view)));
 
     wireModals();
+    $$('[data-open-promo]').forEach((b) => b.addEventListener('click', () => promo.open()));
+    $('#promoBook').addEventListener('click', () => { closeModal($('#promoSheet')); showView('book'); });
     wireRecommender();
   }
 
@@ -1711,6 +1727,7 @@
 
     // Bring back the live card for any order still searching or in progress.
     resumeLiveOrder();
+    promo.maybeShow();
   }
 
   document.addEventListener('DOMContentLoaded', boot);
