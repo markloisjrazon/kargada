@@ -1021,7 +1021,8 @@ function apiInterislandSearch(res, body) {
   const r = interisland.searchQuote(pickup, dropoff);
   if (!r.ok) return sendJson(res, 200, { ok: false, reason: r.reason, message: r.message });
   // Customers see prices only — never the carrier cost or markup.
-  sendJson(res, 200, { ...r, prices: r.prices.map((x) => ({ vehicle: x.vehicle, price: x.price })) });
+  sendJson(res, 200, { ...r, legs: r.legs.map((l) => ({ from: l.from, to: l.to, fromIsland: l.fromIsland, toIsland: l.toIsland })),
+    prices: r.prices.map((x) => ({ vehicle: x.vehicle, price: x.price })) });
 }
 
 async function apiCreateInterisland(req, res, body, user) {
@@ -1036,7 +1037,8 @@ async function apiCreateInterisland(req, res, body, user) {
     const hit = r.prices.find((x) => x.vehicle.id === body.vehicleId);
     if (!hit) return sendJson(res, 400, { error: 'That truck is not available for interisland trips.' });
     q = { from: r.from, to: r.to, vehicle: hit.vehicle, cost: hit.cost, price: hit.price, markupPct: hit.markupPct,
-      estimate: r.source === 'estimate', transit: r.transit, straightKm: r.straightKm };
+      estimate: r.source === 'estimate', transit: r.transit, straightKm: r.straightKm,
+      legs: r.legs.map((l, i) => ({ ...l, price: hit.roro[i] })), road: hit.road, roadKm: r.roadKm };
   } else {
     q = interisland.quote(body.from, body.to, body.vehicleId);
     if (!q) return sendJson(res, 400, { error: 'That interisland route or vehicle is not available.' });
@@ -1069,14 +1071,15 @@ async function apiCreateInterisland(req, res, body, user) {
     night: false,
     driverPreference: { id: 'all', name: 'Any available driver', fee: 0 },
     services: [],
-    lines: [{ code: 'FARE', label: `Interisland trucking — ${q.from} → ${q.to}, ${q.vehicle.name} (incl. RORO ferry, tolls, port & terminal fees)`,
+    lines: [{ code: 'FARE', label: `Interisland trucking — ${q.from} → ${q.to}, ${q.vehicle.name} (RoRo ferry fees, tolls, port & terminal fees included)`,
       qty: 1, unit: total, amount: total }],
     breakdown: { baseFare: total, distanceExtra: 0, distanceFare: total, stopFee: 0, nightFee: 0, servicesTotal: 0,
       preferenceFee: 0, kargadaServiceFee: 0, subtotal: total, platformFee: 0, total, vatableSales,
       vat: Math.round((total - vatableSales) * 100) / 100 },
     currency: 'PHP',
     total,
-    interisland: { from: q.from, to: q.to, transit: q.transit || '1–5 days' }
+    interisland: { from: q.from, to: q.to, transit: q.transit || '1–5 days',
+      ...(q.legs ? { ferries: q.legs.map((l) => `${l.from} → ${l.to}`) } : {}) }
   };
   const booking = store.createBooking({
     userId: user.id,
@@ -1097,7 +1100,8 @@ async function apiCreateInterisland(req, res, body, user) {
     paymentMethod: body.paymentMethod === 'billed' ? 'billed' : 'cash',
     notes: String(body.notes || '').slice(0, 500),
     quote,
-    interisland: { from: q.from, to: q.to, cost: q.cost, markupPct: q.markupPct, estimate: Boolean(q.estimate) }
+    interisland: { from: q.from, to: q.to, cost: q.cost, markupPct: q.markupPct, estimate: Boolean(q.estimate),
+      ...(q.legs ? { legs: q.legs, road: q.road, roadKm: q.roadKm } : {}) }
   });
   takeConsent(req, body, user, 'interisland', ['privacy', 'carriage'], booking.id);
   notify.newOrder(booking);

@@ -238,7 +238,8 @@
     </div>
     <p class="muted small ii-tap">Tap a price to book that route.</p>
     <div class="ii-info">
-      <div><h4>Price includes</h4><ul id="iiIncludes"></ul></div>
+      <div><h4>Price includes</h4><ul id="iiIncludes"></ul>
+        <h4 class="ii-only-if">Only if it applies</h4><ul id="iiExcludes" class="muted"></ul></div>
       <div><h4>Good to know</h4>
         <ul>
           <li>Transit takes <b>1–5 days</b> depending on the route; bad weather can hold RORO ferries.</li>
@@ -261,7 +262,12 @@
       <button class="close" data-close aria-label="Close">✕</button>
     </div>
     <div class="modal-body">
-      <div class="ii-price"><span id="iiVehicle"></span><b id="iiPrice"></b><small>VAT inclusive · incl. RORO, tolls &amp; port fees</small></div>
+      <div class="ii-price"><span id="iiVehicle"></span><b id="iiPrice"></b><small>VAT inclusive</small></div>
+      <div class="ii-included">
+        <b>✓ RoRo / ferry fees and all trip charges included</b><span id="iiFerries"></span>
+        <ul id="iiIncludedList"></ul>
+        <details><summary>Only if it applies (we'll agree it with you first)</summary><ul id="iiExcludedList"></ul></details>
+      </div>
       <div id="iiAddrFields">
       <label class="ii-f"><span>Pick-up address in <b id="iiFromName"></b></span>
         <div class="autocomplete"><input type="text" class="input" id="iiPickup" placeholder="Street, barangay, city" autocomplete="off"><div class="suggestions" id="iiPickupSuggest"></div></div></label>

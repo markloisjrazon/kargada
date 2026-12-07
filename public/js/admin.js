@@ -227,6 +227,8 @@
       <h4 class="mini-title">Route</h4>
       <div class="sum-stop"><span class="stop-dot pickup"></span><span>${esc(b.pickup.label)}</span></div>
       ${b.destinations.map((d, i) => `<div class="sum-stop"><span class="stop-dot drop">${b.destinations.length > 1 ? i + 1 : ''}</span><span>${esc(d.label)}</span></div>`).join('')}
+      ${b.interisland && b.interisland.legs ? kv('Cost split (admin only)', esc('Road ' + peso(b.interisland.road) + ' (' + b.interisland.roadKm + ' km) · ' +
+        b.interisland.legs.map((l) => 'RoRo ' + l.from + ' → ' + l.to + ' ' + peso(l.price)).join(' · '))) : ''}
       ${b.interisland && b.interisland.estimate ? '<p class="comp-box expiring"><b>Estimated interisland price.</b> This route came from the “anywhere” search — check the carrier\'s actual price and adjust the price/markup before approving.</p>' : ''}
       ${b.quote.interisland ? kv('Interisland', esc(b.quote.interisland.from) + ' → ' + esc(b.quote.interisland.to) + ' · ' + esc(b.quote.interisland.transit) + ' by RORO')
         : kv('Distance', b.quote.distanceKm.toFixed(2) + ' km · about ' + b.quote.durationMin + ' min')}

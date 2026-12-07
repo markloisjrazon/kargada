@@ -1289,7 +1289,11 @@
   async function loadInterisland() {
     if (!ii.data) {
       try { ii.data = await api('/api/interisland'); } catch (e) { return toast(e.message, true); }
-      $('#iiIncludes').innerHTML = ii.data.includes.map((x) => '<li>' + esc(x) + '</li>').join('');
+      const li = (list) => (list || []).map((x) => '<li>' + esc(x) + '</li>').join('');
+      $('#iiIncludes').innerHTML = li(ii.data.includes);
+      $('#iiExcludes').innerHTML = li(ii.data.excludes);
+      $('#iiIncludedList').innerHTML = li(ii.data.includes);
+      $('#iiExcludedList').innerHTML = li(ii.data.excludes);
     }
     wireInterislandSearch();
     renderInterisland();
@@ -1343,7 +1347,7 @@
       out.innerHTML = `
         <div class="ii-result-head">
           <div><b>${esc(r.from)} → ${esc(r.to)}</b>
-            <small>${esc(r.fromIsland)} → ${esc(r.toIsland)} by RORO ferry · about ${r.straightKm} km · ${esc(r.transit)} transit</small></div>
+            <small>${esc(r.fromIsland)} → ${esc(r.toIsland)} by RoRo ferry (${r.legs.map((l) => esc(l.from) + ' → ' + esc(l.to)).join(', then ')}) · ${esc(r.transit)} transit</small></div>
           <span class="badge ${r.source === 'table' ? 's-completed' : 's-pending'}">${r.source === 'table' ? 'Fixed price' : 'Estimated price'}</span>
         </div>
         <div class="ii-result-grid">${r.prices.map((x, i) => `
@@ -1353,7 +1357,7 @@
             <b>${peso(x.price).replace('.00', '')}</b>
             <span class="ii-rc-book">Book</span>
           </button>`).join('')}</div>
-        <p class="muted small">VAT inclusive · includes RORO ferry, tolls, port &amp; terminal fees, driver and fuel.${r.source === 'estimate' ? ' Estimated prices are confirmed with the truck and ferry schedule before we approve your booking.' : ''}</p>`;
+        <p class="muted small">VAT inclusive · <b>RoRo / ferry fees included</b>, plus port &amp; terminal fees, wharfage, arrastre, tolls, fuel, driver and helper — no extra charges at the port.${r.source === 'estimate' ? ' Estimated prices are confirmed with the truck and ferry schedule before we approve your booking.' : ''}</p>`;
     } catch (e) {
       out.innerHTML = `<div class="ii-result-msg">${esc(e.message)}</div>`;
     }
@@ -1376,6 +1380,7 @@
     $('#iiFixedPickup').textContent = ii.pickup.label;
     $('#iiFixedDropoff').textContent = ii.dropoff.label;
     $('#iiEstimateNote').hidden = r.source !== 'estimate';
+    $('#iiFerries').textContent = 'Ferry: ' + r.legs.map((l) => l.from + ' → ' + l.to).join(', then ');
     prepInterislandForm();
     openModal($('#iiSheet'));
   }
@@ -1396,6 +1401,7 @@
     ii.pickup = ii.dropoff = null;
     setInterislandMode(false);
     $('#iiEstimateNote').hidden = true;
+    $('#iiFerries').textContent = '';
     $('#iiRoute').textContent = ii.from + ' → ' + to;
     $('#iiVehicle').textContent = v.name;
     $('#iiPrice').textContent = peso(row.prices[vi]);

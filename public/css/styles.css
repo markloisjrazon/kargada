@@ -1172,3 +1172,12 @@ b.thin { color: #b26a00; } b.pos { color: var(--ok); }
 .ii-addr-fixed b { font-size: 14px; font-weight: 500; }
 .ii-addr-fixed .link-btn { justify-self: start; font-size: 13px; }
 .ii-estimate-note { font-size: 12.5px; color: #7a4a00; background: #fff4e0; border: 1px solid #f1c27a; border-radius: 8px; padding: 8px 10px; margin: 0 0 12px; }
+
+.ii-included { font-size: 13px; color: #14532d; background: #ecfdf3; border: 1px solid #bbf0cf; border-radius: 10px; padding: 9px 12px; margin: 0 0 12px; line-height: 1.45; }
+.ii-included span { display: block; color: #3f6b52; margin-top: 2px; }
+.ii-included span:empty { display: none; }
+.ii-included ul { margin: 6px 0 4px; padding-left: 18px; }
+.ii-included li { margin: 1px 0; }
+.ii-included details { margin-top: 4px; color: #3f6b52; }
+.ii-included summary { cursor: pointer; font-size: 12.5px; }
+.ii-only-if { margin-top: 14px; }
