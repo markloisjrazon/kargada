@@ -1014,16 +1014,36 @@ async function apiCreateBooking(req, res, body, user) {
 }
 
 // ---------------------------------------------------------- interisland --
+/** Prices for every truck between any two places (anywhere-in-PH search). */
+function apiInterislandSearch(res, body) {
+  const pickup = cleanPlace(body.pickup), dropoff = cleanPlace(body.dropoff);
+  if (!pickup || !dropoff) return sendJson(res, 400, { error: 'Choose the pick-up and drop-off from the suggestions (Philippines only).' });
+  const r = interisland.searchQuote(pickup, dropoff);
+  if (!r.ok) return sendJson(res, 200, { ok: false, reason: r.reason, message: r.message });
+  // Customers see prices only — never the carrier cost or markup.
+  sendJson(res, 200, { ...r, prices: r.prices.map((x) => ({ vehicle: x.vehicle, price: x.price })) });
+}
+
 async function apiCreateInterisland(req, res, body, user) {
-  const q = interisland.quote(body.from, body.to, body.vehicleId);
-  if (!q) return sendJson(res, 400, { error: 'That interisland route or vehicle is not available.' });
+  const pickup = cleanPlace(body.pickup);
+  const dropoff = cleanPlace(body.dropoff);
+  let q;
+  if (body.mode === 'search') {
+    // Anywhere-in-PH booking: price is recomputed here, never taken from the page.
+    if (!pickup || !dropoff) return sendJson(res, 400, { error: 'Choose the pick-up and drop-off from the suggestions (Philippines only).' });
+    const r = interisland.searchQuote(pickup, dropoff);
+    if (!r.ok) return sendJson(res, 400, { error: r.message });
+    const hit = r.prices.find((x) => x.vehicle.id === body.vehicleId);
+    if (!hit) return sendJson(res, 400, { error: 'That truck is not available for interisland trips.' });
+    q = { from: r.from, to: r.to, vehicle: hit.vehicle, cost: hit.cost, price: hit.price, markupPct: hit.markupPct,
+      estimate: r.source === 'estimate', transit: r.transit, straightKm: r.straightKm };
+  } else {
+    q = interisland.quote(body.from, body.to, body.vehicleId);
+    if (!q) return sendJson(res, 400, { error: 'That interisland route or vehicle is not available.' });
+  }
   if (!body.consent || body.consent.privacy !== true || body.consent.carriage !== true) {
     return sendJson(res, 400, { error: 'Please agree to the Privacy Notice and the Terms of Carriage to continue.' });
   }
-  const place = (p) => p && p.label && Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng))
-    ? { label: String(p.label).slice(0, 300), lat: Number(p.lat), lng: Number(p.lng) } : null;
-  const pickup = place(body.pickup);
-  const dropoff = place(body.dropoff);
   if (!pickup) return sendJson(res, 400, { error: 'Please choose the pick-up address in ' + q.from + '.' });
   if (!dropoff) return sendJson(res, 400, { error: 'Please choose the delivery address in ' + q.to + '.' });
   if (!body.contact || !body.contact.name || !/^9\d{9}$/.test(store.normPhone(body.contact.phone))) {
@@ -1056,7 +1076,7 @@ async function apiCreateInterisland(req, res, body, user) {
       vat: Math.round((total - vatableSales) * 100) / 100 },
     currency: 'PHP',
     total,
-    interisland: { from: q.from, to: q.to, transit: '1–5 days' }
+    interisland: { from: q.from, to: q.to, transit: q.transit || '1–5 days' }
   };
   const booking = store.createBooking({
     userId: user.id,
@@ -1077,7 +1097,7 @@ async function apiCreateInterisland(req, res, body, user) {
     paymentMethod: body.paymentMethod === 'billed' ? 'billed' : 'cash',
     notes: String(body.notes || '').slice(0, 500),
     quote,
-    interisland: { from: q.from, to: q.to, cost: q.cost, markupPct: q.markupPct }
+    interisland: { from: q.from, to: q.to, cost: q.cost, markupPct: q.markupPct, estimate: Boolean(q.estimate) }
   });
   takeConsent(req, body, user, 'interisland', ['privacy', 'carriage'], booking.id);
   notify.newOrder(booking);
@@ -1363,6 +1383,10 @@ const server = http.createServer(async (req, res) => {
         if (!isAdmin && (pathname === '/api/interisland/bookings' || pathname === '/api/bookings') && rateLimited(req, res, 'booking')) return;
         if (pathname === '/api/bookings') return await apiCreateBooking(req, res, body, user);
         if (pathname === '/api/interisland/bookings') return await apiCreateInterisland(req, res, body, user);
+        if (pathname === '/api/interisland/search') {
+          if (rateLimited(req, res, 'geo')) return;
+          return apiInterislandSearch(res, body);
+        }
         const statusMatch = pathname.match(/^\/api\/admin\/bookings\/([A-Za-z0-9-]+)\/status$/);
         if (statusMatch) {
           if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });

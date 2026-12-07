@@ -1283,13 +1283,15 @@
   }
 
   // ------------------------------------------------------- interisland --
-  const ii = { data: null, from: 'Metro Manila', pick: null, pickup: null, dropoff: null, wired: false };
+  const ii = { data: null, from: 'Metro Manila', pick: null, pickup: null, dropoff: null, wired: false,
+    s: { pickup: null, dropoff: null, result: null, wired: false } };
 
   async function loadInterisland() {
     if (!ii.data) {
       try { ii.data = await api('/api/interisland'); } catch (e) { return toast(e.message, true); }
       $('#iiIncludes').innerHTML = ii.data.includes.map((x) => '<li>' + esc(x) + '</li>').join('');
     }
+    wireInterislandSearch();
     renderInterisland();
   }
 
@@ -1298,9 +1300,93 @@
     $('#iiOrigins').innerHTML = Object.keys(d.origins).map((o) =>
       `<button class="seg${o === ii.from ? ' active' : ''}" role="tab" data-from="${esc(o)}">From ${esc(o)}</button>`).join('');
     $('#iiHead').innerHTML = '<th>To</th>' + d.vehicles.map((v) =>
-      `<th><span class="ii-art">${art3d(vehicleById(v.id) || { icon: v.id })}</span>${esc(v.name)}</th>`).join('');
+      `<th><span class="ii-art">${art3d(vehicleById(v.id) || { icon: v.icon || v.id })}</span>${esc(v.name)}</th>`).join('');
     $('#iiRows').innerHTML = d.origins[ii.from].map((r) => `<tr><th scope="row">${esc(r.to)}</th>${
       r.prices.map((p, i) => `<td><button class="ii-cell" data-to="${esc(r.to)}" data-v="${i}">${peso(p).replace('.00', '')}</button></td>`).join('')}</tr>`).join('');
+  }
+
+  // ---- "anywhere" search: any pick-up and drop-off on different islands ----
+  function wireInterislandSearch() {
+    if (ii.s.wired) return;
+    ii.s.wired = true;
+    const ready = () => { $('#iisGo').disabled = !(ii.s.pickup && ii.s.dropoff); };
+    const changed = (which) => () => { ii.s[which] = null; ii.s.result = null; $('#iisResult').innerHTML = ''; ready(); };
+    attachAutocomplete($('#iisPickup'), $('#iisPickupSuggest'), (p) => { ii.s.pickup = p; ready(); if (ii.s.dropoff) searchInterisland(); });
+    attachAutocomplete($('#iisDropoff'), $('#iisDropoffSuggest'), (p) => { ii.s.dropoff = p; ready(); if (ii.s.pickup) searchInterisland(); });
+    $('#iisPickup').addEventListener('input', changed('pickup'));
+    $('#iisDropoff').addEventListener('input', changed('dropoff'));
+    $('#iisGo').addEventListener('click', searchInterisland);
+    $('#iisSwap').addEventListener('click', () => {
+      [ii.s.pickup, ii.s.dropoff] = [ii.s.dropoff, ii.s.pickup];
+      [$('#iisPickup').value, $('#iisDropoff').value] = [$('#iisDropoff').value, $('#iisPickup').value];
+      ready();
+      if (ii.s.pickup && ii.s.dropoff) searchInterisland(); else $('#iisResult').innerHTML = '';
+    });
+    $('#iisResult').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-iis-v]');
+      if (b) openInterislandSearch(Number(b.dataset.iisV));
+      if (e.target.closest('[data-goto-book]')) showView('book');
+    });
+  }
+
+  async function searchInterisland() {
+    if (!ii.s.pickup || !ii.s.dropoff) return;
+    const out = $('#iisResult');
+    out.innerHTML = '<p class="muted small">Finding prices…</p>';
+    try {
+      const r = await api('/api/interisland/search', { method: 'POST', body: JSON.stringify({ pickup: ii.s.pickup, dropoff: ii.s.dropoff }) });
+      ii.s.result = r.ok ? r : null;
+      if (!r.ok) {
+        out.innerHTML = `<div class="ii-result-msg">${esc(r.message)}${r.reason === 'same-island' ? ' <button class="link-btn" type="button" data-goto-book>Go to Book →</button>' : ''}</div>`;
+        return;
+      }
+      out.innerHTML = `
+        <div class="ii-result-head">
+          <div><b>${esc(r.from)} → ${esc(r.to)}</b>
+            <small>${esc(r.fromIsland)} → ${esc(r.toIsland)} by RORO ferry · about ${r.straightKm} km · ${esc(r.transit)} transit</small></div>
+          <span class="badge ${r.source === 'table' ? 's-completed' : 's-pending'}">${r.source === 'table' ? 'Fixed price' : 'Estimated price'}</span>
+        </div>
+        <div class="ii-result-grid">${r.prices.map((x, i) => `
+          <button type="button" class="ii-result-card" data-iis-v="${i}">
+            <span class="ii-art">${art3d(vehicleById(x.vehicle.id) || { icon: x.vehicle.icon || x.vehicle.id })}</span>
+            <span class="ii-rc-name">${esc(x.vehicle.name)}</span>
+            <b>${peso(x.price).replace('.00', '')}</b>
+            <span class="ii-rc-book">Book</span>
+          </button>`).join('')}</div>
+        <p class="muted small">VAT inclusive · includes RORO ferry, tolls, port &amp; terminal fees, driver and fuel.${r.source === 'estimate' ? ' Estimated prices are confirmed with the truck and ferry schedule before we approve your booking.' : ''}</p>`;
+    } catch (e) {
+      out.innerHTML = `<div class="ii-result-msg">${esc(e.message)}</div>`;
+    }
+  }
+
+  function setInterislandMode(search) {
+    $('#iiAddrFields').hidden = search;
+    $('#iiAddrFixed').hidden = !search;
+  }
+
+  function openInterislandSearch(vi) {
+    const r = ii.s.result;
+    const x = r.prices[vi];
+    ii.pick = { mode: 'search', vehicleId: x.vehicle.id };
+    ii.pickup = ii.s.pickup; ii.dropoff = ii.s.dropoff;
+    setInterislandMode(true);
+    $('#iiRoute').textContent = r.from + ' → ' + r.to;
+    $('#iiVehicle').textContent = x.vehicle.name;
+    $('#iiPrice').textContent = peso(x.price);
+    $('#iiFixedPickup').textContent = ii.pickup.label;
+    $('#iiFixedDropoff').textContent = ii.dropoff.label;
+    $('#iiEstimateNote').hidden = r.source !== 'estimate';
+    prepInterislandForm();
+    openModal($('#iiSheet'));
+  }
+
+  function prepInterislandForm() {
+    $('#iiNotes').value = '';
+    const min = new Date(Date.now() + 49 * 3600 * 1000); min.setMinutes(0, 0, 0);
+    const local = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    $('#iiWhen').min = local(min); $('#iiWhen').value = local(min);
+    $('#iiName').value = (state.user && state.user.name) || '';
+    $('#iiPhone').value = (state.user && state.user.phone) || '';
   }
 
   function openInterisland(to, vi) {
@@ -1308,6 +1394,8 @@
     const row = ii.data.origins[ii.from].find((r) => r.to === to);
     ii.pick = { from: ii.from, to, vehicleId: v.id, price: row.prices[vi] };
     ii.pickup = ii.dropoff = null;
+    setInterislandMode(false);
+    $('#iiEstimateNote').hidden = true;
     $('#iiRoute').textContent = ii.from + ' → ' + to;
     $('#iiVehicle').textContent = v.name;
     $('#iiPrice').textContent = peso(row.prices[vi]);
@@ -1555,6 +1643,7 @@
       const c = e.target.closest('.ii-cell'); if (c) openInterisland(c.dataset.to, Number(c.dataset.v));
     });
     $('#iiBook').addEventListener('click', bookInterisland);
+    $('#iiChangeAddr').addEventListener('click', () => { closeModal($('#iiSheet')); $('#iisPickup').focus(); });
     wireConsent($('#quoteConsent'), $('#bookNowBtn'));
     renderLegalFooter();
     wireConsent($('#iiConsent'), $('#iiBook'));

@@ -203,8 +203,32 @@
 
 <main id="view-interisland" class="view">
   <div class="page">
+    <div class="ii-banner" role="note">
+      <span class="ii-banner-tag">NEW</span>
+      <div>
+        <b>Interisland booking anywhere in the Philippines — now available!</b>
+        <span>Enter any pick-up and drop-off below for an instant price by RORO ferry, Luzon ⇄ Visayas ⇄ Mindanao.</span>
+      </div>
+      <span class="ii-banner-art" aria-hidden="true">🚢</span>
+    </div>
+
     <h2 class="page-title">Interisland trucking</h2>
     <p class="page-sub">Door-to-door trucking between Luzon, Visayas and Mindanao by RORO ferry. One fixed price per truck, VAT included.</p>
+
+    <section class="ii-search card" aria-labelledby="iiSearchTitle">
+      <h3 id="iiSearchTitle">Get a price for any route</h3>
+      <div class="ii-search-row">
+        <label class="ii-f"><span>Pick-up</span>
+          <div class="autocomplete"><input type="text" class="input" id="iisPickup" placeholder="Anywhere in the Philippines — street, barangay, city" autocomplete="off"><div class="suggestions" id="iisPickupSuggest"></div></div></label>
+        <button class="ii-swap" type="button" id="iisSwap" title="Swap pick-up and drop-off" aria-label="Swap pick-up and drop-off">⇄</button>
+        <label class="ii-f"><span>Drop-off</span>
+          <div class="autocomplete"><input type="text" class="input" id="iisDropoff" placeholder="Anywhere in the Philippines — street, barangay, city" autocomplete="off"><div class="suggestions" id="iisDropoffSuggest"></div></div></label>
+        <button class="btn primary" type="button" id="iisGo" disabled>Get prices</button>
+      </div>
+      <div id="iisResult" aria-live="polite"></div>
+    </section>
+
+    <h3 class="section-title ii-popular">Popular routes</h3>
     <div class="ii-origins" id="iiOrigins" role="tablist" aria-label="Pick-up from"></div>
     <div class="ii-table-wrap">
       <table class="ii-table">
@@ -238,10 +262,18 @@
     </div>
     <div class="modal-body">
       <div class="ii-price"><span id="iiVehicle"></span><b id="iiPrice"></b><small>VAT inclusive · incl. RORO, tolls &amp; port fees</small></div>
+      <div id="iiAddrFields">
       <label class="ii-f"><span>Pick-up address in <b id="iiFromName"></b></span>
         <div class="autocomplete"><input type="text" class="input" id="iiPickup" placeholder="Street, barangay, city" autocomplete="off"><div class="suggestions" id="iiPickupSuggest"></div></div></label>
       <label class="ii-f"><span>Delivery address in <b id="iiToName"></b></span>
         <div class="autocomplete"><input type="text" class="input" id="iiDropoff" placeholder="Street, barangay, city" autocomplete="off"><div class="suggestions" id="iiDropoffSuggest"></div></div></label>
+      </div>
+      <div class="ii-addr-fixed" id="iiAddrFixed" hidden>
+        <div><span>Pick-up</span><b id="iiFixedPickup"></b></div>
+        <div><span>Drop-off</span><b id="iiFixedDropoff"></b></div>
+        <button class="link-btn" type="button" id="iiChangeAddr">Change addresses</button>
+      </div>
+      <p class="ii-estimate-note" id="iiEstimateNote" hidden>Estimated price for this route. We confirm the final price with the truck and ferry schedule before your booking is approved.</p>
       <div class="ii-grid">
         <label class="ii-f"><span>Pick-up date &amp; time</span><input type="datetime-local" class="input" id="iiWhen"></label>
         <label class="ii-f"><span>Payment</span><select class="input" id="iiPay"><option value="cash">Cash / GCash</option><option value="billed">Bill my company</option></select></label>
