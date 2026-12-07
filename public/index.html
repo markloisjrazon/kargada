@@ -34,6 +34,7 @@
     <button class="logout" id="logoutBtn">Log out</button>
   </div>
 </header>
+<div class="coupon-bar" id="couponBar" hidden></div>
 
 <!-- ======================================================= BOOKING VIEW -->
 <main id="view-book" class="view active">
@@ -154,6 +155,16 @@
           <button class="seg" data-pay="billed">Billed account</button>
         </div>
 
+        <h3 class="section-title">Promo coupon</h3>
+        <div class="coupon-box" data-coupon-box="book">
+          <div class="coupon-row">
+            <input type="text" class="input coupon-input" id="couponInput" placeholder="Enter coupon, e.g. KRG-7HQ2-M9XA" maxlength="20" autocomplete="off" spellcheck="false">
+            <button class="btn secondary" type="button" id="couponApply">Apply</button>
+          </div>
+          <p class="coupon-msg" id="couponMsg"></p>
+          <button class="link-btn coupon-get" type="button" data-open-share>No coupon yet? Share KARGADA and get 2% off →</button>
+        </div>
+
         <h3 class="section-title">Price breakdown</h3>
         <div class="card breakdown" id="breakdown"></div>
       </div>
@@ -270,7 +281,21 @@
       </picture>
       <span class="promo-photo-tag">Interisland trucking · RoRo nationwide</span>
     </div>
-    <div class="promo-copy">
+    <div class="promo-copy" id="promoLive" hidden>
+      <span class="promo-kicker">PROMO NOW ON</span>
+      <h2>Share KARGADA, get <span class="promo-pct">2% off</span></h2>
+      <ol class="promo-steps">
+        <li><b>Share your KARGADA link</b> on Facebook, Messenger, X, Instagram, WhatsApp, Viber or WeChat.</li>
+        <li><b>When a friend opens your link,</b> your share is confirmed and you instantly get a <b>coupon code</b>.</li>
+        <li><b>Use it within 12 hours</b> on a new booking (city or interisland) or an active order — <b>2% off your invoice</b>.</li>
+      </ol>
+      <div class="promo-actions">
+        <button class="btn primary" type="button" data-open-share>Share now &amp; get my coupon</button>
+        <button class="btn secondary" type="button" data-close>Maybe later</button>
+      </div>
+      <p class="promo-fine">One coupon per account · valid 12 hours from the time it's given · single use · not convertible to cash. The share is confirmed only when someone else opens your link; link previews and your own clicks don't count.</p>
+    </div>
+    <div class="promo-copy" id="promoTeaser">
       <span class="promo-kicker">ABANGAN!</span>
       <h2 id="promoTitle">New KARGADA Promo</h2>
       <div class="promo-date"><span>Posted on</span><b>December 08, 2026</b></div>
@@ -286,6 +311,17 @@
       </div>
       <p class="promo-fine">Promo validity, terms and participating vehicles will be posted on December 08, 2026.</p>
     </div>
+  </div>
+</div>
+
+<!-- ===================================================== SHARE & EARN -->
+<div class="modal-backdrop" id="shareSheet">
+  <div class="modal share-modal" role="dialog" aria-modal="true" aria-labelledby="shareTitle">
+    <div class="modal-head">
+      <div><div class="eyebrow">Promo · 2% off</div><h3 id="shareTitle">Share KARGADA, get a coupon</h3></div>
+      <button class="close" data-close aria-label="Close">✕</button>
+    </div>
+    <div class="modal-body" id="shareBody"></div>
   </div>
 </div>
 
@@ -320,6 +356,13 @@
         <label class="ii-f"><span>Payment</span><select class="input" id="iiPay"><option value="cash">Cash / GCash</option><option value="billed">Bill my company</option></select></label>
         <label class="ii-f"><span>Your name</span><input type="text" class="input" id="iiName" maxlength="120"></label>
         <label class="ii-f"><span>Mobile</span><input type="tel" class="input" id="iiPhone" placeholder="9171234567" maxlength="13"></label>
+      </div>
+      <div class="ii-f coupon-box"><span>Promo coupon (optional)</span>
+        <div class="coupon-row">
+          <input type="text" class="input coupon-input" id="iiCoupon" placeholder="e.g. KRG-7HQ2-M9XA" maxlength="20" autocomplete="off" spellcheck="false">
+          <button class="btn secondary" type="button" id="iiCouponApply">Apply</button>
+        </div>
+        <p class="coupon-msg" id="iiCouponMsg"></p>
       </div>
       <label class="ii-f"><span>What are you shipping? (optional)</span><input type="text" class="input" id="iiNotes" maxlength="500" placeholder="e.g. 40 boxes of dry goods, about 2 tons"></label>
       <div class="consent" id="iiConsent">

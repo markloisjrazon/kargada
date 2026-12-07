@@ -14,6 +14,7 @@ const phPlaces = require('./lib/phplaces');
 const interisland = require('./lib/interisland');
 const legal = require('./lib/legal');
 const notify = require('./lib/notify');
+const promo = require('./lib/promo');
 const store = require('./lib/store');
 const { renderInvoice, renderQuotation } = require('./lib/invoice');
 const transportify = require('./lib/transportify');
@@ -647,7 +648,8 @@ function apiAdminSetVat(res, id, body, user) {
     breakdown: { ...q.breakdown, baseFare: r2(q.breakdown.baseFare * factor), distanceFare: r2(q.breakdown.distanceFare * factor),
       stopFee: r2(q.breakdown.stopFee * factor), servicesTotal: r2(q.breakdown.servicesTotal * factor),
       subtotal: total, total, vatableSales, vat: type === 'vatable' ? r2(total - vatableSales) : 0 } };
-  store.updateBooking(id, { quote, vatType: type, vatReference: type === 'vatable' ? '' : reference,
+  const finalQuote = quote.discount ? promo.applyDiscount(quote, quote.discount.pct, quote.discount.code, type) : quote;
+  store.updateBooking(id, { quote: finalQuote, vatType: type, vatReference: type === 'vatable' ? '' : reference,
     vatSetBy: user.email, vatSetAt: new Date().toISOString() });
   console.log('[vat]', id, from, '->', type, 'by', user.email);
   sendJson(res, 200, withCustomer(store.getBooking(id)));
@@ -659,7 +661,10 @@ function apiAdminSetPrice(res, id, body, user) {
   if (booking.status === 'CANCELLED' || booking.status === 'COMPLETED') {
     return sendJson(res, 409, { error: 'Prices can only be changed before the order is completed.' });
   }
-  const p = pricingOf(booking);
+  // A coupon order: edit the price before the discount, then take the coupon % off again.
+  const disc = booking.quote.discount;
+  const base = disc ? { ...booking, quote: { ...booking.quote, lines: booking.quote.lines.filter((l) => l.code !== 'DISCOUNT') } } : booking;
+  const p = pricingOf(base);
   let transport;
   if (body.mode === 'markup') {
     const m = Number(body.markupPct);
@@ -669,11 +674,13 @@ function apiAdminSetPrice(res, id, body, user) {
   } else {
     const t = Number(body.total);
     if (!(t > 0 && t < 10000000)) return sendJson(res, 400, { error: 'Enter a valid total price.' });
-    transport = r2(t - p.others);
+    const gross = disc ? r2(t / (1 - disc.pct / 100)) : t;   // the total entered is what the customer pays
+    transport = r2(gross - p.others);
     if (!(transport > 0)) return sendJson(res, 400, { error: 'The total must be more than the extras (' + p.others + ').' });
   }
   const before = booking.quote.total;
-  const quote = repriceQuote(booking.quote, p, transport);
+  const repriced = repriceQuote(base.quote, p, transport);
+  const quote = disc ? promo.applyDiscount(repriced, disc.pct, disc.code, booking.vatType) : repriced;
   const entry = { at: new Date().toISOString(), by: user.email, from: before, to: quote.total,
     mode: body.mode === 'markup' ? 'markup' : 'total', reason: String(body.reason || '').trim().slice(0, 200) };
   const pricing = { ...(booking.pricing || {}), originalTotal: (booking.pricing && booking.pricing.originalTotal) || before,
@@ -979,7 +986,10 @@ async function apiCreateBooking(req, res, body, user) {
   if (distanceKm > 3000) return sendJson(res, 400, { error: 'That route is too long for land delivery — try Interisland.' });
   const pickupAt = body.pickupAt && !Number.isNaN(new Date(body.pickupAt).getTime()) ? new Date(body.pickupAt).toISOString() : new Date().toISOString();
 
-  const quote = await quoteFor({ ...body, pickup, destinations, points: [pickup, ...destinations], distanceKm, pickupAt, stops: destinations.length });
+  const coupon = await couponFromBody(body, user);
+  if (coupon && coupon.error) return sendJson(res, 400, { error: coupon.error });
+  let quote = await quoteFor({ ...body, pickup, destinations, points: [pickup, ...destinations], distanceKm, pickupAt, stops: destinations.length });
+  if (coupon && quote && !quote.error) quote = promo.applyDiscount(quote, coupon.pct, coupon.code, 'vatable');
   const quotationId = body.quotationId && store.getQuotation(body.quotationId) ? body.quotationId : null;
 
   const booking = store.createBooking({
@@ -1006,6 +1016,7 @@ async function apiCreateBooking(req, res, body, user) {
   });
 
   takeConsent(req, body, user, 'booking', ['privacy', 'carriage'], booking.id);
+  if (coupon) promo.redeem(coupon.code, booking.id);
   notify.newOrder(booking);
 
   // Remember the mobile number on accounts that don't have one yet (e.g. Google sign-ups).
@@ -1016,6 +1027,33 @@ async function apiCreateBooking(req, res, body, user) {
 }
 
 // ---------------------------------------------------------- interisland --
+// ------------------------------------------------------------------ promo --
+
+/** A coupon code sent with a booking: null (none), { error } or { code, pct }. */
+async function couponFromBody(body, user) {
+  const code = String((body && body.coupon) || '').trim();
+  if (!code) return null;
+  const r = promo.check(user, code);
+  return r.ok ? { code: r.coupon.code, pct: r.pct } : { error: r.error };
+}
+
+/** Use a coupon on an active order from the Orders page (once, before completion). */
+function apiApplyCoupon(res, id, body, user) {
+  const booking = store.getBooking(id);
+  if (!booking || (booking.userId !== user.id)) return sendJson(res, 404, { error: 'Order not found' });
+  if (!['SEARCHING', 'CONFIRMED'].includes(booking.status)) {
+    return sendJson(res, 409, { error: 'Coupons can only be used on orders that are not yet completed or cancelled.' });
+  }
+  if (booking.quote.discount) return sendJson(res, 409, { error: 'This order already has a coupon.' });
+  const r = promo.check(user, body.code);
+  if (!r.ok) return sendJson(res, 400, { error: r.error });
+  const quote = promo.applyDiscount(booking.quote, r.pct, r.coupon.code, booking.vatType);
+  store.updateBooking(id, { quote });
+  promo.redeem(r.coupon.code, id);
+  console.log('[promo] coupon', r.coupon.code, 'used on', id);
+  sendJson(res, 200, forCustomer(store.getBooking(id), user));
+}
+
 /** Prices for every truck between any two places (anywhere-in-PH search). */
 function apiInterislandSearch(res, body) {
   const pickup = cleanPlace(body.pickup), dropoff = cleanPlace(body.dropoff);
@@ -1083,6 +1121,9 @@ async function apiCreateInterisland(req, res, body, user) {
     interisland: { from: q.from, to: q.to, transit: q.transit || '1–5 days',
       ...(q.legs ? { ferries: q.legs.map((l) => `${l.from} → ${l.to}`) } : {}) }
   };
+  const coupon = await couponFromBody(body, user);
+  if (coupon && coupon.error) return sendJson(res, 400, { error: coupon.error });
+  const finalQuote = coupon ? promo.applyDiscount(quote, coupon.pct, coupon.code, 'vatable') : quote;
   const booking = store.createBooking({
     userId: user.id,
     pickup,
@@ -1101,11 +1142,12 @@ async function apiCreateInterisland(req, res, body, user) {
     assignedDriver: null,
     paymentMethod: body.paymentMethod === 'billed' ? 'billed' : 'cash',
     notes: String(body.notes || '').slice(0, 500),
-    quote,
+    quote: finalQuote,
     interisland: { from: q.from, to: q.to, cost: q.cost, markupPct: q.markupPct, estimate: Boolean(q.estimate),
       ...(q.legs ? { legs: q.legs, road: q.road, roadKm: q.roadKm } : {}) }
   });
   takeConsent(req, body, user, 'interisland', ['privacy', 'carriage'], booking.id);
+  if (coupon) promo.redeem(coupon.code, booking.id);
   notify.newOrder(booking);
   sendJson(res, 201, forCustomer(booking, user));
 }
@@ -1298,6 +1340,7 @@ const server = http.createServer(async (req, res) => {
       const isAdmin = user.role === 'admin';
 
       if (req.method === 'GET' && pathname === '/api/config') return apiConfig(res);
+      if (req.method === 'GET' && pathname === '/api/promo') return sendJson(res, 200, promo.status(user));
       if (req.method === 'GET' && pathname === '/api/interisland') return sendJson(res, 200, interisland.priceList());
       if (req.method === 'GET' && pathname === '/api/reverse') {
         if (rateLimited(req, res, 'geo')) return;
@@ -1386,6 +1429,16 @@ const server = http.createServer(async (req, res) => {
         if (postMsgMatch && rateLimited(req, res, 'message')) return;
         if (postMsgMatch) return apiPostMessage(res, postMsgMatch[1], body, user);
         if (pathname === '/api/recommend') return apiRecommend(res, body);
+        if (pathname === '/api/promo/share') {
+          try { return sendJson(res, 200, promo.createShare(user, String(body.channel || ''), clientIp(req), req.headers['user-agent'])); }
+          catch (err) { return sendJson(res, 400, { error: err.message }); }
+        }
+        if (pathname === '/api/promo/check') {
+          const r = promo.check(user, body.code);
+          return r.ok ? sendJson(res, 200, { ok: true, pct: r.pct, coupon: r.coupon }) : sendJson(res, 400, { error: r.error });
+        }
+        const couponMatch = pathname.match(/^\/api\/bookings\/([A-Za-z0-9-]+)\/coupon$/);
+        if (couponMatch) return apiApplyCoupon(res, couponMatch[1], body, user);
         if (!isAdmin && (pathname === '/api/interisland/bookings' || pathname === '/api/bookings') && rateLimited(req, res, 'booking')) return;
         if (pathname === '/api/bookings') return await apiCreateBooking(req, res, body, user);
         if (pathname === '/api/interisland/bookings') return await apiCreateInterisland(req, res, body, user);
@@ -1491,6 +1544,14 @@ const server = http.createServer(async (req, res) => {
     const LEGAL_PAGES = { '/privacy': legal.privacy, '/terms': legal.terms,
       '/terms-of-carriage': legal.carriage, '/bir-registration': legal.birRegistration };
     if (req.method === 'GET' && LEGAL_PAGES[pathname]) return sendText(res, 200, LEGAL_PAGES[pathname](), 'text/html; charset=utf-8');
+
+    // Promo share link: count real visits (not previews or the sharer), then open the app.
+    const shareMatch = req.method === 'GET' && pathname.match(/^\/s\/([A-Za-z0-9_-]{6,16})$/);
+    if (shareMatch) {
+      promo.recordVisit(shareMatch[1], { ip: clientIp(req), ua: req.headers['user-agent'], visitorUserId: user && user.id });
+      res.setHeader('Cache-Control', 'no-store');
+      return sendText(res, 200, promo.landingHtml(), 'text/html; charset=utf-8');
+    }
 
     if (pathname === '/login' || pathname === '/signup') {
       if (user) return redirect(res, user.role === 'admin' ? '/admin' : '/');

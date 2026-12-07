@@ -510,11 +510,12 @@
   }
 
   function updateFooter() {
-    $('#priceAmount').textContent = state.quote ? peso(state.quote.total) : '₱0.00';
+    $('#priceAmount').textContent = state.quote ? peso(couponTotal(state.quote.total)) : '₱0.00';
     let meta;
     if (!state.distanceKm) meta = 'Set a route to see the price';
     else if (!state.vehicleId) meta = state.distanceKm.toFixed(1) + ' km · choose a vehicle';
-    else meta = (state.quote ? state.quote.distanceKm : state.distanceKm).toFixed(1) + ' km · VAT inclusive';
+    else meta = (state.quote ? state.quote.distanceKm : state.distanceKm).toFixed(1) + ' km · VAT inclusive' +
+      (state.coupon && state.quote ? ' · ' + state.coupon.pct + '% coupon applied' : '');
     $('#priceKm').textContent = meta;
     refreshSteps();
   }
@@ -784,8 +785,11 @@
     const rows = q.lines.map((l) => row(l.label, l.amount));
     q.services.filter((s) => s.price === 0).forEach((s) =>
       rows.push(`<div class="kv"><span>${esc(s.name)}</span><span class="free">Free</span></div>`));
-    rows.push(`<div class="kv total"><span>Total</span><span>${peso(b.total)}</span></div>`);
-    rows.push(`<p class="vat">Includes VAT 12% ${peso(b.vat)} · VATable sales ${peso(b.vatableSales)}</p>`);
+    const total = couponTotal(b.total);
+    if (state.coupon) rows.push(`<div class="kv discount"><span>Promo coupon ${esc(state.coupon.code)} — ${state.coupon.pct}% off</span><span>−${peso(r2(b.total - total))}</span></div>`);
+    const vatable = r2(total / 1.12);
+    rows.push(`<div class="kv total"><span>Total</span><span>${peso(total)}</span></div>`);
+    rows.push(`<p class="vat">Includes VAT 12% ${peso(r2(total - vatable))} · VATable sales ${peso(vatable)}</p>`);
     el.innerHTML = rows.join('');
   }
 
@@ -852,6 +856,7 @@
           paymentMethod: state.paymentMethod,
           notes: $('#notes').value.trim(),
           consent: consentOf($('#quoteConsent')),
+          coupon: state.coupon ? state.coupon.code : '',
           contact: {
             name, phone,
             company: $('#senderCompany').value.trim(),
@@ -869,6 +874,7 @@
       // Show the live "finding a driver" card over the map and keep the route.
       booking._geometry = state.geometry;
       state.maxStep = 1; state.bookedSig = null;
+      if (state.coupon) { state.coupon = null; $('#couponInput').value = ''; setCouponMsg('#couponMsg', ''); loadPromo(); }
       goToStep(1);
       showLiveOrder(booking);
       toast('Order placed — finding a driver near you…');
@@ -1250,6 +1256,11 @@
             <span class="badge s-${esc(b.status.toLowerCase())}">${esc(STATUS_LABEL[b.status] || b.status)}</span>
             <span class="order-total">${peso(b.quote.total)}</span>
           </div>
+          ${b.quote.discount ? `<div class="order-coupon used">🎟 Coupon <b>${esc(b.quote.discount.code)}</b> — ${b.quote.discount.pct}% off (−${peso(b.quote.discount.amount)}) is on your invoice</div>`
+            : (b.status === 'SEARCHING' || b.status === 'CONFIRMED') ? `<form class="order-coupon" data-coupon-order="${esc(b.id)}">
+              <span>Have a promo coupon?</span>
+              <input class="input coupon-input" name="code" placeholder="KRG-XXXX-XXXX" maxlength="20" autocomplete="off" spellcheck="false">
+              <button class="btn secondary sm" type="submit">Apply to this order</button></form>` : ''}
           <div class="order-route">
             <div class="sum-stop"><span class="stop-dot pickup"></span><span>${esc(b.pickup.label)}</span></div>
             ${b.destinations.map((d) => `<div class="sum-stop"><span class="stop-dot drop"></span><span>${esc(d.label)}</span></div>`).join('')}
@@ -1277,6 +1288,16 @@
         }));
       $$('[data-cancel]', list).forEach((btn) =>
         btn.addEventListener('click', () => askCancel(btn.dataset.cancel)));
+      $$('[data-coupon-order]', list).forEach((f) => f.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const code = f.elements.code.value.trim();
+        if (!code) return toast('Enter your coupon code.', true);
+        try {
+          await api('/api/bookings/' + encodeURIComponent(f.dataset.couponOrder) + '/coupon', { method: 'POST', body: JSON.stringify({ code }) });
+          toast('Coupon applied — 2% off is now on your invoice.');
+          loadOrders(); loadPromo();
+        } catch (err) { toast(err.message, true); }
+      }));
     } catch (err) {
       list.innerHTML = '<div class="empty">Could not load orders right now.</div>';
     }
@@ -1377,6 +1398,7 @@
     $('#iiRoute').textContent = r.from + ' → ' + r.to;
     $('#iiVehicle').textContent = x.vehicle.name;
     $('#iiPrice').textContent = peso(x.price);
+    ii.basePrice = x.price;
     $('#iiFixedPickup').textContent = ii.pickup.label;
     $('#iiFixedDropoff').textContent = ii.dropoff.label;
     $('#iiEstimateNote').hidden = r.source !== 'estimate';
@@ -1387,6 +1409,7 @@
 
   function prepInterislandForm() {
     $('#iiNotes').value = '';
+    ii.coupon = null; $('#iiCoupon').value = ''; setCouponMsg('#iiCouponMsg', '');
     const min = new Date(Date.now() + 49 * 3600 * 1000); min.setMinutes(0, 0, 0);
     const local = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
     $('#iiWhen').min = local(min); $('#iiWhen').value = local(min);
@@ -1405,9 +1428,11 @@
     $('#iiRoute').textContent = ii.from + ' → ' + to;
     $('#iiVehicle').textContent = v.name;
     $('#iiPrice').textContent = peso(row.prices[vi]);
+    ii.basePrice = row.prices[vi];
     $('#iiFromName').textContent = ii.from;
     $('#iiToName').textContent = to;
     $('#iiPickup').value = ''; $('#iiDropoff').value = ''; $('#iiNotes').value = '';
+    ii.coupon = null; $('#iiCoupon').value = ''; setCouponMsg('#iiCouponMsg', '');
     const min = new Date(Date.now() + 49 * 3600 * 1000); min.setMinutes(0, 0, 0);
     const local = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
     $('#iiWhen').min = local(min); $('#iiWhen').value = local(min);
@@ -1434,10 +1459,12 @@
         pickupAt: new Date($('#iiWhen').value).toISOString(), paymentMethod: $('#iiPay').value,
         notes: $('#iiNotes').value.trim(),
         consent: consentOf($('#iiConsent')),
+        coupon: ii.coupon ? ii.coupon.code : '',
         contact: { name: $('#iiName').value.trim(), phone, email: (state.user && state.user.email) || '' }
       }) });
       closeModal($('#iiSheet'));
       toast('Interisland booking ' + b.id + ' requested — we\'ll confirm the truck and ferry schedule.');
+      if (ii.coupon) { ii.coupon = null; loadPromo(); }
       showView('orders');
     } catch (e) { toast(e.message, true); }
     finally { btn.disabled = false; }
@@ -1479,6 +1506,213 @@
     el.classList.remove('open');
     if (el.id === 'trackSheet') stopTracking();
     if (el.id === 'promoSheet') promo.dismiss();
+    if (el.id === 'shareSheet') clearInterval(earn.poll);
+  }
+
+  // ---------------------------------------------- share & earn coupons --
+  const r2 = (n) => Math.round(n * 100) / 100;
+  const couponTotal = (t) => (state.coupon ? r2(t - r2(t * state.coupon.pct / 100)) : t);
+  const SHARE_APPS = [
+    { id: 'facebook', name: 'Facebook' }, { id: 'messenger', name: 'Messenger' }, { id: 'x', name: 'X' },
+    { id: 'instagram', name: 'Instagram' }, { id: 'whatsapp', name: 'WhatsApp' }, { id: 'viber', name: 'Viber' },
+    { id: 'wechat', name: 'WeChat' }, { id: 'other', name: 'More apps' }
+  ];
+  const SHARE_TEXT = 'Book trucks and interisland RoRo delivery anywhere in the Philippines with KARGADA — fixed prices, VAT inclusive, official BIR invoice.';
+  const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+  const earn = { status: null, links: {}, poll: null, tick: null };
+
+  function setCouponMsg(sel, text, ok) {
+    const el = $(sel); if (!el) return;
+    el.textContent = text; el.className = 'coupon-msg' + (text ? (ok ? ' ok' : ' bad') : '');
+  }
+
+  const left = (iso) => {
+    const ms = Date.parse(iso) - Date.now();
+    if (ms <= 0) return 'expired';
+    const h = Math.floor(ms / 3600e3), m = Math.floor((ms % 3600e3) / 60e3);
+    return (h ? h + 'h ' : '') + m + 'm';
+  };
+
+  async function loadPromo() {
+    try { earn.status = await api('/api/promo'); } catch (e) { return; }
+    renderCouponBar();
+    renderPromoState();
+    if ($('#shareSheet').classList.contains('open')) renderShare();
+  }
+
+  function renderCouponBar() {
+    const c = earn.status && earn.status.coupon;
+    const bar = $('#couponBar');
+    const live = c && c.status === 'active' && Date.parse(c.expiresAt) > Date.now();
+    bar.hidden = !live;
+    if (!live) return;
+    bar.innerHTML = `<span class="cb-ticket">🎟</span>
+      <span>Your <b>${c.pct}% off</b> coupon <b class="cb-code">${esc(c.code)}</b> — use it within <b>${left(c.expiresAt)}</b> (expires ${new Date(c.expiresAt).toLocaleString('en-PH', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })})</span>
+      <button class="btn secondary sm" type="button" data-copy-coupon>Copy</button>
+      <button class="btn primary sm" type="button" data-use-coupon>Use on a booking</button>`;
+  }
+
+  function renderPromoState() {
+    const st = earn.status;
+    if (!st) return;
+    $('#promoLive').hidden = !st.active;
+    $('#promoTeaser').hidden = st.active;
+    $$('.promo-pct').forEach((el) => { el.textContent = st.pct + '% off'; });
+    $$('[data-open-promo]').forEach((b) => {
+      b.innerHTML = st.active
+        ? `<span class="promo-strip-tag">PROMO</span><span><b>Share KARGADA and get ${st.pct}% off your booking</b> — tap to get your coupon</span><span class="promo-strip-go" aria-hidden="true">›</span>`
+        : `<span class="promo-strip-tag">ABANGAN</span><span><b>New promo will be posted on December 08, 2026</b> — tap to see the details</span><span class="promo-strip-go" aria-hidden="true">›</span>`;
+    });
+  }
+
+  async function openShare() {
+    closeModal($('#promoSheet'));
+    openModal($('#shareSheet'));
+    await loadPromo();
+    renderShare();
+    const st = earn.status;
+    if (st && st.active && !st.coupon) {
+      // Get every personal link up front so each button opens instantly (no popup blocking).
+      await Promise.all(SHARE_APPS.map(async (a) => {
+        if (earn.links[a.id]) return;
+        try { earn.links[a.id] = (await api('/api/promo/share', { method: 'POST', body: JSON.stringify({ channel: a.id }) })).url; } catch (e) { /* shown below */ }
+      }));
+      renderShare();
+      clearInterval(earn.poll);
+      earn.poll = setInterval(async () => {
+        if (!$('#shareSheet').classList.contains('open')) { clearInterval(earn.poll); return; }
+        const had = earn.status && earn.status.coupon;
+        await loadPromo();
+        if (!had && earn.status.coupon) toast('Share confirmed! Your coupon is ready.');
+      }, 5000);
+    }
+  }
+
+  function renderShare() {
+    const st = earn.status;
+    const body = $('#shareBody');
+    if (!st) { body.innerHTML = '<p class="muted">Loading…</p>'; return; }
+    if (!st.active) {
+      body.innerHTML = `<p>The share-and-earn promo starts on <b>${new Date(st.startsAt).toLocaleDateString('en-PH', { month: 'long', day: '2-digit', year: 'numeric' })}</b>. Come back then to get your ${st.pct}% coupon.</p>`;
+      return;
+    }
+    const c = st.coupon;
+    if (c) {
+      const msg = c.status === 'active' ? `Use it within <b>${left(c.expiresAt)}</b> on a new booking or an active order.`
+        : c.status === 'redeemed' ? `You used it on order <b>${esc(c.bookingId)}</b>. Thanks for sharing KARGADA!`
+        : 'This coupon expired — coupons must be used within ' + st.hours + ' hours.';
+      body.innerHTML = `<div class="coupon-card ${esc(c.status)}">
+          <span>${c.status === 'active' ? 'Your coupon' : c.status === 'redeemed' ? 'Coupon used' : 'Coupon expired'}</span>
+          <b>${esc(c.code)}</b><small>${c.pct}% off · ${msg}</small></div>
+        ${c.status === 'active' ? '<div class="share-actions"><button class="btn secondary" type="button" data-copy-coupon>Copy code</button><button class="btn primary" type="button" data-use-coupon>Use on a booking</button></div>' : ''}
+        <p class="muted small">One coupon per account for this promo.</p>`;
+      return;
+    }
+    const verifiedNone = !(st.shares || []).some((x) => x.verified);
+    body.innerHTML = `
+      <ol class="share-steps"><li>Pick an app and share your personal KARGADA link.</li>
+        <li>When <b>a friend opens your link</b>, your coupon appears here automatically.</li>
+        <li>Use it within <b>${st.hours} hours</b> for <b>${st.pct}% off</b> your invoice.</li></ol>
+      <div class="share-grid">${SHARE_APPS.map((a) => `
+        <button type="button" class="share-btn sb-${a.id}" data-share-app="${a.id}" ${earn.links[a.id] ? '' : 'disabled'}>
+          <span class="sb-dot" aria-hidden="true">${esc(a.name[0])}</span>${esc(a.name)}</button>`).join('')}</div>
+      <label class="share-link"><span>Or copy your link</span>
+        <span class="coupon-row"><input class="input" readonly value="${esc(earn.links.other || earn.links.facebook || '')}" id="shareLinkInput">
+        <button class="btn secondary" type="button" data-copy-link>Copy</button></span></label>
+      <p class="share-wait">${verifiedNone ? '<span class="dot-pulse"></span> Waiting for a friend to open your link…' : ''}</p>
+      <p class="muted small">Only visits from other people count — link previews and your own clicks don't. One coupon per account.</p>`;
+  }
+
+  async function copyText(text, done) {
+    try { await navigator.clipboard.writeText(text); toast(done); }
+    catch (e) { const i = $('#shareLinkInput'); if (i) { i.select(); } toast('Select the link and copy it.', true); }
+  }
+
+  function doShare(id) {
+    const url = earn.links[id];
+    if (!url) return;
+    const t = encodeURIComponent(SHARE_TEXT), u = encodeURIComponent(url), tu = encodeURIComponent(SHARE_TEXT + ' ' + url);
+    const open = (href) => window.open(href, '_blank', 'noopener,width=640,height=640');
+    switch (id) {
+      case 'facebook': return open('https://www.facebook.com/sharer/sharer.php?u=' + u);
+      case 'x': return open('https://twitter.com/intent/tweet?text=' + t + '&url=' + u);
+      case 'whatsapp': return open('https://wa.me/?text=' + tu);
+      case 'viber': location.href = 'viber://forward?text=' + tu; return copyText(url, 'Link copied too — paste it in Viber if it didn\'t open.');
+      case 'messenger':
+        if (isMobile) { location.href = 'fb-messenger://share/?link=' + u; return; }
+        copyText(url, 'Link copied — paste it in a Messenger chat.'); return open('https://www.messenger.com/');
+      case 'instagram':
+        copyText(url, 'Link copied — paste it in your Instagram story (link sticker), bio or a DM.');
+        return isMobile ? (location.href = 'instagram://app') : open('https://www.instagram.com/');
+      case 'wechat':
+        copyText(url, 'Link copied — paste it in a WeChat chat or Moments.');
+        if (isMobile) location.href = 'weixin://';
+        return;
+      default:
+        if (navigator.share) return navigator.share({ title: 'KARGADA', text: SHARE_TEXT, url }).catch(() => {});
+        return copyText(url, 'Link copied — paste it anywhere to share.');
+    }
+  }
+
+  async function applyBookCoupon() {
+    const code = $('#couponInput').value.trim();
+    if (!code) { state.coupon = null; setCouponMsg('#couponMsg', ''); updateFooter(); if (state.step === 3) renderBreakdown(); return; }
+    try {
+      const r = await api('/api/promo/check', { method: 'POST', body: JSON.stringify({ code }) });
+      state.coupon = { code: r.coupon.code, pct: r.pct };
+      $('#couponInput').value = r.coupon.code;
+      setCouponMsg('#couponMsg', `✓ ${r.pct}% off applied. Expires in ${left(r.coupon.expiresAt)}.`, true);
+    } catch (e) {
+      state.coupon = null;
+      setCouponMsg('#couponMsg', e.message, false);
+    }
+    updateFooter();
+    if (state.step === 3) renderBreakdown();
+  }
+
+  async function applyIiCoupon() {
+    const code = $('#iiCoupon').value.trim();
+    const show = () => {
+      const base = ii.basePrice || 0;
+      $('#iiPrice').innerHTML = ii.coupon
+        ? `${peso(r2(base - r2(base * ii.coupon.pct / 100)))} <s class="ii-was">${peso(base)}</s>` : peso(base);
+    };
+    if (!code) { ii.coupon = null; setCouponMsg('#iiCouponMsg', ''); show(); return; }
+    try {
+      const r = await api('/api/promo/check', { method: 'POST', body: JSON.stringify({ code }) });
+      ii.coupon = { code: r.coupon.code, pct: r.pct };
+      $('#iiCoupon').value = r.coupon.code;
+      setCouponMsg('#iiCouponMsg', `✓ ${r.pct}% off applied to this booking.`, true);
+    } catch (e) { ii.coupon = null; setCouponMsg('#iiCouponMsg', e.message, false); }
+    show();
+  }
+
+  function wireEarn() {
+    document.addEventListener('click', (e) => {
+      if (e.target.closest('[data-open-share]')) { e.preventDefault(); openShare(); return; }
+      const sa = e.target.closest('[data-share-app]'); if (sa) { doShare(sa.dataset.shareApp); return; }
+      if (e.target.closest('[data-copy-link]')) { copyText($('#shareLinkInput').value, 'Link copied.'); return; }
+      const c = earn.status && earn.status.coupon;
+      if (e.target.closest('[data-copy-coupon]') && c) { copyText(c.code, 'Coupon code copied.'); return; }
+      if (e.target.closest('[data-use-coupon]') && c) {
+        closeModal($('#shareSheet'));
+        $('#couponInput').value = c.code; $('#iiCoupon').value = c.code;
+        if ($('#iiSheet').classList.contains('open')) { applyIiCoupon(); return; }
+        showView('book'); applyBookCoupon();
+        toast(state.step === 3 ? 'Coupon applied.' : 'Coupon added — it comes off your total when you book.');
+      }
+    });
+    $('#couponApply').addEventListener('click', applyBookCoupon);
+    $('#couponInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); applyBookCoupon(); } });
+    $('#couponInput').addEventListener('input', () => {
+      if (state.coupon && $('#couponInput').value.trim().toUpperCase() !== state.coupon.code) {
+        state.coupon = null; setCouponMsg('#couponMsg', ''); updateFooter(); if (state.step === 3) renderBreakdown();
+      }
+    });
+    $('#iiCouponApply').addEventListener('click', applyIiCoupon);
+    $('#iiCoupon').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); applyIiCoupon(); } });
+    clearInterval(earn.tick);
+    earn.tick = setInterval(renderCouponBar, 30000);   // keep the countdown fresh
   }
 
   // ----------------------------------------------------- promo poster --
@@ -1486,12 +1720,16 @@
   // closed (✕, "Got it", backdrop or Esc); the banner strip reopens it.
   const promo = {
     key: 'kargada.promo.2026-12-08',
-    until: Date.parse('2026-12-09T00:00:00+08:00'),   // stop the teaser after Dec 8 (PH time)
+
     today: () => new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10),
     dismiss() { try { localStorage.setItem(this.key, this.today()); } catch (e) { /* storage off */ } },
     seenToday() { try { return localStorage.getItem(this.key) === this.today(); } catch (e) { return false; } },
     open() { openModal($('#promoSheet')); setTimeout(() => $('#promoSheet .promo-close').focus(), 50); },
-    maybeShow() { if (Date.now() < this.until && !this.seenToday()) setTimeout(() => this.open(), 1200); }
+    maybeShow() {
+      const st = earn.status;
+      const relevant = st && (st.active || Date.now() < Date.parse(st.startsAt));
+      if (relevant && !this.seenToday() && !(st.coupon && st.coupon.status === 'redeemed')) setTimeout(() => this.open(), 1200);
+    }
   };
 
   function wireModals() {
@@ -1727,7 +1965,8 @@
 
     // Bring back the live card for any order still searching or in progress.
     resumeLiveOrder();
-    promo.maybeShow();
+    wireEarn();
+    loadPromo().then(() => promo.maybeShow());
   }
 
   document.addEventListener('DOMContentLoaded', boot);

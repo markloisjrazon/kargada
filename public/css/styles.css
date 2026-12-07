@@ -1238,3 +1238,61 @@ b.thin { color: #b26a00; } b.pos { color: var(--ok); }
   .ii-banner-photo { background: linear-gradient(180deg, rgba(23, 52, 186, .92), rgba(47, 91, 234, .82)), url('/img/interisland-roro-sm.webp') center / cover no-repeat; }
   .ii-banner-photo > div { max-width: none; }
 }
+
+/* --------------------------------------------- coupons & share-to-earn */
+.coupon-box { margin-bottom: 4px; }
+.coupon-row { display: flex; gap: 8px; align-items: center; }
+.coupon-row .input { flex: 1; margin: 0; }
+.coupon-input { text-transform: uppercase; letter-spacing: .6px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.coupon-input::placeholder { text-transform: none; letter-spacing: 0; font-family: inherit; }
+.coupon-msg { margin: 6px 2px 0; font-size: 12.5px; min-height: 0; }
+.coupon-msg.ok { color: #15803d; font-weight: 600; }
+.coupon-msg.bad { color: var(--danger, #d93025); }
+.coupon-get { font-size: 13px; margin-top: 6px; }
+.breakdown .kv.discount span { color: #15803d; font-weight: 600; }
+.ii-was { color: var(--muted); font-size: .55em; font-weight: 500; margin-left: 6px; }
+
+.coupon-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 20px; font-size: 13.5px;
+  background: linear-gradient(90deg, #ecfdf3, #f0fdf4); border-bottom: 1px solid #bbf0cf; color: #14532d; }
+.coupon-bar .cb-ticket { font-size: 18px; }
+.coupon-bar .cb-code { font-family: ui-monospace, Menlo, monospace; letter-spacing: .5px; }
+.coupon-bar .btn { margin-left: 0; }
+.coupon-bar span:nth-child(2) { flex: 1; min-width: 220px; }
+
+.order-coupon { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 10px 0 2px; padding: 8px 10px;
+  border-radius: 10px; background: #f6f8fb; border: 1px dashed var(--line); font-size: 13px; }
+.order-coupon .input { flex: 1; min-width: 150px; margin: 0; height: 36px; }
+.order-coupon.used { background: #ecfdf3; border: 1px solid #bbf0cf; color: #14532d; border-style: solid; }
+
+.share-modal { max-width: 520px; }
+.share-steps { margin: 0 0 14px; padding-left: 18px; font-size: 14px; line-height: 1.55; }
+.share-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 14px; }
+@media (max-width: 480px) { .share-grid { grid-template-columns: repeat(2, 1fr); } }
+.share-btn { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 6px; border: 1px solid var(--line); border-radius: 12px;
+  background: #fff; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; transition: border-color .15s, transform .15s; }
+.share-btn:hover:not(:disabled) { border-color: var(--brand); transform: translateY(-1px); }
+.share-btn:disabled { opacity: .5; cursor: wait; }
+.sb-dot { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-weight: 800; font-size: 15px; }
+.sb-facebook .sb-dot { background: #1877f2; } .sb-messenger .sb-dot { background: linear-gradient(135deg, #00b2ff, #a033ff); }
+.sb-x .sb-dot { background: #000; } .sb-instagram .sb-dot { background: linear-gradient(45deg, #f58529, #dd2a7b, #8134af); }
+.sb-whatsapp .sb-dot { background: #25d366; } .sb-viber .sb-dot { background: #7360f2; } .sb-wechat .sb-dot { background: #07c160; }
+.sb-other .sb-dot { background: #64748b; }
+.share-link { display: block; font-size: 12.5px; color: var(--muted); }
+.share-link > span:first-child { display: block; margin-bottom: 4px; }
+.share-wait { display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: #1e40af; margin: 12px 0 4px; }
+.share-wait:empty { display: none; }
+.dot-pulse { width: 10px; height: 10px; border-radius: 50%; background: var(--brand); animation: dotPulse 1.2s infinite; }
+@keyframes dotPulse { 0%, 100% { opacity: .3; transform: scale(.8); } 50% { opacity: 1; transform: scale(1.1); } }
+.coupon-card { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 18px; border-radius: 14px; text-align: center;
+  background: repeating-linear-gradient(135deg, #ecfdf3 0 12px, #e2f8ea 12px 24px); border: 2px dashed #22c55e; margin-bottom: 12px; }
+.coupon-card span { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .6px; color: #15803d; }
+.coupon-card b { font-size: 28px; letter-spacing: 2px; font-family: ui-monospace, Menlo, monospace; color: #0f172a; }
+.coupon-card small { font-size: 13px; color: #3f6b52; }
+.coupon-card.expired, .coupon-card.redeemed { background: #f6f8fb; border-color: #cbd5e1; }
+.coupon-card.expired span, .coupon-card.redeemed span { color: var(--muted); }
+.share-actions { display: flex; gap: 8px; justify-content: center; margin-bottom: 8px; }
+.promo-steps { margin: 6px 0 16px; padding-left: 20px; font-size: 14.5px; line-height: 1.6; color: var(--ink-2, #3b4252); }
+.promo-steps li { margin-bottom: 4px; }
+.promo-pct { color: #e11d48; }
+.kv.total { flex-direction: row; flex: none; }
+.coupon-card small b { font-size: inherit; letter-spacing: normal; font-family: inherit; color: inherit; }
