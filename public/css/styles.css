@@ -1218,3 +1218,23 @@ b.thin { color: #b26a00; } b.pos { color: var(--ok); }
 }
 
 .ii-est { color: #b26a00; font-weight: 700; margin-left: 2px; }
+
+/* poster & banner photo (KARGADA truck boarding a RoRo) */
+.promo-poster { grid-template-columns: 1fr !important; width: min(780px, 94vw); }
+.promo-photo { padding: 0 !important; border-radius: 22px 22px 0 0 !important; position: relative; display: block !important;
+  background: #0b1a3a !important; max-height: none !important; }
+.promo-photo img { display: block; width: 100%; height: clamp(200px, 40vw, 380px); object-fit: cover; object-position: 55% 45%;
+  border-radius: 22px 22px 0 0; image-rendering: auto; }
+.promo-photo::after { content: ''; position: absolute; inset: auto 0 0 0; height: 40%; border-radius: 0;
+  background: linear-gradient(180deg, rgba(11, 26, 58, 0) 0%, rgba(11, 26, 58, .55) 100%); pointer-events: none; }
+.promo-photo-tag { position: absolute; left: 18px; bottom: 14px; z-index: 1; color: #fff; font-weight: 700; font-size: 13px; letter-spacing: .3px;
+  background: rgba(47, 91, 234, .9); padding: 6px 12px; border-radius: 999px; box-shadow: 0 4px 14px rgba(0,0,0,.25); }
+.promo-copy { padding: 26px 34px 26px !important; }
+.ii-banner-photo { min-height: 150px; padding: 22px 24px; background:
+  linear-gradient(90deg, rgba(23, 52, 186, .97) 0%, rgba(47, 91, 234, .9) 42%, rgba(47, 91, 234, .25) 70%, rgba(47, 91, 234, 0) 85%),
+  url('/img/interisland-roro-sm.webp') right 30% / cover no-repeat, #2f5bea; }
+.ii-banner-photo > div { max-width: 62%; text-shadow: 0 1px 2px rgba(0,0,0,.25); }
+@media (max-width: 700px) {
+  .ii-banner-photo { background: linear-gradient(180deg, rgba(23, 52, 186, .92), rgba(47, 91, 234, .82)), url('/img/interisland-roro-sm.webp') center / cover no-repeat; }
+  .ii-banner-photo > div { max-width: none; }
+}

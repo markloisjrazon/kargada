@@ -203,13 +203,12 @@
 
 <main id="view-interisland" class="view">
   <div class="page">
-    <div class="ii-banner" role="note">
+    <div class="ii-banner ii-banner-photo" role="note">
       <span class="ii-banner-tag">NEW</span>
       <div>
         <b>Interisland booking anywhere in the Philippines — now available!</b>
         <span>Enter any pick-up and drop-off below for an instant price by RORO ferry, Luzon ⇄ Visayas ⇄ Mindanao.</span>
       </div>
-      <span class="ii-banner-art" aria-hidden="true">🚢</span>
     </div>
     <button class="promo-strip" type="button" data-open-promo>
       <span class="promo-strip-tag">ABANGAN</span>
@@ -264,48 +263,12 @@
 <div class="modal-backdrop promo-backdrop" id="promoSheet">
   <div class="promo-poster" role="dialog" aria-modal="true" aria-labelledby="promoTitle">
     <button class="promo-close" type="button" data-close aria-label="Close promo">✕</button>
-    <div class="promo-art">
-      <svg class="promo-mascot" viewBox="0 0 240 300" role="img" aria-label="KARGADA mascot, a smiling driver giving a thumbs up">
-            <defs>
-              <radialGradient id="pmGlow" cx="50%" cy="45%" r="55%"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
-              <linearGradient id="pmShirt" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd34d"/><stop offset="1" stop-color="#f5b400"/></linearGradient>
-            </defs>
-            <circle cx="120" cy="130" r="118" fill="url(#pmGlow)"/>
-            <!-- truck -->
-            <g transform="translate(150 240) scale(.78)">
-              <rect x="0" y="0" width="92" height="44" rx="6" fill="#fff"/>
-              <rect x="6" y="6" width="80" height="32" rx="4" fill="#e8eeff"/>
-              <path d="M92 12h20l12 16v16H92z" fill="#2f5bea"/><rect x="98" y="16" width="14" height="10" rx="2" fill="#cfe0ff"/>
-              <circle cx="22" cy="48" r="9" fill="#1b2340"/><circle cx="22" cy="48" r="4" fill="#9aa6c4"/>
-              <circle cx="104" cy="48" r="9" fill="#1b2340"/><circle cx="104" cy="48" r="4" fill="#9aa6c4"/>
-            </g>
-            <!-- body -->
-            <path d="M52 300c0-58 30-92 68-92s68 34 68 92z" fill="url(#pmShirt)"/>
-            <path d="M104 210l16 20 16-20" fill="none" stroke="#c98d00" stroke-width="4" stroke-linejoin="round"/>
-            <rect x="136" y="236" width="26" height="20" rx="4" fill="#2f5bea"/><text x="149" y="251" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-weight="800" font-size="13" fill="#fff">K</text>
-            <!-- thumbs-up arm -->
-            <path d="M60 246c-14-20-16-44-6-60" fill="none" stroke="#f5b400" stroke-width="22" stroke-linecap="round"/>
-            <g transform="translate(40 150)">
-              <rect x="0" y="14" width="30" height="30" rx="9" fill="#e7b48c"/>
-              <rect x="8" y="-6" width="12" height="28" rx="6" fill="#e7b48c"/>
-              <path d="M2 22h26M2 30h26M2 38h26" stroke="#c98e66" stroke-width="2"/>
-            </g>
-            <!-- neck & head -->
-            <rect x="108" y="186" width="24" height="26" rx="8" fill="#d9a27c"/>
-            <ellipse cx="120" cy="138" rx="50" ry="56" fill="#e7b48c"/>
-            <ellipse cx="70" cy="142" rx="9" ry="13" fill="#d9a27c"/><ellipse cx="170" cy="142" rx="9" ry="13" fill="#d9a27c"/>
-            <!-- hair & cap -->
-            <path d="M72 126c0-34 22-54 48-54s48 20 48 54c-8-10-26-18-48-18s-40 8-48 18z" fill="#2a1d17"/>
-            <path d="M66 112c2-34 26-56 54-56s52 22 54 56z" fill="#2f5bea"/>
-            <path d="M120 112h76c4 0 6 6 2 9-10 7-34 10-78 9z" fill="#1c3fd1"/>
-            <circle cx="120" cy="84" r="14" fill="#fff"/><text x="120" y="90" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-weight="800" font-size="17" fill="#2f5bea">K</text>
-            <!-- face -->
-            <path d="M92 136q8-7 16 0M132 136q8-7 16 0" fill="none" stroke="#2a1d17" stroke-width="4" stroke-linecap="round"/>
-            <ellipse cx="100" cy="148" rx="5" ry="6" fill="#2a1d17"/><ellipse cx="140" cy="148" rx="5" ry="6" fill="#2a1d17"/>
-            <circle cx="102" cy="146" r="1.8" fill="#fff"/><circle cx="142" cy="146" r="1.8" fill="#fff"/>
-            <ellipse cx="88" cy="164" rx="9" ry="5" fill="#f19b8a" opacity=".55"/><ellipse cx="152" cy="164" rx="9" ry="5" fill="#f19b8a" opacity=".55"/>
-            <path d="M104 168q16 18 32 0z" fill="#7a2e2a"/><path d="M108 169q12 6 24 0" fill="#fff"/>
-          </svg>
+    <div class="promo-art promo-photo">
+      <picture>
+        <source type="image/webp" srcset="/img/interisland-roro-sm.webp 1180w, /img/interisland-roro.webp 2360w" sizes="(max-width: 700px) 100vw, 860px">
+        <img src="/img/interisland-roro.jpg" alt="KARGADA truck driving onto a RoRo ferry for interisland delivery" width="2360" height="1380" decoding="async">
+      </picture>
+      <span class="promo-photo-tag">Interisland trucking · RoRo nationwide</span>
     </div>
     <div class="promo-copy">
       <span class="promo-kicker">ABANGAN!</span>
@@ -321,7 +284,7 @@
         <button class="btn primary" type="button" id="promoBook">Book a truck now</button>
         <button class="btn secondary" type="button" data-close>Got it</button>
       </div>
-      <p class="promo-fine">Promo validity, terms and participating vehicles will be posted on December 08, 2026. The character shown is an illustrated KARGADA mascot.</p>
+      <p class="promo-fine">Promo validity, terms and participating vehicles will be posted on December 08, 2026.</p>
     </div>
   </div>
 </div>
