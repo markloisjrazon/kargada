@@ -810,7 +810,7 @@
     let L;
     try { L = await (await fetch('/api/legal')).json(); } catch (e) { return; }
     const html = `
-      <div class="sf-main"><b>KARGADA</b> · operated by <b>${esc(L.registeredName)}</b> (${esc(L.entityType || '')})
+      <div class="sf-main"><b>${esc(L.registeredName)}</b> (${esc(L.entityType || '')}${L.dtiNo ? ', DTI BN No. ' + esc(L.dtiNo) : ''})${L.ownerName ? ' · Prop. ' + esc(L.ownerName) : ''}
         · ${esc(L.address)} · ${L.birRegistered ? 'TIN ' + esc(L.tin) + ' · ' + (L.vatRegistered ? 'VAT-registered' : 'Non-VAT') : 'BIR registration in process'}</div>
       <div class="sf-links">
         <button type="button" class="sf-cor" data-cor>${L.birRegistered ? 'BIR Certificate of Registration' : 'Business registration'}</button>
@@ -825,7 +825,7 @@
     $$('[data-legal-footer]').forEach((el) => { el.innerHTML = html; });
     const row = (k, v) => `<div class="kv"><span>${esc(k)}</span><span>${v ? esc(v) : '<span class="muted">To be posted</span>'}</span></div>`;
     $('#corBody').innerHTML =
-      row('Registered name', L.registeredName) + row('Business type', L.entityType) + row('Proprietor', L.ownerName) + row('Brand / app', L.businessName) + row('Address', L.address) +
+      row('Registered name', L.registeredName) + row('Business type', L.entityType) + row('Proprietor', L.ownerName) + row('DTI business name no.', L.dtiNo) + row('Valid', L.dtiValid) + row('Brand / app', L.businessName) + row('Address', L.address) +
       (L.birRegistered ? row('TIN', L.tin) + row('VAT status', L.vatRegistered ? 'VAT-registered' : 'Non-VAT')
         : '<p class="muted small">BIR registration is in process. Our TIN and Certificate of Registration (Form 2303) will be posted here once issued.</p>') +
       row('Revenue District Office', L.cor.rdo) + row('COR control no.', L.cor.ocn) + row('Registered on', L.cor.registeredOn) +
