@@ -1098,7 +1098,7 @@
   function payPanel(b) {
     if (b.status === 'CANCELLED') return '';
     if (b.paidAt) return '<div class="order-pay paid">✓ Paid — thank you!</div>';
-    if (b.paymentMethod === 'billed') return '<div class="order-pay">Billed account — pay per your partner terms.</div>';
+    if (b.paymentMethod === 'billed') return '<div class="order-pay">Pay after trip — KARGADA will send your bill once the delivery is done.</div>';
     if (b.paymentNotice) return `<div class="order-pay wait">⏳ Payment sent (ref <b>${esc(b.paymentNotice.ref)}</b>). We're confirming it — your truck is dispatched once confirmed.</div>`;
     const P = payInfoCache || {};
     const amount = peso(b.quote.total);
@@ -2323,6 +2323,18 @@
     wireRecommender();
   }
 
+  /** Pay-after-trip shows only for accounts KARGADA approved. */
+  function showPayLater(on) {
+    $$('[data-pay="billed"]').forEach((b) => { b.hidden = !on; });
+    $$('[data-paylater-note]').forEach((n) => { n.hidden = !on; });
+    const opt = document.querySelector('#iiPay option[value="billed"]');
+    if (opt) { opt.hidden = !on; opt.disabled = !on; }
+    if (!on && state.paymentMethod === 'billed') {
+      state.paymentMethod = 'bank';
+      $$('[data-pay]').forEach((b) => b.classList.toggle('active', b.dataset.pay === 'bank'));
+    }
+  }
+
   // -------------------------------------------------------------- boot --
   async function boot() {
     try {
@@ -2334,6 +2346,7 @@
       $('#senderName').value = me.user.name || '';
       $('#senderPhone').value = me.user.phone || '';
       $('#senderEmail').value = me.user.email || '';
+      showPayLater(!!me.user.payLater || me.user.role === 'admin' || me.user.role === 'staff');
     } catch (err) { return; }
     $('#logoutBtn').addEventListener('click', async () => {
       await fetch('/api/auth/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });

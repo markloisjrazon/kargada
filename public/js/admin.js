@@ -185,6 +185,8 @@
         <td class="num">${peso(u.spent)}</td>
         <td>${u.lastOrderAt ? when(u.lastOrderAt) : '—'}</td>
         <td>${role}</td>
+        <td>${u.role === 'admin' || u.role === 'staff' ? '<small class="muted">Team</small>'
+          : `<label class="paylater-tog"><input type="checkbox" data-paylater-user="${esc(u.id)}" ${u.payLater ? 'checked' : ''} ${state.isOwner ? '' : 'disabled title="Only an Admin can change this"'}> <span>${u.payLater ? 'Approved' : 'Off'}</span></label>`}</td>
         <td class="actions-col">${del}</td>
       </tr>`;
     }).join('');
@@ -252,6 +254,20 @@
 
   function wireUsers() {
     $('#custRows').addEventListener('change', (e) => { const s = e.target.closest('[data-role-user]'); if (s) askRole(s); });
+    $('#custRows').addEventListener('change', async (e) => {
+      const box = e.target.closest('[data-paylater-user]');
+      if (!box) return;
+      const u = state.people.find((x) => x.id === box.dataset.paylaterUser);
+      const on = box.checked;
+      if (on && !confirm(`Let ${u ? u.name : 'this customer'} pay after the trip?\n\nTheir trucks can be sent before they pay, so you pay Transportify even if they pay you late — or never. Only approve partners you trust.`)) { box.checked = false; return; }
+      box.disabled = true;
+      try {
+        const r = await api('/api/admin/users/' + encodeURIComponent(box.dataset.paylaterUser) + '/paylater', { method: 'POST', body: JSON.stringify({ on }) });
+        if (u) u.payLater = r.user.payLater;
+        toast(on ? 'Approved to pay after the trip.' : 'Pay after trip turned off.');
+      } catch (err) { box.checked = !on; toast(err.message, true); }
+      renderCustomers();
+    });
     $('#custRows').addEventListener('click', (e) => { const b = e.target.closest('[data-del-user]'); if (b) askDeleteUser(b.dataset.delUser); });
     $('#userType').addEventListener('input', () => { $('#userConfirmBtn').disabled = $('#userType').value.trim().toUpperCase() !== 'DELETE'; });
     $('#userConfirmBtn').addEventListener('click', confirmUserAction);
@@ -289,7 +305,7 @@
     return `<ul class="req-list">${items || '<li class="muted">No services recorded</li>'}</ul>
       <div class="kv"><span>Driver preference</span><span>${pref ? esc(pref.name) + (pref.fee ? ' · ' + peso(pref.fee) : '') : 'Any available driver'}
         ${b.assignedDriver ? '<br><small>Requested driver: <b>' + esc(b.assignedDriver) + '</b></small>' : ''}</span></div>
-      <div class="kv"><span>Payment</span><span>${({ billed: 'Billed account', cash: 'Cash to KARGADA', bank: 'Bank transfer' }[b.paymentMethod] || 'Cash (old order)')}</span></div>`;
+      <div class="kv"><span>Payment</span><span>${({ billed: 'Pay after trip', cash: 'Cash to KARGADA', bank: 'Bank transfer' }[b.paymentMethod] || 'Cash (old order)')}</span></div>`;
   }
 
   function openDetail(id) {
@@ -396,7 +412,7 @@
   }
 
   function payBlock(b) {
-    const m = { billed: 'Billed account (pays later)', cash: 'Cash to KARGADA', bank: 'Bank transfer' }[b.paymentMethod] || 'Cash (old order)';
+    const m = { billed: 'Pay after trip (approved partner)', cash: 'Cash to KARGADA', bank: 'Bank transfer' }[b.paymentMethod] || 'Cash (old order)';
     const closed = b.status === 'CANCELLED';
     return `<div class="kv"><span>Method</span><span>${m}</span></div>
       <div class="kv"><span>Status</span><span>${b.paidAt ? `<b class="pos">✓ Paid</b> · ${when(b.paidAt)}${b.paidBy ? ' · ' + esc(b.paidBy) : ''}`

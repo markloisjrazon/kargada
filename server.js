@@ -452,7 +452,10 @@ function forCustomer(b, user) {
 
 /** Customers pay KARGADA first (bank transfer or cash); partners on a billed account pay later. */
 const payMethod = (m) => (['bank', 'cash', 'billed'].includes(m) ? m : 'bank');
-const PAY_LABEL = { bank: 'Bank transfer', cash: 'Cash to KARGADA', billed: 'Billed account' };
+const PAY_LABEL = { bank: 'Bank transfer', cash: 'Cash to KARGADA', billed: 'Pay after trip' };
+/** Pay-after-trip is only for accounts an Admin approved (and the team itself). */
+const canPayLater = (u) => !!u && (u.payLater === true || isTeam(u));
+const PAY_LATER_DENIED = 'Pay after trip is only for approved partners. Choose Bank transfer or Cash to KARGADA — or ask KARGADA to approve your account.';
 const payInfo = () => ({
   bankName: process.env.PAY_BANK_NAME || '', accountName: process.env.PAY_ACCOUNT_NAME || '', accountNo: process.env.PAY_ACCOUNT_NO || '',
   cashWhere: process.env.PAY_CASH_INSTRUCTIONS || 'Pay cash to KARGADA staff before your pick-up; ask for an acknowledgment.',
@@ -711,6 +714,12 @@ function apiAdminUser(res, id, action, body, admin) {
     if (isMainAdmin && role !== 'admin') return sendJson(res, 409, { error: 'This is the main admin account (ADMIN_EMAIL) — it always stays Admin.' });
     store.updateUser(target.id, { role, roleSetBy: admin.email, roleSetAt: new Date().toISOString() });
     console.log('[users] role', target.id, target.role, '->', role, 'by', admin.email);
+    return sendJson(res, 200, { ok: true, user: auth.publicUser(store.getUser(target.id)) });
+  }
+  if (action === 'paylater') {
+    const on = body.on === true;
+    store.updateUser(target.id, { payLater: on, payLaterSetBy: admin.email, payLaterSetAt: new Date().toISOString() });
+    console.log('[users] pay-after-trip', on ? 'ON' : 'OFF', target.id, 'by', admin.email);
     return sendJson(res, 200, { ok: true, user: auth.publicUser(store.getUser(target.id)) });
   }
   if (target.id === admin.id) return sendJson(res, 409, { error: 'You can\'t delete your own account.' });
@@ -1099,6 +1108,7 @@ function apiRecommend(res, body) {
 }
 
 async function apiCreateBooking(req, res, body, user) {
+  if (payMethod(body.paymentMethod) === 'billed' && !canPayLater(user)) return sendJson(res, 403, { error: PAY_LATER_DENIED, payLater: false });
   const required = ['vehicleId', 'pickup', 'destinations'];
   for (const key of required) {
     if (!body[key]) return sendJson(res, 400, { error: `Missing field: ${key}` });
@@ -1254,6 +1264,7 @@ function voucherFor(user, want, kind, total, max) {
 }
 
 async function apiCreateInterisland(req, res, body, user) {
+  if (payMethod(body.paymentMethod) === 'billed' && !canPayLater(user)) return sendJson(res, 403, { error: PAY_LATER_DENIED, payLater: false });
   const pickup = cleanPlace(body.pickup);
   const dropoff = cleanPlace(body.dropoff);
   const iq = interislandQuoteFor(body);
@@ -1778,9 +1789,9 @@ const server = http.createServer(async (req, res) => {
           if (expDel) return store.deleteExpense(expDel[1]) ? sendJson(res, 200, { ok: true }) : sendJson(res, 404, { error: 'Expense not found.' });
           return apiAdminAddExpense(res, body, user);
         }
-        const userRoleMatch = pathname.match(/^\/api\/admin\/users\/([A-Za-z0-9]+)\/(role|delete)$/);
+        const userRoleMatch = pathname.match(/^\/api\/admin\/users\/([A-Za-z0-9]+)\/(role|delete|paylater)$/);
         if (userRoleMatch) {
-          if (!isOwner) return sendJson(res, 403, { error: 'Only an Admin can change roles or delete accounts.' });
+          if (!isOwner) return sendJson(res, 403, { error: 'Only an Admin can change roles, pay-after-trip or delete accounts.' });
           return apiAdminUser(res, userRoleMatch[1], userRoleMatch[2], body, user);
         }
         if (pathname === '/api/admin/rates') {

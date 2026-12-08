@@ -165,9 +165,9 @@
         <div class="segmented">
           <button class="seg active" data-pay="bank">Bank transfer</button>
           <button class="seg" data-pay="cash">Cash to KARGADA</button>
-          <button class="seg" data-pay="billed">Billed account</button>
+          <button class="seg" data-pay="billed" hidden>Pay after trip</button>
         </div>
-        <p class="field-help">Pay KARGADA before your truck is dispatched — bank details appear in <b>Orders</b> after you book. Never pay the driver. Billed accounts are for approved partners.</p>
+        <p class="field-help">Pay KARGADA before your truck is dispatched — bank details appear in <b>Orders</b> after you book. Never pay the driver.<span data-paylater-note hidden> Your account is approved to <b>pay after the trip</b>.</span></p>
 
         <h3 class="section-title">Voucher / promo coupon</h3>
         <div class="coupon-box" data-coupon-box="book">
@@ -388,7 +388,7 @@
       <p class="ii-estimate-note" id="iiEstimateNote" hidden>Estimated price for this route. We confirm the final price with the truck and ferry schedule before your booking is approved.</p>
       <div class="ii-grid">
         <label class="ii-f"><span>Pick-up date &amp; time</span><input type="datetime-local" class="input" id="iiWhen"></label>
-        <label class="ii-f"><span>Payment</span><select class="input" id="iiPay"><option value="bank">Bank transfer (pay KARGADA first)</option><option value="cash">Cash to KARGADA</option><option value="billed">Billed account (approved partners)</option></select></label>
+        <label class="ii-f"><span>Payment</span><select class="input" id="iiPay"><option value="bank">Bank transfer (pay KARGADA first)</option><option value="cash">Cash to KARGADA</option><option value="billed" hidden disabled>Pay after trip (approved partner)</option></select></label>
         <label class="ii-f"><span>Your name</span><input type="text" class="input" id="iiName" maxlength="120"></label>
         <label class="ii-f"><span>Mobile</span><input type="tel" class="input" id="iiPhone" placeholder="9171234567" maxlength="13"></label>
       </div>
