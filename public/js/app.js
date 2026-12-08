@@ -18,7 +18,7 @@
     driverPreference: 'all',
     schedulingMode: 'quick',
     pickupAt: null,
-    paymentMethod: 'cash',
+    paymentMethod: 'bank',
     distanceKm: 0,
     durationMin: 0,
     geometry: null,          // [[lat, lng], ...]
@@ -893,7 +893,7 @@
       state.couponMode = 'auto';
       goToStep(1);
       showLiveOrder(booking);
-      toast('Order placed — finding a driver near you…');
+      toast(state.paymentMethod === 'billed' ? 'Order placed — finding a driver near you…' : 'Order placed! Pay KARGADA (see Orders) so we can dispatch your truck.');
     } catch (err) {
       toast(err.message, true);
     } finally {
@@ -1092,6 +1092,30 @@
     } catch (err) { /* ignore */ }
   }
 
+  // ------------------------------------------------------- payment panel --
+  // Customers pay KARGADA first (bank transfer or cash); the truck is dispatched once payment is confirmed.
+  let payInfoCache = null;
+  function payPanel(b) {
+    if (b.status === 'CANCELLED') return '';
+    if (b.paidAt) return '<div class="order-pay paid">✓ Paid — thank you!</div>';
+    if (b.paymentMethod === 'billed') return '<div class="order-pay">Billed account — pay per your partner terms.</div>';
+    if (b.paymentNotice) return `<div class="order-pay wait">⏳ Payment sent (ref <b>${esc(b.paymentNotice.ref)}</b>). We're confirming it — your truck is dispatched once confirmed.</div>`;
+    const P = payInfoCache || {};
+    const amount = peso(b.quote.total);
+    const bank = P.accountNo
+      ? `<div class="pay-bank"><span>${esc(P.bankName || 'Bank')}</span><b>${esc(P.accountNo)}</b><span>${esc(P.accountName || '')}</span></div>`
+      : '<p class="small">KARGADA will send you our bank details by message.</p>';
+    return `<div class="order-pay due">
+      <div class="pay-head"><b>Payment needed: ${amount}</b><span>Pay before your truck is dispatched · reference <b>${esc(b.id)}</b></span></div>
+      ${b.paymentMethod === 'cash' ? `<p class="small">${esc(P.cashWhere || 'Pay cash to KARGADA staff before pick-up.')}</p>` : bank}
+      ${P.note ? `<p class="small muted">${esc(P.note)}</p>` : ''}
+      ${b.paymentMethod === 'cash' ? '' : `<form class="pay-form" data-paid-form="${esc(b.id)}">
+        <input class="input" name="ref" maxlength="80" placeholder="Bank / transfer reference no." autocomplete="off" required>
+        <button class="btn primary sm" type="submit">I've paid</button></form>`}
+      <p class="small muted">Never pay the driver — KARGADA pays the trucking partner for you.</p>
+    </div>`;
+  }
+
   // ------------------------------------------------ real cargo tracking --
   /** Opens the order's tracking page (live truck + timeline) in a new tab. */
   async function openRealTracking(id) {
@@ -1277,6 +1301,7 @@
     const list = $('#ordersList');
     try {
       const data = await api('/api/bookings');
+      if (!payInfoCache) { try { payInfoCache = await api('/api/payment-info'); } catch (e) { payInfoCache = {}; } }
       if (!data.bookings.length) {
         list.innerHTML = '<div class="empty">No orders yet. Book your first delivery from the Book tab.</div>';
         return;
@@ -1294,6 +1319,7 @@
               <span>Have a promo coupon?</span>
               <input class="input coupon-input" name="code" placeholder="KRG-XXXX-XXXX" maxlength="20" autocomplete="off" spellcheck="false">
               <button class="btn secondary sm" type="submit">Apply to this order</button></form>` : ''}
+          ${payPanel(b)}
           <div class="order-route">
             <div class="sum-stop"><span class="stop-dot pickup"></span><span>${esc(b.pickup.label)}</span></div>
             ${b.destinations.map((d) => `<div class="sum-stop"><span class="stop-dot drop"></span><span>${esc(d.label)}</span></div>`).join('')}
@@ -1323,6 +1349,14 @@
         }));
       $$('[data-cancel]', list).forEach((btn) =>
         btn.addEventListener('click', () => askCancel(btn.dataset.cancel)));
+      $$('[data-paid-form]', list).forEach((f) => f.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const btn = f.querySelector('button'); btn.disabled = true;
+        try {
+          await api('/api/bookings/' + encodeURIComponent(f.dataset.paidForm) + '/paid-notice', { method: 'POST', body: JSON.stringify({ ref: f.ref.value }) });
+          toast('Thank you! We\'ll confirm your payment and dispatch your truck.'); loadOrders();
+        } catch (err) { toast(err.message, true); btn.disabled = false; }
+      }));
       $$('[data-track-order]', list).forEach((x) => x.addEventListener('click', () => openRealTracking(x.dataset.trackOrder)));
       $$('[data-track-copy]', list).forEach((x) => x.addEventListener('click', () => copyTrackingLink(x.dataset.trackCopy)));
       $$('[data-coupon-order]', list).forEach((f) => f.addEventListener('submit', async (e) => {

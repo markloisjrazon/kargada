@@ -134,7 +134,7 @@
           const extra = (b.quote.services || []).filter((x) => x.id !== 'std_service');
           return extra.length ? `<small class="req-mini" title="${esc(extra.map((x) => x.name).join(', '))}">+ ${esc(extra.map((x) => x.name).join(', '))}</small>` : '';
         })()}</td>
-        <td class="num"><b>${peso(b.quote.total)}</b><small>${b.paymentMethod === 'billed' ? 'Billed' : 'Cash/GCash'}</small></td>
+        <td class="num"><b>${peso(b.quote.total)}</b><small>${b.paidAt ? '✓ Paid' : b.paymentNotice ? '⏳ Customer says paid' : ({ billed: 'Billed', cash: 'Cash · unpaid', bank: 'Bank · unpaid' }[b.paymentMethod] || 'Unpaid')}</small></td>
         <td><span class="badge s-${b.status.toLowerCase()}">${LABEL[b.status] || esc(b.status)}</span>${driverLine(b)}</td>
         <td class="actions">${actionButtons(b)}</td>
       </tr>`;
@@ -289,7 +289,7 @@
     return `<ul class="req-list">${items || '<li class="muted">No services recorded</li>'}</ul>
       <div class="kv"><span>Driver preference</span><span>${pref ? esc(pref.name) + (pref.fee ? ' · ' + peso(pref.fee) : '') : 'Any available driver'}
         ${b.assignedDriver ? '<br><small>Requested driver: <b>' + esc(b.assignedDriver) + '</b></small>' : ''}</span></div>
-      <div class="kv"><span>Payment</span><span>${b.paymentMethod === 'billed' ? 'Billed to company' : 'Cash / GCash'}</span></div>`;
+      <div class="kv"><span>Payment</span><span>${({ billed: 'Billed account', cash: 'Cash to KARGADA', bank: 'Bank transfer' }[b.paymentMethod] || 'Cash (old order)')}</span></div>`;
   }
 
   function openDetail(id) {
@@ -330,6 +330,8 @@
         ${kv('Last edited', when(b.driver.updatedAt) + ' by ' + esc(b.driver.updatedBy || '—'))}
         ${b.status === 'SEARCHING' || b.status === 'PENDING' ? '<p class="muted small">Saved, not yet approved.</p>' : ''}`
         : `<p class="muted small">${b.assignedDriver ? esc(b.assignedDriver) + ' — no contact or truck details yet. Use <b>Edit driver</b> to add them.' : 'No driver yet.'}</p>`}
+      <h4 class="mini-title">Payment</h4>
+      <div id="adminPay">${payBlock(b)}</div>
       ${b.interisland || (b.quote && b.quote.interisland) ? '' : `<h4 class="mini-title">Transportify</h4><div id="adminCarrier">${carrierBlock(b)}</div>`}
       <h4 class="mini-title">Live tracking</h4>
       <div id="adminTrack">${trackBlock(b)}</div>
@@ -362,6 +364,7 @@
     $('#detailFoot').innerHTML = actionButtons(b, true);
     wireTrack(b);
     wireCarrier(b);
+    wirePay(b);
     openModal($('#detailSheet'));
     loadAdminChat(b);
   }
@@ -392,6 +395,31 @@
       </div>`;
   }
 
+  function payBlock(b) {
+    const m = { billed: 'Billed account (pays later)', cash: 'Cash to KARGADA', bank: 'Bank transfer' }[b.paymentMethod] || 'Cash (old order)';
+    const closed = b.status === 'CANCELLED';
+    return `<div class="kv"><span>Method</span><span>${m}</span></div>
+      <div class="kv"><span>Status</span><span>${b.paidAt ? `<b class="pos">✓ Paid</b> · ${when(b.paidAt)}${b.paidBy ? ' · ' + esc(b.paidBy) : ''}`
+        : b.paymentNotice ? `<b class="warn-t">Customer says paid</b> · ref <b>${esc(b.paymentNotice.ref)}</b> · ${when(b.paymentNotice.at)} — check your bank`
+        : b.paymentMethod === 'billed' ? 'Billed — collect per partner terms' : '<b class="neg">Not paid yet</b>'}</span></div>
+      ${closed ? '' : `<div class="track-admin-btns">${b.paidAt ? '<button class="btn ghost sm" data-pay-act="undo">Undo paid</button>' : '<button class="btn primary sm" data-pay-act="paid">Mark paid</button>'}</div>`}`;
+  }
+
+  function wirePay(b) {
+    const box = $('#adminPay'); if (!box) return;
+    box.onclick = async (e) => {
+      const btn = e.target.closest('[data-pay-act]'); if (!btn) return;
+      const paid = btn.dataset.payAct === 'paid';
+      if (paid && !window.confirm(`Confirm you received ${peso(b.quote.total)} for ${b.id}?`)) return;
+      btn.disabled = true;
+      try {
+        const row = await api('/api/admin/bookings/' + encodeURIComponent(b.id) + '/paid', { method: 'POST', body: JSON.stringify({ paid, ref: b.paymentNotice ? b.paymentNotice.ref : '' }) });
+        b.paidAt = row.paidAt; box.innerHTML = payBlock(b); toast(paid ? 'Marked paid.' : 'Payment undone.');
+        const c = $('#adminCarrier'); if (c) c.innerHTML = carrierBlock(b);
+      } catch (err) { toast(err.message, true); btn.disabled = false; }
+    };
+  }
+
   function wireCarrier(b) {
     const box = $('#adminCarrier'); if (!box) return;
     box.onclick = async (e) => {
@@ -401,7 +429,12 @@
       if (act === 'cancel' && !window.confirm('Cancel this booking on Transportify? It is free only before a driver accepts or within 5 minutes before pick-up.')) return;
       btn.disabled = true;
       try {
-        const r = await api('/api/admin/bookings/' + encodeURIComponent(b.id) + '/carrier/' + act, { method: 'POST', body: '{}' });
+        let r;
+        try { r = await api('/api/admin/bookings/' + encodeURIComponent(b.id) + '/carrier/' + act, { method: 'POST', body: '{}' }); }
+        catch (err) {
+          if (act !== 'dispatch' || !/Not paid yet/.test(err.message) || !window.confirm('This order is NOT marked paid yet.\n\nSend it to Transportify anyway? You will pay Transportify even if the customer never pays.')) throw err;
+          r = await api('/api/admin/bookings/' + encodeURIComponent(b.id) + '/carrier/dispatch', { method: 'POST', body: JSON.stringify({ force: true }) });
+        }
         if (act === 'preview') { const pre = $('#tfPreview'); pre.hidden = false; pre.textContent = JSON.stringify(r.request, null, 2); btn.disabled = false; return; }
         Object.assign(b, r); box.innerHTML = carrierBlock(b);
         toast({ dispatch: 'Sent to Transportify — finding a driver.', sync: 'Status refreshed.', cancel: 'Cancelled on Transportify.' }[act]);

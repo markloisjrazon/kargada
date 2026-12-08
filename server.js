@@ -450,6 +450,15 @@ function forCustomer(b, user) {
   };
 }
 
+/** Customers pay KARGADA first (bank transfer or cash); partners on a billed account pay later. */
+const payMethod = (m) => (['bank', 'cash', 'billed'].includes(m) ? m : 'bank');
+const PAY_LABEL = { bank: 'Bank transfer', cash: 'Cash to KARGADA', billed: 'Billed account' };
+const payInfo = () => ({
+  bankName: process.env.PAY_BANK_NAME || '', accountName: process.env.PAY_ACCOUNT_NAME || '', accountNo: process.env.PAY_ACCOUNT_NO || '',
+  cashWhere: process.env.PAY_CASH_INSTRUCTIONS || 'Pay cash to KARGADA staff before your pick-up; ask for an acknowledgment.',
+  note: process.env.PAY_NOTE || ''
+});
+
 const CANCELLABLE = new Set(['SEARCHING', 'PENDING', 'CONFIRMED']);
 
 function apiCancelBooking(res, id, body, user) {
@@ -672,6 +681,9 @@ function apiAdminMarkPaid(res, id, body, admin) {
   store.updateBooking(id, paid
     ? { paidAt: new Date().toISOString(), paidBy: admin.email, paidRef: String(body.ref || '').slice(0, 80) }
     : { paidAt: null, paidBy: null, paidRef: '' });
+  if (paid && process.env.TRANSPORTIFY_AUTO_DISPATCH === 'true' && transportify.configured() && !b.interisland && !(b.carrier && b.carrier.id)) {
+    carrier.dispatch(id, 'auto (paid)').catch((e) => notify.carrierAlert(store.getBooking(id), 'Auto-send to Transportify failed: ' + e.message));
+  }
   sendJson(res, 200, financeRow(store.getBooking(id)));
 }
 
@@ -1141,7 +1153,7 @@ async function apiCreateBooking(req, res, body, user) {
     recipient: body.recipient && (body.recipient.name || body.recipient.phone)
       ? { name: str(body.recipient.name, 120), phone: str(body.recipient.phone, 20) } : null,
     assignedDriver: str(body.assignedDriver, 120) || null,
-    paymentMethod: body.paymentMethod === 'billed' ? 'billed' : 'cash',
+    paymentMethod: payMethod(body.paymentMethod),
     notes: str(body.notes, 1000),
     quote
   });
@@ -1155,7 +1167,7 @@ async function apiCreateBooking(req, res, body, user) {
   if (!user.phone && /^9\d{9}$/.test(phone) && !store.findUser(phone)) store.updateUser(user.id, { phone });
 
   // Optional: send new city orders straight to Transportify.
-  if (process.env.TRANSPORTIFY_AUTO_DISPATCH === 'true' && transportify.configured()) {
+  if (process.env.TRANSPORTIFY_AUTO_DISPATCH === 'true' && transportify.configured() && booking.paymentMethod === 'billed') {
     carrier.dispatch(booking.id, 'auto').catch((e) => notify.carrierAlert(store.getBooking(booking.id), 'Auto-send to Transportify failed: ' + e.message));
   }
   sendJson(res, 201, forCustomer(booking, user));
@@ -1304,7 +1316,7 @@ async function apiCreateInterisland(req, res, body, user) {
     quotationId: null,
     recipient: null,
     assignedDriver: null,
-    paymentMethod: body.paymentMethod === 'billed' ? 'billed' : 'cash',
+    paymentMethod: payMethod(body.paymentMethod),
     notes: String(body.notes || '').slice(0, 500),
     quote: finalQuote,
     interisland: { from: q.from, to: q.to, cost: q.cost, markupPct: q.markupPct, estimate: Boolean(q.estimate),
@@ -1579,6 +1591,7 @@ const server = http.createServer(async (req, res) => {
 
       const msgMatch = pathname.match(/^\/api\/bookings\/([A-Za-z0-9-]+)\/messages$/);
       if (req.method === 'GET' && msgMatch) return apiGetMessages(res, msgMatch[1], user);
+      if (req.method === 'GET' && pathname === '/api/payment-info') return sendJson(res, 200, payInfo());
       const trackLink = pathname.match(/^\/api\/bookings\/([A-Za-z0-9-]+)\/track$/);
       if (req.method === 'GET' && trackLink) {
         const b = store.getBooking(trackLink[1]);
@@ -1661,6 +1674,18 @@ const server = http.createServer(async (req, res) => {
         if (pathname === '/api/quotations') return await apiCreateQuotation(res, body, user);
         const cancelMatch = pathname.match(/^\/api\/bookings\/([A-Za-z0-9-]+)\/cancel$/);
         if (cancelMatch) return apiCancelBooking(res, cancelMatch[1], body, user);
+        const payNotice = pathname.match(/^\/api\/bookings\/([A-Za-z0-9-]+)\/paid-notice$/);
+        if (payNotice) {
+          const b = store.getBooking(payNotice[1]);
+          if (!canSee(user, b)) return sendJson(res, 404, { error: 'Order not found' });
+          if (b.status === 'CANCELLED') return sendJson(res, 409, { error: 'This order is cancelled.' });
+          if (b.paidAt) return sendJson(res, 200, forCustomer(b, user));
+          const ref = String(body.ref || '').trim().slice(0, 80);
+          if (!ref) return sendJson(res, 400, { error: 'Enter your bank or transfer reference number.' });
+          store.updateBooking(b.id, { paymentNotice: { ref, at: new Date().toISOString(), by: user.email || user.phone || user.id } });
+          notify.carrierAlert(store.getBooking(b.id), `Customer says PAID ₱${Number(b.quote.total).toLocaleString('en-PH', { minimumFractionDigits: 2 })} by ${PAY_LABEL[b.paymentMethod] || b.paymentMethod}, ref "${ref}". Check your bank, then Mark paid.`);
+          return sendJson(res, 200, forCustomer(store.getBooking(b.id), user));
+        }
         const postMsgMatch = pathname.match(/^\/api\/bookings\/([A-Za-z0-9-]+)\/messages$/);
         if (postMsgMatch && rateLimited(req, res, 'message')) return;
         if (postMsgMatch) return apiPostMessage(res, postMsgMatch[1], body, user);
@@ -1713,7 +1738,13 @@ const server = http.createServer(async (req, res) => {
               if (!b) return sendJson(res, 404, { error: 'Order not found' });
               return sendJson(res, 200, await transportify.createDelivery(b, { dryRun: true }));
             }
-            if (carrierAct[2] === 'dispatch') await carrier.dispatch(carrierAct[1], user.email);
+            if (carrierAct[2] === 'dispatch') {
+              const b = store.getBooking(carrierAct[1]);
+              if (b && !b.paidAt && b.paymentMethod !== 'billed' && body.force !== true) {
+                return sendJson(res, 409, { error: 'Not paid yet. Mark it paid first, or send anyway.', unpaid: true });
+              }
+              await carrier.dispatch(carrierAct[1], user.email);
+            }
             if (carrierAct[2] === 'sync') await carrier.sync(carrierAct[1]);
             if (carrierAct[2] === 'cancel' && !(await carrier.cancel(carrierAct[1]))) return sendJson(res, 409, { error: 'Could not cancel on Transportify — check the order notes.' });
             return sendJson(res, 200, withCustomer(store.getBooking(carrierAct[1])));
