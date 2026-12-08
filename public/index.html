@@ -156,13 +156,14 @@
           <button class="seg" data-pay="billed">Billed account</button>
         </div>
 
-        <h3 class="section-title">Promo coupon</h3>
+        <h3 class="section-title">Voucher / promo coupon</h3>
         <div class="coupon-box" data-coupon-box="book">
           <div class="coupon-row">
             <input type="text" class="input coupon-input" id="couponInput" placeholder="Enter coupon, e.g. KRG-7HQ2-M9XA" maxlength="20" autocomplete="off" spellcheck="false">
             <button class="btn secondary" type="button" id="couponApply">Apply</button>
           </div>
           <p class="coupon-msg" id="couponMsg"></p>
+          <div class="coupon-chips" id="couponChips" hidden></div>
           <button class="link-btn coupon-get" type="button" data-open-share>No coupon yet? Share KARGADA and get <span class="promo-pct">10% off</span> →</button>
         </div>
 
@@ -374,6 +375,7 @@
           <button class="btn secondary" type="button" id="iiCouponApply">Apply</button>
         </div>
         <p class="coupon-msg" id="iiCouponMsg"></p>
+        <div class="coupon-chips" id="iiCouponChips" hidden></div>
       </div>
       <label class="ii-f"><span>What are you shipping? (optional)</span><input type="text" class="input" id="iiNotes" maxlength="500" placeholder="e.g. 40 boxes of dry goods, about 2 tons"></label>
       <div class="consent" id="iiConsent">

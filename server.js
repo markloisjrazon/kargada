@@ -397,7 +397,18 @@ async function apiRates(res, body) {
 async function apiCreateQuotation(res, body, user) {
   const points = routePoints(body);
   if (points.length < 2) return sendJson(res, 400, { error: 'A pick-up and at least one drop-off are required.' });
-  const quote = await quoteFor(body);
+  const fullQuote = await quoteFor(body);
+  // Vouchers: 'auto' picks the customer's best usable one; a code uses that one; '' means none.
+  const want = String(body.coupon == null ? 'auto' : body.coupon).trim();
+  let picked = null, couponError = null;
+  if (fullQuote && !fullQuote.error && want) {
+    if (want.toLowerCase() === 'auto') picked = promo.best(user, 'regular', fullQuote.total);
+    else {
+      const r = promo.check(user, want, { kind: 'regular', total: fullQuote.total });
+      if (r.ok) picked = { coupon: r.coupon, spec: r.spec }; else couponError = r.error;
+    }
+  }
+  const quote = picked ? promo.applyDiscount(fullQuote, picked.spec, 'vatable') : fullQuote;
   const quotation = store.createQuotation({
     userId: user.id,
     pickup: points[0],
@@ -406,7 +417,7 @@ async function apiCreateQuotation(res, body, user) {
     pickupAt: body.pickupAt || new Date().toISOString(),
     quote
   });
-  sendJson(res, 201, quotation);
+  sendJson(res, 201, { ...quotation, fullQuote, coupon: picked ? picked.coupon : null, couponError });
 }
 
 /** Admins and staff run the dashboard; only admins change prices, rates, alerts, roles and deletions. */
@@ -1526,6 +1537,11 @@ const server = http.createServer(async (req, res) => {
             total: Number(body.total) > 0 ? Number(body.total) : undefined };
           const r = promo.check(user, body.code, ctx);
           return r.ok ? sendJson(res, 200, { ok: true, pct: r.pct, coupon: r.coupon }) : sendJson(res, 400, { error: r.error });
+        }
+        if (pathname === '/api/promo/best') {
+          const kind = body.kind === 'interisland' ? 'interisland' : 'regular';
+          const b = Number(body.total) > 0 ? promo.best(user, kind, Number(body.total)) : null;
+          return sendJson(res, 200, { coupon: b ? b.coupon : null, off: b ? b.off : 0 });
         }
         if (pathname === '/api/vouchers/claim') {
           try { return sendJson(res, 200, { ok: true, coupon: promo.claim(user, String(body.id || '')) }); }

@@ -8,6 +8,7 @@
 
   // ------------------------------------------------------------- state --
   const state = {
+    couponMode: 'auto',
     config: null,
     step: 1,
     pickup: null,            // { label, lat, lng }
@@ -504,6 +505,7 @@
       state.quote = null;
       toast(err.message, true);
     }
+    await autoPickBook();
     updateFooter();
     if (state.step === 3) renderBreakdown();
     return state.quote;
@@ -724,18 +726,20 @@
     try {
       const qt = await api('/api/quotations', {
         method: 'POST',
-        body: JSON.stringify({ vehicleId: state.vehicleId, ...pricingBody() })
+        body: JSON.stringify({ vehicleId: state.vehicleId, ...pricingBody(), coupon: couponWanted() })
       });
       state.quotation = qt;
-      state.quote = qt.quote;
+      state.quote = qt.fullQuote || qt.quote;
+      setBookCoupon(qt.coupon, qt.coupon ? (state.couponMode === 'manual' ? 'manual' : 'auto') : null, qt.couponError);
       updateFooter();
 
-      const q = qt.quote;
+      const q = qt.fullQuote || qt.quote;   // full price; dq below has the voucher
       const v = vehicleById(state.vehicleId);
       const dests = qt.destinations;
       const valid = new Date(qt.validUntil).toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' });
       $('#quoteTitle').textContent = 'Your ' + q.vehicle.name + ' price';
-      $('#quoteAmount').textContent = peso(q.total);
+      const dq = qt.quote;   // with the voucher (if any) — what the customer pays
+      $('#quoteAmount').innerHTML = dq.discount ? `${peso(dq.total)} <s class="quote-was">${peso(q.total)}</s>` : peso(q.total);
       $('#quoteNote').textContent = 'VAT inclusive · ' + qt.id + ' · valid until ' + valid;
       $('#quoteVehicle').innerHTML = art3d(v);
       $('#quoteBody').innerHTML = `
@@ -744,6 +748,8 @@
         <div class="kv"><span>Distance</span><span>${q.distanceKm.toFixed(1)} km</span></div>
         <div class="kv"><span>Est. duration</span><span>${q.durationMin} min</span></div>
         <div class="kv"><span>Price</span><span>${peso(q.total)}</span></div>
+        ${dq.discount ? `<div class="kv discount"><span>Voucher ${esc(dq.discount.code)} — ${esc(couponName(dq.discount))}<small>Applied automatically · change it on the last step</small></span><span>−${peso(dq.discount.amount)}</span></div>
+        <div class="kv total"><span>You pay</span><span>${peso(dq.total)}</span></div>` : ''}
         <div class="kv"><span>Regular includes</span><span>${esc(q.includes || 'Driver, fuel, one extra helper, load/unload, insurance')}</span></div>
         <div class="kv"><span>Expense</span><span>${esc(q.expense || 'Your driver must receive your advance approval to reimburse tolls and parking.')}</span></div>
         ${q.available ? `<div class="kv"><span>Available</span><span>${esc(q.available)}</span></div>` : ''}
@@ -876,6 +882,7 @@
       booking._geometry = state.geometry;
       state.maxStep = 1; state.bookedSig = null;
       if (state.coupon) { state.coupon = null; $('#couponInput').value = ''; setCouponMsg('#couponMsg', ''); loadPromo(); }
+      state.couponMode = 'auto';
       goToStep(1);
       showLiveOrder(booking);
       toast('Order placed — finding a driver near you…');
@@ -1305,7 +1312,7 @@
   }
 
   // ------------------------------------------------------- interisland --
-  const ii = { data: null, from: 'Metro Manila', pick: null, pickup: null, dropoff: null, wired: false,
+  const ii = { couponMode: 'auto', data: null, from: 'Metro Manila', pick: null, pickup: null, dropoff: null, wired: false,
     s: { pickup: null, dropoff: null, result: null, wired: false } };
 
   async function loadInterisland() {
@@ -1549,6 +1556,8 @@
     renderPromoState();
     if ($('#shareSheet').classList.contains('open')) renderShare();
     if (vch.list) loadVouchers();
+    renderCouponChips();
+    if (state.couponMode === 'auto' && !state.coupon) autoPickBook().then(() => { updateFooter(); if (state.step === 3) renderBreakdown(); });
   }
 
   function renderCouponBar() {
@@ -1668,20 +1677,22 @@
 
   async function applyBookCoupon() {
     const code = $('#couponInput').value.trim();
-    if (!code) { state.coupon = null; setCouponMsg('#couponMsg', ''); updateFooter(); if (state.step === 3) renderBreakdown(); return; }
+    if (!code) { setBookCoupon(null, 'off'); updateFooter(); if (state.step === 3) renderBreakdown(); return; }
     try {
       const r = await api('/api/promo/check', { method: 'POST', body: JSON.stringify({ code, kind: 'regular' }) });
-      state.coupon = r.coupon;
-      $('#couponInput').value = r.coupon.code;
-      const short = state.quote && r.coupon.minSpend && state.quote.total < r.coupon.minSpend;
-      setCouponMsg('#couponMsg', short ? `Saved — this voucher needs a minimum spend of ${peso(r.coupon.minSpend)}.`
-        : `✓ ${couponName(r.coupon)} applied. Expires in ${left(r.coupon.expiresAt)}.`, !short);
+      setBookCoupon(r.coupon, 'manual');
     } catch (e) {
       state.coupon = null;
       setCouponMsg('#couponMsg', e.message, false);
     }
     updateFooter();
     if (state.step === 3) renderBreakdown();
+  }
+
+  function showIiPrice() {
+    const base = ii.basePrice || 0;
+    $('#iiPrice').innerHTML = ii.coupon && couponOff(base, ii.coupon)
+      ? `${peso(r2(base - couponOff(base, ii.coupon)))} <s class="ii-was">${peso(base)}</s>` : peso(base);
   }
 
   async function applyIiCoupon() {
@@ -1691,13 +1702,11 @@
       $('#iiPrice').innerHTML = ii.coupon
         ? `${peso(r2(base - couponOff(base, ii.coupon)))} <s class="ii-was">${peso(base)}</s>` : peso(base);
     };
-    if (!code) { ii.coupon = null; setCouponMsg('#iiCouponMsg', ''); show(); return; }
+    if (!code) { ii.coupon = null; ii.couponMode = 'off'; setCouponMsg('#iiCouponMsg', ''); renderCouponChips(); show(); return; }
     try {
       const r = await api('/api/promo/check', { method: 'POST', body: JSON.stringify({ code, kind: 'interisland', total: ii.basePrice || undefined }) });
-      ii.coupon = r.coupon;
-      $('#iiCoupon').value = r.coupon.code;
-      setCouponMsg('#iiCouponMsg', `✓ ${couponName(r.coupon)} applied to this booking.`, true);
-    } catch (e) { ii.coupon = null; setCouponMsg('#iiCouponMsg', e.message, false); }
+      setIiCoupon(r.coupon, 'manual');
+    } catch (e) { ii.coupon = null; setCouponMsg('#iiCouponMsg', e.message, false); renderCouponChips(); }
     show();
   }
 
@@ -1712,10 +1721,23 @@
       if (e.target.closest('[data-use-coupon]') && c) { closeModal($('#shareSheet')); useCoupon(c); }
     });
     $('#couponApply').addEventListener('click', applyBookCoupon);
+    document.addEventListener('click', (e) => {
+      const chip = e.target.closest('[data-chip]');
+      if (chip) {
+        if (chip.dataset.chipKind === 'interisland') { $('#iiCoupon').value = chip.dataset.chip; applyIiCoupon(); }
+        else { $('#couponInput').value = chip.dataset.chip; applyBookCoupon(); }
+        return;
+      }
+      const rm = e.target.closest('[data-coupon-remove]');
+      if (rm) {
+        if (rm.closest('#iiCouponMsg')) { setIiCoupon(null, 'off'); return; }
+        setBookCoupon(null, 'off'); updateFooter(); if (state.step === 3) renderBreakdown();
+      }
+    });
     $('#couponInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); applyBookCoupon(); } });
     $('#couponInput').addEventListener('input', () => {
       if (state.coupon && $('#couponInput').value.trim().toUpperCase() !== state.coupon.code) {
-        state.coupon = null; setCouponMsg('#couponMsg', ''); updateFooter(); if (state.step === 3) renderBreakdown();
+        state.coupon = null; state.couponMode = 'off'; setCouponMsg('#couponMsg', ''); renderCouponChips(); updateFooter(); if (state.step === 3) renderBreakdown();
       }
     });
     $('#iiCouponApply').addEventListener('click', applyIiCoupon);
@@ -1820,10 +1842,78 @@
   }
 
   function usePendingIi() {
-    if (!earn.pendingIi) return;
+    ii.couponMode = 'auto';
+    if (!earn.pendingIi) { autoPickIi(); return; }
     $('#iiCoupon').value = earn.pendingIi;
     earn.pendingIi = null;
     applyIiCoupon();
+  }
+
+  // ------------------------------------------- automatic voucher pick --
+  // couponMode: 'auto' (we pick the best usable voucher), 'manual' (the
+  // customer chose one) or 'off' (they removed it).
+  const couponWanted = () => (state.couponMode === 'off' ? '' : state.couponMode === 'manual' && state.coupon ? state.coupon.code : 'auto');
+
+  function voucherLine(c, how) {
+    return `✓ ${how === 'auto' ? 'Best voucher applied automatically' : 'Voucher applied'}: <b>${esc(couponName(c))}</b> (${esc(c.code)}) · expires in ${left(c.expiresAt)}
+      <button type="button" class="link-btn coupon-remove" data-coupon-remove>Remove</button>`;
+  }
+
+  function setBookCoupon(c, mode, error) {
+    if (mode) state.couponMode = mode;
+    state.coupon = c || null;
+    $('#couponInput').value = c ? c.code : '';
+    const el = $('#couponMsg');
+    if (c) {
+      const short = state.quote && c.minSpend && state.quote.total < c.minSpend;
+      el.innerHTML = short ? `This voucher needs a minimum spend of ${peso(c.minSpend)}. <button type="button" class="link-btn coupon-remove" data-coupon-remove>Remove</button>`
+        : voucherLine(c, state.couponMode);
+      el.className = 'coupon-msg ' + (short ? 'bad' : 'ok');
+    } else if (error) setCouponMsg('#couponMsg', error, false);
+    else setCouponMsg('#couponMsg', state.couponMode === 'off' ? 'No voucher on this booking.' : '', true);
+    renderCouponChips();
+  }
+
+  function setIiCoupon(c, mode) {
+    if (mode) ii.couponMode = mode;
+    ii.coupon = c || null;
+    $('#iiCoupon').value = c ? c.code : '';
+    const el = $('#iiCouponMsg');
+    if (c) { el.innerHTML = voucherLine(c, ii.couponMode); el.className = 'coupon-msg ok'; }
+    else setCouponMsg('#iiCouponMsg', ii.couponMode === 'off' ? 'No voucher on this booking.' : '', true);
+    showIiPrice();
+    renderCouponChips();
+  }
+
+  async function bestFor(kind, total) {
+    try { return (await api('/api/promo/best', { method: 'POST', body: JSON.stringify({ kind, total }) })).coupon; }
+    catch (e) { return null; }
+  }
+
+  async function autoPickBook() {
+    if (state.couponMode !== 'auto' || !state.quote) return;
+    const c = await bestFor('regular', state.quote.total);
+    if (state.couponMode === 'auto') setBookCoupon(c, 'auto');
+  }
+
+  async function autoPickIi() {
+    if (ii.couponMode !== 'auto' || !ii.basePrice) return;
+    const c = await bestFor('interisland', ii.basePrice);
+    if (ii.couponMode === 'auto') setIiCoupon(c, 'auto');
+  }
+
+  /** "Your vouchers" chips under each coupon box, to switch between them. */
+  function renderCouponChips() {
+    const wallet = (earn.status && earn.status.wallet) || [];
+    const draw = (sel, kind, current) => {
+      const box = $(sel); if (!box) return;
+      const list = wallet.filter((c) => c.scope === 'all' || c.scope === kind);
+      box.hidden = !list.length;
+      box.innerHTML = list.length ? '<span>Your vouchers:</span>' + list.map((c) =>
+        `<button type="button" class="coupon-chip${current && current.code === c.code ? ' on' : ''}" data-chip-kind="${kind}" data-chip="${esc(c.code)}">${esc(couponName(c))}${c.minSpend ? ' · min ' + peso(c.minSpend) : ''}</button>`).join('') : '';
+    };
+    draw('#couponChips', 'regular', state.coupon);
+    draw('#iiCouponChips', 'interisland', ii.coupon);
   }
 
   function wireVouchers() {
