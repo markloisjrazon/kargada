@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Track your cargo — KARGADA</title>
+<link rel="icon" href="/brand/favicon.ico">
+<link rel="stylesheet" href="/vendor/maplibre/maplibre-gl.css">
+<link rel="stylesheet" href="/css/styles.css">
+</head>
+<body class="trk-page">
+<header class="trk-head">
+  <a class="brand" href="/"><img src="/brand/kargada-icon.svg" alt="" width="34" height="34"><span>KARGADA</span></a>
+  <span class="trk-head-title">Cargo tracking</span>
+</header>
+<main class="trk">
+  <section class="trk-card trk-top" id="trkTop"><p class="muted">Loading tracking…</p></section>
+  <section class="trk-grid">
+    <div class="trk-card trk-mapcard">
+      <div id="trkMap" class="trk-map" aria-label="Map of the trip"></div>
+      <p class="trk-live" id="trkLive"></p>
+    </div>
+    <div class="trk-card">
+      <h3 class="trk-h">Tracking history</h3>
+      <ol class="trk-timeline" id="trkTimeline"></ol>
+    </div>
+  </section>
+  <p class="trk-foot">Updates every 15 seconds · <a href="/">Book a truck on KARGADA</a></p>
+</main>
+<script src="/vendor/maplibre/maplibre-gl.js"></script>
+<script src="/js/track.js"></script>
+</body>
+</html>

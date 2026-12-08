@@ -16,6 +16,7 @@ const legal = require('./lib/legal');
 const notify = require('./lib/notify');
 const promo = require('./lib/promo');
 const news = require('./lib/news');
+const tracking = require('./lib/tracking');
 const store = require('./lib/store');
 const { renderInvoice, renderQuotation } = require('./lib/invoice');
 const transportify = require('./lib/transportify');
@@ -427,7 +428,7 @@ const canSee = (user, record) => !!record && (isTeam(user) || record.userId === 
 /** What a customer sees of an order: driver details only once approved, no internal fields. */
 function forCustomer(b, user) {
   if (!b || isTeam(user)) return b;
-  const { driver, pricing, interisland: _cost, ...rest } = b;
+  const { driver, pricing, interisland: _cost, driverToken: _dt, ...rest } = b;
   const shown = driver && (b.status === 'CONFIRMED' || b.status === 'COMPLETED');
   return {
     ...rest,
@@ -1377,7 +1378,8 @@ const LIMITS = {
   booking: { max: 20, windowMs: 60 * 60 * 1000 },   // orders placed
   message: { max: 60, windowMs: 10 * 60 * 1000 },   // chat messages
   geo: { max: 120, windowMs: 60 * 1000 },           // address search (proxies Nominatim)
-  smsTest: { max: 5, windowMs: 60 * 60 * 1000 }     // admin "send test SMS" (costs credits)
+  smsTest: { max: 5, windowMs: 60 * 60 * 1000 },    // admin "send test SMS" (costs credits)
+  track: { max: 240, windowMs: 60 * 1000 }          // public tracking + driver GPS pings
 };
 function rateLimited(req, res, bucket) {
   const { max, windowMs } = LIMITS[bucket];
@@ -1453,6 +1455,37 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && pathname === '/api/news') return sendJson(res, 200, { posts: news.list() });
+
+    // Cargo tracking — public by secret link (customer/recipient) and driver link.
+    const trackApi = pathname.match(/^\/api\/track\/([A-Za-z0-9_-]{20,40})$/);
+    const driverApi = pathname.match(/^\/api\/driver\/([A-Za-z0-9_-]{20,40})(?:\/(location|event))?$/);
+    if (trackApi || driverApi) {
+      if (rateLimited(req, res, 'track')) return;
+      res.setHeader('Cache-Control', 'no-store');
+      if (trackApi && req.method === 'GET') {
+        const b = tracking.findBy('trackToken', trackApi[1]);
+        return b ? sendJson(res, 200, tracking.publicView(b)) : sendJson(res, 404, { error: 'Tracking link not found.' });
+      }
+      if (driverApi) {
+        const b = tracking.findBy('driverToken', driverApi[1]);
+        if (!b) return sendJson(res, 404, { error: 'This driver link is no longer valid. Ask KARGADA for a new one.' });
+        if (req.method === 'GET' && !driverApi[2]) return sendJson(res, 200, tracking.driverView(b));
+        if (req.method === 'POST' && driverApi[2]) {
+          if (!/application\/json/.test(String(req.headers['content-type'] || ''))) return sendJson(res, 415, { error: 'JSON required' });
+          if (b.status !== 'CONFIRMED') return sendJson(res, 409, { error: b.status === 'COMPLETED' ? 'This trip is completed — thank you!' : 'This trip is not active.' });
+          const body = await readBody(req).catch(() => ({}));
+          try {
+            if (driverApi[2] === 'location') return sendJson(res, 200, { ok: true, position: tracking.recordPosition(b, body) });
+            const type = String(body.type || '');
+            if (!tracking.DRIVER_TYPES.has(type)) return sendJson(res, 400, { error: 'Unknown update.' });
+            const e = tracking.addEvent(b, type, { text: body.text, by: 'driver' });
+            notify.tracking && notify.tracking(store.getBooking(b.id), e);
+            return sendJson(res, 200, { ok: true, event: e });
+          } catch (err) { return sendJson(res, 400, { error: err.message }); }
+        }
+      }
+      return sendJson(res, 405, { error: 'Method not allowed' });
+    }
     if (req.method === 'GET' && pathname === '/api/legal') return sendJson(res, 200, legal.publicInfo());
 
     if (pathname.startsWith('/api/')) {
@@ -1487,6 +1520,12 @@ const server = http.createServer(async (req, res) => {
 
       const msgMatch = pathname.match(/^\/api\/bookings\/([A-Za-z0-9-]+)\/messages$/);
       if (req.method === 'GET' && msgMatch) return apiGetMessages(res, msgMatch[1], user);
+      const trackLink = pathname.match(/^\/api\/bookings\/([A-Za-z0-9-]+)\/track$/);
+      if (req.method === 'GET' && trackLink) {
+        const b = store.getBooking(trackLink[1]);
+        if (!canSee(user, b)) return sendJson(res, 404, { error: 'Order not found' });
+        return sendJson(res, 200, { url: '/track/' + tracking.ensureTrackToken(b), ...tracking.publicView(store.getBooking(b.id)) });
+      }
 
       if (pathname.startsWith('/api/admin/')) {
         if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
@@ -1600,6 +1639,21 @@ const server = http.createServer(async (req, res) => {
         if (pathname === '/api/interisland/search') {
           if (rateLimited(req, res, 'geo')) return;
           return apiInterislandSearch(res, body);
+        }
+        const trackEv = pathname.match(/^\/api\/admin\/bookings\/([A-Za-z0-9-]+)\/(track-event|driver-link)$/);
+        if (trackEv) {
+          if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
+          const b = store.getBooking(trackEv[1]);
+          if (!b) return sendJson(res, 404, { error: 'Order not found' });
+          if (trackEv[2] === 'driver-link') {
+            if (b.status === 'CANCELLED' || b.status === 'COMPLETED') return sendJson(res, 409, { error: 'This order is closed.' });
+            return sendJson(res, 200, { url: '/d/' + tracking.ensureDriverToken(b, body.regenerate === true), trackUrl: '/track/' + tracking.ensureTrackToken(store.getBooking(b.id)) });
+          }
+          const type = String(body.type || '');
+          if (!tracking.TEAM_TYPES.has(type)) return sendJson(res, 400, { error: 'Unknown tracking update.' });
+          if (type === 'NOTE' && !String(body.text || '').trim()) return sendJson(res, 400, { error: 'Write the update.' });
+          tracking.addEvent(b, type, { text: body.text, place: body.place, by: user.email });
+          return sendJson(res, 200, withCustomer(store.getBooking(b.id)));
         }
         const statusMatch = pathname.match(/^\/api\/admin\/bookings\/([A-Za-z0-9-]+)\/status$/);
         if (statusMatch) {
@@ -1720,6 +1774,9 @@ const server = http.createServer(async (req, res) => {
       res.setHeader('Cache-Control', 'no-store');
       return sendText(res, 200, promo.landingHtml(), 'text/html; charset=utf-8');
     }
+
+    if (req.method === 'GET' && /^\/track\/[A-Za-z0-9_-]{20,40}$/.test(pathname)) return serveStatic(req, res, '/track.html');
+    if (req.method === 'GET' && /^\/d\/[A-Za-z0-9_-]{20,40}$/.test(pathname)) return serveStatic(req, res, '/driver.html');
 
     if (pathname === '/login' || pathname === '/signup') {
       if (user) return redirect(res, isTeam(user) ? '/admin' : '/');

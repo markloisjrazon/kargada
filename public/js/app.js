@@ -1012,7 +1012,7 @@
         if (chatOpen) { const l = $('#chatLog'); if (l) l.scrollTop = l.scrollHeight; $('#chatInput').focus(); }
       });
       $('#liveClose').addEventListener('click', closeLive);
-      $('#liveTrack').addEventListener('click', () => openTracking(b));
+      $('#liveTrack').addEventListener('click', () => openRealTracking(b.id));
       $('#chatForm').addEventListener('submit', (e) => { e.preventDefault(); sendChat(b.id); });
       if (chatOpen) { const l = $('#chatLog'); if (l) l.scrollTop = l.scrollHeight; }
       return;
@@ -1084,6 +1084,23 @@
       const active = (data.bookings || []).find((b) => b.status === 'SEARCHING' || b.status === 'CONFIRMED');
       if (active) showLiveOrder(active);
     } catch (err) { /* ignore */ }
+  }
+
+  // ------------------------------------------------ real cargo tracking --
+  /** Opens the order's tracking page (live truck + timeline) in a new tab. */
+  async function openRealTracking(id) {
+    const w = window.open('about:blank', '_blank');
+    try {
+      const r = await api('/api/bookings/' + encodeURIComponent(id) + '/track');
+      if (w) w.location.href = r.url; else location.href = r.url;
+    } catch (err) { if (w) w.close(); toast(err.message, true); }
+  }
+
+  async function copyTrackingLink(id) {
+    try {
+      const r = await api('/api/bookings/' + encodeURIComponent(id) + '/track');
+      copyText(location.origin + r.url, 'Tracking link copied — send it to your recipient.');
+    } catch (err) { toast(err.message, true); }
   }
 
   // ----------------------------------------------------- live tracking --
@@ -1278,6 +1295,8 @@
           <div class="order-foot">
             <span class="muted small">${esc(b.quote.vehicle.name)} · ${b.quote.distanceKm.toFixed(1)} km${b.priceUpdatedAt ? ' · <b class="price-upd">Price updated ' + new Date(b.priceUpdatedAt).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' }) + '</b>' : ''}</span>
             <span class="order-actions">
+              ${b.status !== 'CANCELLED' ? `<button class="btn primary sm" data-track-order="${esc(b.id)}">Track</button>` : ''}
+              ${b.status === 'SEARCHING' || b.status === 'CONFIRMED' ? `<button class="btn ghost sm" data-track-copy="${esc(b.id)}" title="Copy a tracking link for your recipient">Share tracking</button>` : ''}
               ${b.status === 'SEARCHING' || b.status === 'CONFIRMED' || b.status === 'PENDING' ? `<button class="btn ghost-danger sm" data-cancel="${esc(b.id)}">Cancel</button>` : ''}
               <a class="btn secondary sm" href="/invoice/${encodeURIComponent(b.id)}" target="_blank" rel="noopener" title="Open, print or save as PDF">Invoice (PDF)</a>
               ${b.status === 'SEARCHING' ? `<button class="btn primary sm" data-live="${esc(b.id)}">View search</button>` : ''}
@@ -1298,6 +1317,8 @@
         }));
       $$('[data-cancel]', list).forEach((btn) =>
         btn.addEventListener('click', () => askCancel(btn.dataset.cancel)));
+      $$('[data-track-order]', list).forEach((x) => x.addEventListener('click', () => openRealTracking(x.dataset.trackOrder)));
+      $$('[data-track-copy]', list).forEach((x) => x.addEventListener('click', () => copyTrackingLink(x.dataset.trackCopy)));
       $$('[data-coupon-order]', list).forEach((f) => f.addEventListener('submit', async (e) => {
         e.preventDefault();
         const code = f.elements.code.value.trim();
@@ -1751,9 +1772,81 @@
     $('#iiCouponApply').addEventListener('click', applyIiCoupon);
     wireVouchers();
     wireNews();
+    wireBell();
     $('#iiCoupon').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); applyIiCoupon(); } });
     clearInterval(earn.tick);
     earn.tick = setInterval(renderCouponBar, 30000);   // keep the countdown fresh
+  }
+
+  // ------------------------------------------------- notification bell --
+  // Order updates, news and voucher reminders — in one bell for every user.
+  const BELL_SEEN = 'kargada.bellSeen';
+  const bell = { items: [], orders: [], timer: null };
+  const ORDER_EV = { DRIVER_ASSIGNED: ['🧑‍✈️', 'Driver assigned'], ON_THE_WAY: ['🛣️', 'Driver on the way to pick-up'], PICKED_UP: ['📦', 'Cargo picked up'],
+    IN_TRANSIT: ['🚚', 'Your cargo is in transit'], ON_FERRY: ['⛴️', 'Your cargo is on the RoRo ferry'], ARRIVED: ['📍', 'Truck arrived at drop-off'],
+    DELIVERED: ['✅', 'Delivered'], CANCELLED: ['✖', 'Order cancelled'], NOTE: ['ℹ️', 'Trip update'] };
+  const bellSeen = () => { try { return localStorage.getItem(BELL_SEEN) || ''; } catch (e) { return ''; } };
+  const relTime = (iso) => { const m = Math.round((Date.now() - Date.parse(iso)) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : new Date(iso).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' }); };
+
+  function bellItems() {
+    const out = [];
+    for (const b of bell.orders) {
+      const ev = [];
+      if (b.confirmedAt) ev.push({ type: 'DRIVER_ASSIGNED', at: b.confirmedAt, text: b.driver ? b.driver.name + ' · ' + (b.driver.plateNumber || '') : '' });
+      (b.trackEvents || []).forEach((e) => ev.push(e));
+      if (b.completedAt) ev.push({ type: 'DELIVERED', at: b.completedAt, text: 'Thank you for booking with KARGADA!' });
+      if (b.cancelledAt) ev.push({ type: 'CANCELLED', at: b.cancelledAt, text: b.cancelReason || '' });
+      ev.forEach((e) => { const [ic, label] = ORDER_EV[e.type] || ['•', 'Update'];
+        out.push({ at: e.at, icon: ic, title: `${label} — ${b.id}`, text: [e.place, e.text].filter(Boolean).join(' · '), go: 'track:' + b.id }); });
+    }
+    (news.posts || []).forEach((p) => out.push({ at: p.date + 'T08:00:00+08:00', icon: '📰', title: p.title, text: p.tag, go: 'news' }));
+    ((earn.status && earn.status.wallet) || []).forEach((c) => {
+      const left = Date.parse(c.expiresAt) - Date.now();
+      if (left > 0 && left < 3 * 3600e3) out.push({ at: new Date(Date.parse(c.expiresAt) - 3 * 3600e3).toISOString(), icon: '⏰', title: `Your ${couponName(c)} voucher expires soon`, text: 'Use it before ' + new Date(c.expiresAt).toLocaleTimeString('en-PH', { hour: 'numeric', minute: '2-digit' }), go: 'vouchers' });
+    });
+    const claimable = (vch.list || []).filter((v) => v.state === 'available').length;
+    if (claimable) out.push({ at: new Date(new Date().setHours(0, 0, 0, 0)).toISOString(), icon: '🎟️', title: `${claimable} voucher${claimable === 1 ? '' : 's'} ready to claim`, text: 'Claim and they apply automatically at checkout', go: 'vouchers' });
+    return out.filter((x) => Date.parse(x.at) <= Date.now() + 60000).sort((a, z) => z.at.localeCompare(a.at)).slice(0, 30);
+  }
+
+  function renderBell() {
+    bell.items = bellItems();
+    const seen = bellSeen();
+    const unread = bell.items.filter((x) => new Date(x.at).toISOString() > seen).length;
+    const c = $('#bellCount'); c.hidden = !unread; c.textContent = unread > 9 ? '9+' : unread;
+    $('#bellList').innerHTML = bell.items.length ? bell.items.map((x, i) => `<li class="${new Date(x.at).toISOString() > seen ? 'unread' : ''}" data-bell="${i}">
+        <span class="bell-ic">${x.icon}</span><div><b>${esc(x.title)}</b>${x.text ? `<p>${esc(x.text)}</p>` : ''}<small>${relTime(x.at)}</small></div></li>`).join('')
+      : '<li class="bell-empty">No notifications yet.</li>';
+  }
+
+  async function refreshBell() {
+    try { bell.orders = (await api('/api/bookings')).bookings || []; } catch (e) { /* offline */ }
+    if (!news.posts) await loadNews(true);
+    if (!vch.list) { try { vch.list = (await api('/api/vouchers')).vouchers; } catch (e) { /* ignore */ } }
+    renderBell();
+  }
+
+  function wireBell() {
+    const panel = $('#bellPanel'), btn = $('#bellBtn');
+    const close = () => { panel.hidden = true; btn.setAttribute('aria-expanded', 'false'); };
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const open = panel.hidden;
+      panel.hidden = !open; btn.setAttribute('aria-expanded', String(open));
+      if (open) refreshBell();
+    });
+    $('#bellAll').addEventListener('click', () => { try { localStorage.setItem(BELL_SEEN, new Date().toISOString()); } catch (e) { /* ignore */ } renderBell(); });
+    $('#bellList').addEventListener('click', (e) => {
+      const li = e.target.closest('[data-bell]'); if (!li) return;
+      const it = bell.items[Number(li.dataset.bell)]; if (!it) return;
+      close();
+      if (it.go.startsWith('track:')) openRealTracking(it.go.slice(6)); else showView(it.go);
+    });
+    document.addEventListener('click', (e) => { if (!panel.hidden && !e.target.closest('.bell-wrap')) close(); });
+    // Opening the panel marks everything read after a moment.
+    btn.addEventListener('click', () => setTimeout(() => { if (!panel.hidden) { try { localStorage.setItem(BELL_SEEN, new Date().toISOString()); } catch (e) { /* ignore */ } $('#bellCount').hidden = true; } }, 2500));
+    refreshBell();
+    bell.timer = setInterval(() => { if (!document.hidden) refreshBell(); }, 60000);
   }
 
   // -------------------------------------------------------------- news --
@@ -1789,7 +1882,7 @@
       const b = e.target.closest('[data-news-cta]'); if (!b) return;
       const a = b.dataset.newsCta;
       if (a === 'share') { openShare(); return; }
-      showView(a === 'vouchers' ? 'vouchers' : a === 'interisland' ? 'interisland' : 'book');
+      showView(a === 'vouchers' ? 'vouchers' : a === 'interisland' ? 'interisland' : a === 'orders' ? 'orders' : 'book');
     });
     loadNews(true);
   }

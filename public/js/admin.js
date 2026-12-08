@@ -330,6 +330,8 @@
         ${kv('Last edited', when(b.driver.updatedAt) + ' by ' + esc(b.driver.updatedBy || '—'))}
         ${b.status === 'SEARCHING' || b.status === 'PENDING' ? '<p class="muted small">Saved, not yet approved.</p>' : ''}`
         : `<p class="muted small">${b.assignedDriver ? esc(b.assignedDriver) + ' — no contact or truck details yet. Use <b>Edit driver</b> to add them.' : 'No driver yet.'}</p>`}
+      <h4 class="mini-title">Live tracking</h4>
+      <div id="adminTrack">${trackBlock(b)}</div>
       <h4 class="mini-title">Charges</h4>
       ${b.pricingInfo && b.pricingInfo.cost ? `<div class="kv admin-only"><span>Your cost · margin</span><span>${peso(b.pricingInfo.cost)} · <b class="${b.pricingInfo.margin < 0 ? 'neg' : 'pos'}">${peso(b.pricingInfo.margin)}</b> (${b.pricingInfo.markupPct}%)</span></div>` : ''}
       ${(b.pricingInfo && b.pricingInfo.history || []).map((h) => `<div class="kv admin-only"><span>Price changed ${when(h.at)}</span><span>${peso(h.from)} → ${peso(h.to)} · ${esc(h.by)}</span></div>`).join('')}
@@ -357,8 +359,64 @@
       ${kv('Cancelled', b.cancelledAt && when(b.cancelledAt) + ' by ' + esc(b.cancelledBy || '—') + (b.cancelReason ? ' · ' + esc(b.cancelReason) : ''))}
       <div id="adminChat"></div>`;
     $('#detailFoot').innerHTML = actionButtons(b, true);
+    wireTrack(b);
     openModal($('#detailSheet'));
     loadAdminChat(b);
+  }
+
+  // ------------------------------------------------ admin: live tracking --
+  const TRACK_LABEL = { BOOKED: 'Order placed', DRIVER_ASSIGNED: 'Driver assigned', ON_THE_WAY: 'On the way to pick-up', PICKED_UP: 'Cargo picked up',
+    IN_TRANSIT: 'In transit', ON_FERRY: 'On the RoRo ferry', ARRIVED: 'Arrived at drop-off', DELIVERED: 'Delivered', NOTE: 'Update' };
+  const agoTxt = (iso) => { const m = Math.round((Date.now() - Date.parse(iso)) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : Math.round(m / 60) + ' h ago'; };
+
+  function trackBlock(b) {
+    if (b.status === 'CANCELLED') return '<p class="muted small">Order cancelled.</p>';
+    const live = b.position && Date.now() - Date.parse(b.position.at) < 10 * 60000;
+    const events = (b.trackEvents || []).slice().reverse();
+    const open = b.status === 'CONFIRMED';
+    return `
+      <p class="small">${b.position ? `${live ? '<span class="live-dot"></span><b>Driver is sharing live location</b>' : 'Driver location paused'} · last update ${agoTxt(b.position.at)}${b.position.speed != null ? ' · ' + b.position.speed + ' km/h' : ''}`
+        : open ? 'The driver has not shared a location yet. Send them the <b>driver link</b> (Viber/SMS) — they open it on their phone and tap “Start sharing”.' : 'Approve a driver to start live tracking.'}</p>
+      <div class="track-admin-btns">
+        ${open ? '<button class="btn primary sm" data-trk-driver>Copy driver link</button>' : ''}
+        <button class="btn secondary sm" data-trk-customer>Copy customer tracking link</button>
+        <button class="btn ghost sm" data-trk-open>Open tracking page</button>
+      </div>
+      ${open ? `<div class="track-admin-steps">${['ON_THE_WAY', 'PICKED_UP', 'IN_TRANSIT', ...(b.interisland || (b.quote && b.quote.interisland) ? ['ON_FERRY'] : []), 'ARRIVED']
+        .map((t) => `<button class="chip-btn${events.some((e) => e.type === t) ? ' done' : ''}" data-trk-step="${t}">${TRACK_LABEL[t]}</button>`).join('')}</div>
+      <form class="track-admin-note" data-trk-note>
+        <input class="input" name="place" maxlength="120" placeholder="Where? e.g. NLEX Balintawak">
+        <input class="input" name="text" maxlength="200" placeholder="Update for the customer, e.g. Light traffic, ETA 3 PM">
+        <button class="btn secondary sm" type="submit">Post update</button>
+      </form>` : ''}
+      ${events.length ? `<ul class="track-admin-log">${events.slice(0, 6).map((e) => `<li><b>${esc(TRACK_LABEL[e.type] || e.type)}</b>${e.place ? ' · ' + esc(e.place) : ''}${e.text ? ' — ' + esc(e.text) : ''}<small>${when(e.at)} · ${esc(e.by === 'driver' ? 'driver' : e.by || '')}</small></li>`).join('')}</ul>` : ''}`;
+  }
+
+  function wireTrack(b) {
+    const box = $('#adminTrack'); if (!box) return;
+    const copy = async (text, msg) => { try { await navigator.clipboard.writeText(text); toast(msg); } catch (e) { window.prompt('Copy this link:', text); } };
+    const links = async (regenerate) => api('/api/admin/bookings/' + encodeURIComponent(b.id) + '/driver-link', { method: 'POST', body: JSON.stringify({ regenerate: !!regenerate }) });
+    box.onclick = async (e) => {
+      try {
+        if (e.target.closest('[data-trk-driver]')) { const r = await links(); copy(location.origin + r.url, 'Driver link copied — send it to the driver by Viber or SMS.'); return; }
+        if (e.target.closest('[data-trk-customer]')) {
+          const r = b.status === 'CONFIRMED' ? await links() : await api('/api/bookings/' + encodeURIComponent(b.id) + '/track').then((x) => ({ trackUrl: x.url }));
+          copy(location.origin + r.trackUrl, 'Customer tracking link copied.'); return;
+        }
+        if (e.target.closest('[data-trk-open]')) { const r = await api('/api/bookings/' + encodeURIComponent(b.id) + '/track'); window.open(r.url, '_blank', 'noopener'); return; }
+        const st = e.target.closest('[data-trk-step]');
+        if (st) { const nb = await api('/api/admin/bookings/' + encodeURIComponent(b.id) + '/track-event', { method: 'POST', body: JSON.stringify({ type: st.dataset.trkStep }) }); refreshTrack(nb); toast('Customer tracking updated.'); }
+      } catch (err) { toast(err.message, true); }
+    };
+    box.onsubmit = async (e) => {
+      const f = e.target.closest('[data-trk-note]'); if (!f) return;
+      e.preventDefault();
+      try {
+        const nb = await api('/api/admin/bookings/' + encodeURIComponent(b.id) + '/track-event', { method: 'POST', body: JSON.stringify({ type: 'NOTE', text: f.text.value, place: f.place.value }) });
+        refreshTrack(nb); toast('Update posted to the customer.');
+      } catch (err) { toast(err.message, true); }
+    };
+    function refreshTrack(nb) { Object.assign(b, nb); box.innerHTML = trackBlock(b); }
   }
 
   // -------------------------------------------- admin: order conversation --
