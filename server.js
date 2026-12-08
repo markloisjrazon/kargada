@@ -648,7 +648,7 @@ function apiAdminSetVat(res, id, body, user) {
     breakdown: { ...q.breakdown, baseFare: r2(q.breakdown.baseFare * factor), distanceFare: r2(q.breakdown.distanceFare * factor),
       stopFee: r2(q.breakdown.stopFee * factor), servicesTotal: r2(q.breakdown.servicesTotal * factor),
       subtotal: total, total, vatableSales, vat: type === 'vatable' ? r2(total - vatableSales) : 0 } };
-  const finalQuote = quote.discount ? promo.applyDiscount(quote, quote.discount.pct, quote.discount.code, type) : quote;
+  const finalQuote = promo.reapply(quote, type);
   store.updateBooking(id, { quote: finalQuote, vatType: type, vatReference: type === 'vatable' ? '' : reference,
     vatSetBy: user.email, vatSetAt: new Date().toISOString() });
   console.log('[vat]', id, from, '->', type, 'by', user.email);
@@ -674,13 +674,13 @@ function apiAdminSetPrice(res, id, body, user) {
   } else {
     const t = Number(body.total);
     if (!(t > 0 && t < 10000000)) return sendJson(res, 400, { error: 'Enter a valid total price.' });
-    const gross = disc ? r2(t / (1 - disc.pct / 100)) : t;   // the total entered is what the customer pays
+    const gross = promo.grossFor(t, disc);   // the total entered is what the customer pays
     transport = r2(gross - p.others);
     if (!(transport > 0)) return sendJson(res, 400, { error: 'The total must be more than the extras (' + p.others + ').' });
   }
   const before = booking.quote.total;
   const repriced = repriceQuote(base.quote, p, transport);
-  const quote = disc ? promo.applyDiscount(repriced, disc.pct, disc.code, booking.vatType) : repriced;
+  const quote = disc ? promo.applyDiscount(repriced, disc, booking.vatType) : repriced;
   const entry = { at: new Date().toISOString(), by: user.email, from: before, to: quote.total,
     mode: body.mode === 'markup' ? 'markup' : 'total', reason: String(body.reason || '').trim().slice(0, 200) };
   const pricing = { ...(booking.pricing || {}), originalTotal: (booking.pricing && booking.pricing.originalTotal) || before,
@@ -986,10 +986,10 @@ async function apiCreateBooking(req, res, body, user) {
   if (distanceKm > 3000) return sendJson(res, 400, { error: 'That route is too long for land delivery — try Interisland.' });
   const pickupAt = body.pickupAt && !Number.isNaN(new Date(body.pickupAt).getTime()) ? new Date(body.pickupAt).toISOString() : new Date().toISOString();
 
-  const coupon = await couponFromBody(body, user);
-  if (coupon && coupon.error) return sendJson(res, 400, { error: coupon.error });
   let quote = await quoteFor({ ...body, pickup, destinations, points: [pickup, ...destinations], distanceKm, pickupAt, stops: destinations.length });
-  if (coupon && quote && !quote.error) quote = promo.applyDiscount(quote, coupon.pct, coupon.code, 'vatable');
+  const coupon = await couponFromBody(body, user, { kind: 'regular', total: quote && quote.total });
+  if (coupon && coupon.error) return sendJson(res, 400, { error: coupon.error });
+  if (coupon && quote && !quote.error) quote = promo.applyDiscount(quote, coupon.spec, 'vatable');
   const quotationId = body.quotationId && store.getQuotation(body.quotationId) ? body.quotationId : null;
 
   const booking = store.createBooking({
@@ -1029,12 +1029,12 @@ async function apiCreateBooking(req, res, body, user) {
 // ---------------------------------------------------------- interisland --
 // ------------------------------------------------------------------ promo --
 
-/** A coupon code sent with a booking: null (none), { error } or { code, pct }. */
-async function couponFromBody(body, user) {
+/** A coupon code sent with a booking: null (none), { error } or { code, spec }. */
+async function couponFromBody(body, user, ctx) {
   const code = String((body && body.coupon) || '').trim();
   if (!code) return null;
-  const r = promo.check(user, code);
-  return r.ok ? { code: r.coupon.code, pct: r.pct } : { error: r.error };
+  const r = promo.check(user, code, ctx);
+  return r.ok ? { code: r.coupon.code, spec: r.spec } : { error: r.error };
 }
 
 /** Use a coupon on an active order from the Orders page (once, before completion). */
@@ -1045,9 +1045,9 @@ function apiApplyCoupon(res, id, body, user) {
     return sendJson(res, 409, { error: 'Coupons can only be used on orders that are not yet completed or cancelled.' });
   }
   if (booking.quote.discount) return sendJson(res, 409, { error: 'This order already has a coupon.' });
-  const r = promo.check(user, body.code);
+  const r = promo.check(user, body.code, { kind: booking.interisland ? 'interisland' : 'regular', total: booking.quote.total, bookingId: id });
   if (!r.ok) return sendJson(res, 400, { error: r.error });
-  const quote = promo.applyDiscount(booking.quote, r.pct, r.coupon.code, booking.vatType);
+  const quote = promo.applyDiscount(booking.quote, r.spec, booking.vatType);
   store.updateBooking(id, { quote });
   promo.redeem(r.coupon.code, id);
   console.log('[promo] coupon', r.coupon.code, 'used on', id);
@@ -1121,9 +1121,9 @@ async function apiCreateInterisland(req, res, body, user) {
     interisland: { from: q.from, to: q.to, transit: q.transit || '1–5 days',
       ...(q.legs ? { ferries: q.legs.map((l) => `${l.from} → ${l.to}`) } : {}) }
   };
-  const coupon = await couponFromBody(body, user);
+  const coupon = await couponFromBody(body, user, { kind: 'interisland', total: quote.total });
   if (coupon && coupon.error) return sendJson(res, 400, { error: coupon.error });
-  const finalQuote = coupon ? promo.applyDiscount(quote, coupon.pct, coupon.code, 'vatable') : quote;
+  const finalQuote = coupon ? promo.applyDiscount(quote, coupon.spec, 'vatable') : quote;
   const booking = store.createBooking({
     userId: user.id,
     pickup,
@@ -1341,6 +1341,7 @@ const server = http.createServer(async (req, res) => {
 
       if (req.method === 'GET' && pathname === '/api/config') return apiConfig(res);
       if (req.method === 'GET' && pathname === '/api/promo') return sendJson(res, 200, promo.status(user));
+      if (req.method === 'GET' && pathname === '/api/vouchers') return sendJson(res, 200, promo.vouchers(user));
       if (req.method === 'GET' && pathname === '/api/interisland') return sendJson(res, 200, interisland.priceList());
       if (req.method === 'GET' && pathname === '/api/reverse') {
         if (rateLimited(req, res, 'geo')) return;
@@ -1434,8 +1435,14 @@ const server = http.createServer(async (req, res) => {
           catch (err) { return sendJson(res, 400, { error: err.message }); }
         }
         if (pathname === '/api/promo/check') {
-          const r = promo.check(user, body.code);
+          const ctx = { kind: ['regular', 'interisland'].includes(body.kind) ? body.kind : undefined,
+            total: Number(body.total) > 0 ? Number(body.total) : undefined };
+          const r = promo.check(user, body.code, ctx);
           return r.ok ? sendJson(res, 200, { ok: true, pct: r.pct, coupon: r.coupon }) : sendJson(res, 400, { error: r.error });
+        }
+        if (pathname === '/api/vouchers/claim') {
+          try { return sendJson(res, 200, { ok: true, coupon: promo.claim(user, String(body.id || '')) }); }
+          catch (err) { return sendJson(res, 400, { error: err.message }); }
         }
         const couponMatch = pathname.match(/^\/api\/bookings\/([A-Za-z0-9-]+)\/coupon$/);
         if (couponMatch) return apiApplyCoupon(res, couponMatch[1], body, user);

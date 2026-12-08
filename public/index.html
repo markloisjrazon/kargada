@@ -26,6 +26,7 @@
     <button class="tab" data-view="orders">Orders</button>
     <button class="tab" data-view="fleet">Vehicles &amp; rates</button>
     <button class="tab" data-view="interisland">Interisland</button>
+    <button class="tab" data-view="vouchers">Vouchers <span class="tab-badge" id="voucherBadge" hidden></span></button>
   </nav>
 
   <div class="account">
@@ -198,6 +199,16 @@
     <h2 class="page-title">Orders</h2>
     <p class="page-sub">Your bookings, newest first. Each one has a printable invoice.</p>
     <div class="orders" id="ordersList"></div>
+    <div class="site-foot" data-legal-footer></div>
+  </div>
+</main>
+
+<!-- ======================================================= VOUCHERS VIEW -->
+<main id="view-vouchers" class="view">
+  <div class="page">
+    <h2 class="page-title">Vouchers</h2>
+    <p class="page-sub">Claim a voucher, then use its code on a booking or an active order. The timer starts when you claim.</p>
+    <div class="vouchers" id="voucherList"><p class="muted">Loading vouchers…</p></div>
     <div class="site-foot" data-legal-footer></div>
   </div>
 </main>

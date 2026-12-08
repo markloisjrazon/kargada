@@ -515,7 +515,7 @@
     if (!state.distanceKm) meta = 'Set a route to see the price';
     else if (!state.vehicleId) meta = state.distanceKm.toFixed(1) + ' km · choose a vehicle';
     else meta = (state.quote ? state.quote.distanceKm : state.distanceKm).toFixed(1) + ' km · VAT inclusive' +
-      (state.coupon && state.quote ? ' · ' + state.coupon.pct + '% coupon applied' : '');
+      (state.coupon && state.quote ? (couponOff(state.quote.total, state.coupon) ? ' · ' + couponName(state.coupon) + ' voucher applied' : ' · voucher needs ' + peso(state.coupon.minSpend) + ' minimum') : '');
     $('#priceKm').textContent = meta;
     refreshSteps();
   }
@@ -786,7 +786,8 @@
     q.services.filter((s) => s.price === 0).forEach((s) =>
       rows.push(`<div class="kv"><span>${esc(s.name)}</span><span class="free">Free</span></div>`));
     const total = couponTotal(b.total);
-    if (state.coupon) rows.push(`<div class="kv discount"><span>Promo coupon ${esc(state.coupon.code)} — ${state.coupon.pct}% off</span><span>−${peso(r2(b.total - total))}</span></div>`);
+    if (state.coupon && total < b.total) rows.push(`<div class="kv discount"><span>Voucher ${esc(state.coupon.code)} — ${esc(couponName(state.coupon))}</span><span>−${peso(r2(b.total - total))}</span></div>`);
+    else if (state.coupon) rows.push(`<div class="kv discount"><span>Voucher ${esc(state.coupon.code)} needs a minimum spend of ${peso(state.coupon.minSpend)}</span><span>—</span></div>`);
     const vatable = r2(total / 1.12);
     rows.push(`<div class="kv total"><span>Total</span><span>${peso(total)}</span></div>`);
     rows.push(`<p class="vat">Includes VAT 12% ${peso(r2(total - vatable))} · VATable sales ${peso(vatable)}</p>`);
@@ -1294,7 +1295,7 @@
         if (!code) return toast('Enter your coupon code.', true);
         try {
           await api('/api/bookings/' + encodeURIComponent(f.dataset.couponOrder) + '/coupon', { method: 'POST', body: JSON.stringify({ code }) });
-          toast('Coupon applied — 2% off is now on your invoice.');
+          toast('Voucher applied — the discount is now on your invoice.');
           loadOrders(); loadPromo();
         } catch (err) { toast(err.message, true); }
       }));
@@ -1410,6 +1411,7 @@
   function prepInterislandForm() {
     $('#iiNotes').value = '';
     ii.coupon = null; $('#iiCoupon').value = ''; setCouponMsg('#iiCouponMsg', '');
+    usePendingIi();
     const min = new Date(Date.now() + 49 * 3600 * 1000); min.setMinutes(0, 0, 0);
     const local = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
     $('#iiWhen').min = local(min); $('#iiWhen').value = local(min);
@@ -1433,6 +1435,7 @@
     $('#iiToName').textContent = to;
     $('#iiPickup').value = ''; $('#iiDropoff').value = ''; $('#iiNotes').value = '';
     ii.coupon = null; $('#iiCoupon').value = ''; setCouponMsg('#iiCouponMsg', '');
+    usePendingIi();
     const min = new Date(Date.now() + 49 * 3600 * 1000); min.setMinutes(0, 0, 0);
     const local = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
     $('#iiWhen').min = local(min); $('#iiWhen').value = local(min);
@@ -1511,7 +1514,14 @@
 
   // ---------------------------------------------- share & earn coupons --
   const r2 = (n) => Math.round(n * 100) / 100;
-  const couponTotal = (t) => (state.coupon ? r2(t - r2(t * state.coupon.pct / 100)) : t);
+  /** Amount a coupon takes off a pre-discount total (0 if under its minimum spend). */
+  const couponOff = (t, c) => {
+    if (!c || (c.minSpend && t < c.minSpend)) return 0;
+    const off = c.fixed ? c.fixed : c.cap ? Math.min(t * c.pct / 100, c.cap) : t * c.pct / 100;
+    return r2(Math.min(t, off));
+  };
+  const couponName = (c) => c.fixed ? peso(c.fixed) + ' off' : c.pct + '% off' + (c.cap ? ' (max ' + peso(c.cap) + ')' : '');
+  const couponTotal = (t) => r2(t - couponOff(t, state.coupon));
   const SHARE_APPS = [
     { id: 'facebook', name: 'Facebook' }, { id: 'messenger', name: 'Messenger' }, { id: 'x', name: 'X' },
     { id: 'instagram', name: 'Instagram' }, { id: 'whatsapp', name: 'WhatsApp' }, { id: 'viber', name: 'Viber' },
@@ -1538,16 +1548,18 @@
     renderCouponBar();
     renderPromoState();
     if ($('#shareSheet').classList.contains('open')) renderShare();
+    if (vch.list) loadVouchers();
   }
 
   function renderCouponBar() {
-    const c = earn.status && earn.status.coupon;
+    const c = earn.status && (earn.status.wallet || []).find((x) => Date.parse(x.expiresAt) > Date.now());
+    earn.barCoupon = c || null;
     const bar = $('#couponBar');
-    const live = c && c.status === 'active' && Date.parse(c.expiresAt) > Date.now();
+    const live = Boolean(c);
     bar.hidden = !live;
     if (!live) return;
     bar.innerHTML = `<span class="cb-ticket">🎟</span>
-      <span>Your <b>${c.pct}% off</b> coupon <b class="cb-code">${esc(c.code)}</b> — use it within <b>${left(c.expiresAt)}</b> (expires ${new Date(c.expiresAt).toLocaleString('en-PH', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })})</span>
+      <span>Your <b>${esc(couponName(c))}</b> ${c.source === 'voucher' ? 'voucher' : 'coupon'} <b class="cb-code">${esc(c.code)}</b> — use it within <b>${left(c.expiresAt)}</b> (expires ${new Date(c.expiresAt).toLocaleString('en-PH', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })})</span>
       <button class="btn secondary sm" type="button" data-copy-coupon>Copy</button>
       <button class="btn primary sm" type="button" data-use-coupon>Use on a booking</button>`;
   }
@@ -1658,10 +1670,12 @@
     const code = $('#couponInput').value.trim();
     if (!code) { state.coupon = null; setCouponMsg('#couponMsg', ''); updateFooter(); if (state.step === 3) renderBreakdown(); return; }
     try {
-      const r = await api('/api/promo/check', { method: 'POST', body: JSON.stringify({ code }) });
-      state.coupon = { code: r.coupon.code, pct: r.pct };
+      const r = await api('/api/promo/check', { method: 'POST', body: JSON.stringify({ code, kind: 'regular' }) });
+      state.coupon = r.coupon;
       $('#couponInput').value = r.coupon.code;
-      setCouponMsg('#couponMsg', `✓ ${r.pct}% off applied. Expires in ${left(r.coupon.expiresAt)}.`, true);
+      const short = state.quote && r.coupon.minSpend && state.quote.total < r.coupon.minSpend;
+      setCouponMsg('#couponMsg', short ? `Saved — this voucher needs a minimum spend of ${peso(r.coupon.minSpend)}.`
+        : `✓ ${couponName(r.coupon)} applied. Expires in ${left(r.coupon.expiresAt)}.`, !short);
     } catch (e) {
       state.coupon = null;
       setCouponMsg('#couponMsg', e.message, false);
@@ -1675,14 +1689,14 @@
     const show = () => {
       const base = ii.basePrice || 0;
       $('#iiPrice').innerHTML = ii.coupon
-        ? `${peso(r2(base - r2(base * ii.coupon.pct / 100)))} <s class="ii-was">${peso(base)}</s>` : peso(base);
+        ? `${peso(r2(base - couponOff(base, ii.coupon)))} <s class="ii-was">${peso(base)}</s>` : peso(base);
     };
     if (!code) { ii.coupon = null; setCouponMsg('#iiCouponMsg', ''); show(); return; }
     try {
-      const r = await api('/api/promo/check', { method: 'POST', body: JSON.stringify({ code }) });
-      ii.coupon = { code: r.coupon.code, pct: r.pct };
+      const r = await api('/api/promo/check', { method: 'POST', body: JSON.stringify({ code, kind: 'interisland', total: ii.basePrice || undefined }) });
+      ii.coupon = r.coupon;
       $('#iiCoupon').value = r.coupon.code;
-      setCouponMsg('#iiCouponMsg', `✓ ${r.pct}% off applied to this booking.`, true);
+      setCouponMsg('#iiCouponMsg', `✓ ${couponName(r.coupon)} applied to this booking.`, true);
     } catch (e) { ii.coupon = null; setCouponMsg('#iiCouponMsg', e.message, false); }
     show();
   }
@@ -1692,15 +1706,10 @@
       if (e.target.closest('[data-open-share]')) { e.preventDefault(); openShare(); return; }
       const sa = e.target.closest('[data-share-app]'); if (sa) { doShare(sa.dataset.shareApp); return; }
       if (e.target.closest('[data-copy-link]')) { copyText($('#shareLinkInput').value, 'Link copied.'); return; }
-      const c = earn.status && earn.status.coupon;
+      const inShare = e.target.closest('#shareSheet');
+      const c = earn.status && (inShare ? earn.status.coupon : (earn.barCoupon || earn.status.coupon));
       if (e.target.closest('[data-copy-coupon]') && c) { copyText(c.code, 'Coupon code copied.'); return; }
-      if (e.target.closest('[data-use-coupon]') && c) {
-        closeModal($('#shareSheet'));
-        $('#couponInput').value = c.code; $('#iiCoupon').value = c.code;
-        if ($('#iiSheet').classList.contains('open')) { applyIiCoupon(); return; }
-        showView('book'); applyBookCoupon();
-        toast(state.step === 3 ? 'Coupon applied.' : 'Coupon added — it comes off your total when you book.');
-      }
+      if (e.target.closest('[data-use-coupon]') && c) { closeModal($('#shareSheet')); useCoupon(c); }
     });
     $('#couponApply').addEventListener('click', applyBookCoupon);
     $('#couponInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); applyBookCoupon(); } });
@@ -1710,9 +1719,133 @@
       }
     });
     $('#iiCouponApply').addEventListener('click', applyIiCoupon);
+    wireVouchers();
     $('#iiCoupon').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); applyIiCoupon(); } });
     clearInterval(earn.tick);
     earn.tick = setInterval(renderCouponBar, 30000);   // keep the countdown fresh
+  }
+
+  // ---------------------------------------------------------- vouchers --
+  const vch = { list: null, tick: null };
+  const SCOPE_LABEL = { interisland: 'Interisland only', regular: 'City / provincial only' };
+  const fmtDate = (iso) => new Date(iso).toLocaleDateString('en-PH', { timeZone: 'Asia/Manila', month: 'short', day: 'numeric', year: 'numeric' });
+  const longLeft = (iso) => {
+    const ms = Date.parse(iso) - Date.now();
+    if (ms <= 0) return 'ended';
+    const d = Math.floor(ms / 86400e3), h = Math.floor((ms % 86400e3) / 3600e3), m = Math.floor((ms % 3600e3) / 60e3), sec = Math.floor((ms % 60e3) / 1000);
+    return d ? `${d}d ${h}h ${m}m` : `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+  };
+
+  async function loadVouchers() {
+    try { vch.list = (await api('/api/vouchers')).vouchers; } catch (e) { $('#voucherList').innerHTML = '<div class="empty">Could not load vouchers right now.</div>'; return; }
+    renderVouchers();
+  }
+
+  function renderVoucherBadge() {
+    const n = (vch.list || []).filter((v) => v.state === 'available' || v.state === 'share').length;
+    const b = $('#voucherBadge'); b.hidden = !n; b.textContent = n;
+  }
+
+  function renderVouchers() {
+    renderVoucherBadge();
+    const el = $('#voucherList');
+    if (!el || !vch.list) return;
+    const order = { available: 0, share: 0, claimed: 1, soon: 2, used: 3, ineligible: 4, expired: 4, ended: 5 };
+    const list = [...vch.list].sort((a, b) => (a.id === 'first10' ? -1 : b.id === 'first10' ? 1 : order[a.state] - order[b.state]));
+    el.innerHTML = list.map((v) => {
+      const cond = [v.minSpend ? 'Min. Spend ' + peso(v.minSpend) : 'No minimum spend', v.cap ? 'Capped at ' + peso(v.cap) : '']
+        .filter(Boolean).join(' · ');
+      const c = v.coupon;
+      let side = '', timer = '';
+      if (v.state === 'available') {
+        side = `<button class="btn primary vc-claim" type="button" data-claim="${esc(v.id)}">Claim</button>`;
+        if (v.validTill) timer = `<span class="vc-timer" data-until="${esc(v.validTill)}">Ends in ${longLeft(v.validTill)}</span>`;
+      } else if (v.state === 'share') {
+        side = `<button class="btn primary vc-claim" type="button" data-open-share>Share to claim</button>`;
+      } else if (v.state === 'claimed') {
+        side = `<button class="btn primary vc-claim" type="button" data-use-voucher="${esc(c.code)}">Use now</button>`;
+        timer = `<span class="vc-timer live" data-until="${esc(c.expiresAt)}">⏱ Use within ${longLeft(c.expiresAt)}</span>`;
+      } else {
+        const label = { used: 'Used', expired: 'Expired', ended: 'Ended', soon: 'Soon', ineligible: 'Not eligible' }[v.state];
+        side = `<span class="vc-state">${label}</span>`;
+      }
+      const note = v.state === 'claimed' ? `Code <b class="vc-code">${esc(c.code)}</b> <button class="text-btn" type="button" data-copy-code="${esc(c.code)}">Copy</button>`
+        : v.state === 'used' && c ? 'Used on order ' + esc(c.bookingId || '')
+        : v.state === 'ineligible' ? 'For first-time customers — your account already has a booking.'
+        : v.state === 'soon' && v.validFrom ? 'Claim from ' + fmtDate(v.validFrom)
+        : v.state === 'share' || (v.id === 'share' && v.state !== 'expired') ? 'Share your KARGADA link — when a friend opens it, this voucher is yours.'
+        : `Timer: ${v.hours} hours from the moment you claim.`;
+      const till = v.state === 'claimed' ? 'Expires: ' + new Date(c.expiresAt).toLocaleString('en-PH', { timeZone: 'Asia/Manila', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })
+        : v.validTill ? 'Valid till: ' + fmtDate(v.validTill) : 'Valid while the promo runs';
+      const dim = ['used', 'expired', 'ended', 'ineligible'].includes(v.state);
+      return `<article class="voucher${dim ? ' dim' : ''}${v.firstBooking ? ' hero' : ''}">
+        <div class="vc-logo"><img src="/brand/kargada-icon.svg" alt="" width="34" height="34"><span>KARGADA</span></div>
+        <div class="vc-body">
+          <span class="vc-type">${esc(v.type)}${v.tag ? ` <em class="vc-tag">${esc(v.tag)}</em>` : ''}</span>
+          <b class="vc-title">${esc(v.title)}</b>
+          <span class="vc-cond">${esc(cond)}</span>
+          ${v.scope !== 'all' ? `<span class="vc-scope">${esc(SCOPE_LABEL[v.scope] || v.scope)}</span>` : v.firstBooking ? '<span class="vc-scope">First booking only</span>' : ''}
+          <span class="vc-till">${esc(till)} ${timer}</span>
+          <span class="vc-note">${note}</span>
+        </div>
+        <div class="vc-side">${side}</div>
+      </article>`;
+    }).join('');
+  }
+
+  function tickVouchers() {
+    $$('#voucherList [data-until]').forEach((t) => {
+      const live = t.classList.contains('live');
+      const l = longLeft(t.dataset.until);
+      if (l === 'ended') { loadVouchers(); loadPromo(); return; }
+      t.textContent = (live ? '⏱ Use within ' : 'Ends in ') + l;
+    });
+  }
+
+  /** Put a claimed code on the right booking form. */
+  function useCoupon(c) {
+    if (c.scope === 'interisland' || $('#iiSheet').classList.contains('open')) {
+      $('#iiCoupon').value = c.code;
+      if ($('#iiSheet').classList.contains('open')) { applyIiCoupon(); return; }
+      earn.pendingIi = c.code;
+      showView('interisland');
+      toast('Pick a route and truck — your voucher is added when you book.');
+      return;
+    }
+    $('#couponInput').value = c.code;
+    showView('book'); applyBookCoupon();
+    toast(state.step === 3 ? 'Voucher applied.' : 'Voucher added — it comes off your total when you book.');
+  }
+
+  function usePendingIi() {
+    if (!earn.pendingIi) return;
+    $('#iiCoupon').value = earn.pendingIi;
+    earn.pendingIi = null;
+    applyIiCoupon();
+  }
+
+  function wireVouchers() {
+    $('#voucherList').addEventListener('click', async (e) => {
+      const cl = e.target.closest('[data-claim]');
+      if (cl) {
+        cl.disabled = true; cl.textContent = 'Claiming…';
+        try {
+          const r = await api('/api/vouchers/claim', { method: 'POST', body: JSON.stringify({ id: cl.dataset.claim }) });
+          toast('Voucher claimed! Code ' + r.coupon.code + ' — the timer has started.');
+        } catch (err) { toast(err.message, true); }
+        await loadVouchers(); loadPromo();
+        return;
+      }
+      const cp = e.target.closest('[data-copy-code]');
+      if (cp) { copyText(cp.dataset.copyCode, 'Voucher code copied.'); return; }
+      const use = e.target.closest('[data-use-voucher]');
+      if (use) {
+        const v = vch.list.find((x) => x.coupon && x.coupon.code === use.dataset.useVoucher);
+        if (v) useCoupon(v.coupon);
+      }
+    });
+    clearInterval(vch.tick);
+    vch.tick = setInterval(() => { if ($('#view-vouchers').classList.contains('active')) tickVouchers(); }, 1000);
   }
 
   // ----------------------------------------------------- promo poster --
@@ -1748,6 +1881,8 @@
     $$('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + name));
     if (name === 'orders') loadOrders();
     if (name === 'interisland') loadInterisland();
+    if (name === 'vouchers') loadVouchers();
+    const t = $('.tab[data-view="' + name + '"]'); if (t && t.scrollIntoView) t.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     if (name === 'book' && map) setTimeout(() => map.resize(), 50);
   }
 
@@ -1961,12 +2096,16 @@
     } else if (location.hash === '#orders') {
       history.replaceState(null, '', '/');
       showView('orders');
+    } else if (location.hash === '#vouchers') {
+      history.replaceState(null, '', '/');
+      showView('vouchers');
     }
 
     // Bring back the live card for any order still searching or in progress.
     resumeLiveOrder();
     wireEarn();
     loadPromo().then(() => promo.maybeShow());
+    loadVouchers();
   }
 
   document.addEventListener('DOMContentLoaded', boot);
