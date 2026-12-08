@@ -1300,40 +1300,60 @@ b.thin { color: #b26a00; } b.pos { color: var(--ok); }
 /* ---------------------------------------------------------- vouchers -- */
 .tab-badge { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; margin-left: 4px;
   border-radius: 9px; background: var(--brand); color: #fff; font-size: 11px; font-weight: 700; vertical-align: 1px; }
-.vouchers { display: grid; gap: 14px; max-width: 760px; }
-.voucher { position: relative; display: grid; grid-template-columns: 116px 1fr auto; align-items: center;
-  background: #fff; border: 1px solid #dbe3ff; border-radius: 10px; box-shadow: 0 1px 3px rgba(16, 40, 120, .06); overflow: hidden; }
-.voucher::before { /* zig-zag ticket edge on the left */
-  content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 6px;
-  background: radial-gradient(circle at 0 6px, #f5f7fb 4px, transparent 4.5px) 0 0 / 6px 12px repeat-y; }
-.vc-logo { display: grid; justify-items: center; gap: 4px; padding: 18px 10px; border-right: 1px dashed #c7d3ff; height: 100%; align-content: center; }
-.vc-logo img { width: 54px; height: 54px; padding: 9px; border-radius: 50%; border: 2px solid var(--brand); background: var(--brand-soft); }
-.vc-logo span { font-size: 10px; font-weight: 800; letter-spacing: .08em; color: var(--brand); }
-.vc-body { display: grid; gap: 3px; padding: 14px 16px; min-width: 0; }
-.vc-type { font-size: 13px; font-weight: 700; color: var(--brand); }
-.vc-tag { font-style: normal; font-size: 10.5px; font-weight: 700; color: #fff; background: var(--brand); border-radius: 4px; padding: 1px 6px; margin-left: 4px; vertical-align: 1px; }
-.vc-title { font-size: 22px; font-weight: 800; color: #0f1b3d; line-height: 1.15; }
-.vc-cond { font-size: 13px; color: #34405f; }
-.vc-scope { justify-self: start; font-size: 11.5px; font-weight: 600; color: var(--brand); border: 1px solid var(--brand); border-radius: 4px; padding: 1px 6px; }
-.vc-till { font-size: 12.5px; color: #6b7590; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
-.vc-timer { font-variant-numeric: tabular-nums; font-weight: 700; color: var(--brand); }
-.vc-timer.live { color: #fff; background: var(--brand); border-radius: 4px; padding: 1px 7px; }
-.vc-note { font-size: 12px; color: #6b7590; }
-.vc-code { font-family: ui-monospace, Menlo, monospace; color: #0f1b3d; letter-spacing: .04em; }
-.vc-side { padding: 14px 18px 14px 4px; }
-.vc-claim { min-width: 96px; }
-.vc-state { font-size: 13px; font-weight: 700; color: #8a93a8; }
-.voucher.dim { opacity: .62; }
-.voucher.dim .vc-logo img { border-color: #9aa6c4; filter: grayscale(1); }
-.voucher.hero { border: 2px solid var(--brand); background: linear-gradient(100deg, #eef2ff 0%, #fff 55%); }
-.voucher.hero .vc-title { font-size: 28px; color: var(--brand); }
+.vouchers { display: grid; gap: 16px; max-width: 780px; }
+.voucher-wrap { filter: drop-shadow(0 3px 6px rgba(18, 56, 214, .22)); }
+.voucher-wrap.dim { filter: none; opacity: .7; }
+/* Ticket: blue chevron gradient with scalloped ("W") cuts down both sides. */
+.voucher { position: relative; display: grid; grid-template-columns: 104px 1fr 34px auto; align-items: stretch;
+  color: #fff; min-height: 150px; padding: 0 18px;
+  background:
+    linear-gradient(135deg, rgba(255,255,255,.07) 25%, transparent 25%) -24px 0 / 48px 48px,
+    linear-gradient(225deg, rgba(255,255,255,.07) 25%, transparent 25%) -24px 0 / 48px 48px,
+    linear-gradient(100deg, #1238d6 0%, #1f51ff 45%, #4f8bff 100%);
+  -webkit-mask: radial-gradient(circle 9px at 0 50%, #0000 97%, #000) left / 51% 24px repeat-y,
+                radial-gradient(circle 9px at 100% 50%, #0000 97%, #000) right / 51% 24px repeat-y;
+          mask: radial-gradient(circle 9px at 0 50%, #0000 97%, #000) left / 51% 24px repeat-y,
+                radial-gradient(circle 9px at 100% 50%, #0000 97%, #000) right / 51% 24px repeat-y; }
+.voucher-wrap.dim .voucher { background: linear-gradient(100deg, #7c859c, #a3abbf); }
+.vc-logo { display: grid; justify-items: center; align-content: center; gap: 5px; padding: 16px 6px; }
+.vc-logo img { width: 56px; height: 56px; padding: 9px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 3px rgba(255,255,255,.35); }
+.vc-logo span { font-size: 10px; font-weight: 800; letter-spacing: .1em; color: #fff; }
+.vc-body { display: grid; gap: 4px; align-content: center; padding: 16px 14px; min-width: 0; }
+.vc-type { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: #dfe7ff; }
+.vc-tag { font-style: normal; font-size: 10.5px; font-weight: 800; color: var(--brand); background: #fff; border-radius: 4px;
+  padding: 1px 6px; margin-left: 6px; vertical-align: 1px; white-space: nowrap; letter-spacing: .02em; }
+.vc-title { font-size: 30px; font-weight: 900; line-height: 1.05; text-transform: uppercase; letter-spacing: .01em; }
+.vc-cond { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; color: #fff; }
+.vc-scope { justify-self: start; font-size: 11px; font-weight: 700; text-transform: uppercase; color: #fff;
+  border: 1.5px solid rgba(255,255,255,.85); border-radius: 4px; padding: 1px 7px; }
+.vc-till { font-size: 12.5px; color: #e4ebff; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
+.vc-timer { font-variant-numeric: tabular-nums; font-weight: 800; color: #fff; }
+.vc-timer.live { color: var(--brand); background: #fff; border-radius: 4px; padding: 1px 8px; }
+.vc-note { font-size: 12px; color: #dfe7ff; }
+.vc-codebox { justify-self: start; display: flex; align-items: center; gap: 10px; margin-top: 4px;
+  border: 2px solid #fff; padding: 5px 12px; }
+.vc-code { font-size: 20px; font-weight: 900; letter-spacing: .08em; color: #fff; font-family: inherit; }
+.vc-codebox .text-btn { color: #fff; text-decoration: underline; font-size: 12px; }
+/* Scissor cut line before the button. */
+.vc-cut { position: relative; justify-self: center; width: 0; border-left: 2px dashed rgba(255,255,255,.8); margin: 12px 0; }
+.vc-cut svg { position: absolute; top: -4px; left: -11px; width: 20px; height: 20px; color: #fff; transform: rotate(90deg); }
+.vc-side { display: grid; align-content: center; padding: 14px 6px 14px 4px; }
+.vc-claim.btn { min-width: 112px; background: #fff; color: var(--brand); font-weight: 800; text-transform: uppercase; letter-spacing: .04em; }
+.vc-claim.btn:hover { background: #eef2ff; }
+.vc-state { font-size: 14px; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; color: #fff;
+  border: 2px solid #fff; padding: 6px 12px; transform: rotate(-6deg); }
+.voucher-wrap.hero .vc-title { font-size: 40px; }
 @media (max-width: 560px) {
-  .voucher { grid-template-columns: 84px 1fr; }
+  .voucher { grid-template-columns: 70px 1fr; padding: 0 14px; }
   .vc-logo img { width: 44px; height: 44px; padding: 7px; }
-  .vc-side { grid-column: 1 / -1; padding: 0 14px 14px; }
-  .vc-claim { width: 100%; }
+  .vc-title, .voucher-wrap.hero .vc-title { font-size: 28px; }
+  .vc-code { font-size: 16px; white-space: nowrap; }
+  .vc-cut { grid-column: 1 / -1; justify-self: stretch; width: auto; border-left: 0; border-top: 2px dashed rgba(255,255,255,.8); margin: 0 4px; height: 0; }
+  .vc-cut svg { top: -11px; left: -4px; transform: none; }
+  .vc-side { grid-column: 1 / -1; padding: 12px 4px 16px; }
+  .vc-claim.btn { width: 100%; }
 }
-.vc-tag { white-space: nowrap; }
+
 @media (max-width: 860px) {
   .tabs { min-width: 0; overflow-x: auto; scrollbar-width: none; }
   .tabs::-webkit-scrollbar { display: none; }

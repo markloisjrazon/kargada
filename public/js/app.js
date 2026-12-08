@@ -1727,6 +1727,7 @@
 
   // ---------------------------------------------------------- vouchers --
   const vch = { list: null, tick: null };
+  const SCISSORS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.12 15.88M14.47 14.48 20 20M8.12 8.12 12 12"/></svg>';
   const SCOPE_LABEL = { interisland: 'Interisland only', regular: 'City / provincial only' };
   const fmtDate = (iso) => new Date(iso).toLocaleDateString('en-PH', { timeZone: 'Asia/Manila', month: 'short', day: 'numeric', year: 'numeric' });
   const longLeft = (iso) => {
@@ -1753,7 +1754,7 @@
     const order = { available: 0, share: 0, claimed: 1, soon: 2, used: 3, ineligible: 4, expired: 4, ended: 5 };
     const list = [...vch.list].sort((a, b) => (a.id === 'first10' ? -1 : b.id === 'first10' ? 1 : order[a.state] - order[b.state]));
     el.innerHTML = list.map((v) => {
-      const cond = [v.minSpend ? 'Min. Spend ' + peso(v.minSpend) : 'No minimum spend', v.cap ? 'Capped at ' + peso(v.cap) : '']
+      const cond = [v.minSpend ? '*Minimum spend of ' + peso(v.minSpend) : '*No minimum spend', v.cap ? 'Capped at ' + peso(v.cap) : '']
         .filter(Boolean).join(' · ');
       const c = v.coupon;
       let side = '', timer = '';
@@ -1769,7 +1770,7 @@
         const label = { used: 'Used', expired: 'Expired', ended: 'Ended', soon: 'Soon', ineligible: 'Not eligible' }[v.state];
         side = `<span class="vc-state">${label}</span>`;
       }
-      const note = v.state === 'claimed' ? `Code <b class="vc-code">${esc(c.code)}</b> <button class="text-btn" type="button" data-copy-code="${esc(c.code)}">Copy</button>`
+      const note = v.state === 'claimed' ? `<span class="vc-codebox"><b class="vc-code">${esc(c.code)}</b><button class="text-btn" type="button" data-copy-code="${esc(c.code)}">Copy</button></span>`
         : v.state === 'used' && c ? 'Used on order ' + esc(c.bookingId || '')
         : v.state === 'ineligible' ? 'For first-time customers — your account already has a booking.'
         : v.state === 'soon' && v.validFrom ? 'Claim from ' + fmtDate(v.validFrom)
@@ -1778,7 +1779,7 @@
       const till = v.state === 'claimed' ? 'Expires: ' + new Date(c.expiresAt).toLocaleString('en-PH', { timeZone: 'Asia/Manila', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })
         : v.validTill ? 'Valid till: ' + fmtDate(v.validTill) : 'Valid while the promo runs';
       const dim = ['used', 'expired', 'ended', 'ineligible'].includes(v.state);
-      return `<article class="voucher${dim ? ' dim' : ''}${v.firstBooking ? ' hero' : ''}">
+      return `<div class="voucher-wrap${dim ? ' dim' : ''}${v.firstBooking ? ' hero' : ''}"><article class="voucher">
         <div class="vc-logo"><img src="/brand/kargada-icon.svg" alt="" width="34" height="34"><span>KARGADA</span></div>
         <div class="vc-body">
           <span class="vc-type">${esc(v.type)}${v.tag ? ` <em class="vc-tag">${esc(v.tag)}</em>` : ''}</span>
@@ -1786,10 +1787,11 @@
           <span class="vc-cond">${esc(cond)}</span>
           ${v.scope !== 'all' ? `<span class="vc-scope">${esc(SCOPE_LABEL[v.scope] || v.scope)}</span>` : v.firstBooking ? '<span class="vc-scope">First booking only</span>' : ''}
           <span class="vc-till">${esc(till)} ${timer}</span>
-          <span class="vc-note">${note}</span>
+          ${v.state === 'claimed' ? note : `<span class="vc-note">${note}</span>`}
         </div>
+        <div class="vc-cut" aria-hidden="true">${SCISSORS}</div>
         <div class="vc-side">${side}</div>
-      </article>`;
+      </article></div>`;
     }).join('');
   }
 
