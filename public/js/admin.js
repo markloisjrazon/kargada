@@ -156,7 +156,7 @@
     const q = state.custQuery;
     const list = state.people.filter((u) => !q ||
       [u.name, u.email, u.phone].join(' ').toLowerCase().includes(q));
-    $('#custTab').textContent = 'Customers (' + state.people.filter((u) => u.role !== 'admin').length + ')';
+    $('#custTab').textContent = 'Customers (' + state.people.filter((u) => u.role !== 'admin' && u.role !== 'staff').length + ')';
     $('#custEmpty').hidden = list.length > 0;
     $('#custRows').innerHTML = list.map((u) => {
       const initials = String(u.name || '?').split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
@@ -166,8 +166,14 @@
       const methods = [
         u.google ? '<span class="g">Google</span>' : '',
         u.password ? '<span>Password</span>' : '',
-        u.role === 'admin' ? '<span class="a">Admin</span>' : ''
+        u.role === 'admin' ? '<span class="a">Admin</span>' : u.role === 'staff' ? '<span class="s">Staff</span>' : ''
       ].join('');
+      const self = state.me && u.id === state.me.id;
+      const locked = self || u.mainAdmin || !state.isOwner;
+      const why = self ? 'You can\'t change your own account' : u.mainAdmin ? 'Main admin account (ADMIN_EMAIL)' : !state.isOwner ? 'Only an Admin can change this' : '';
+      const role = `<select class="input role-select r-${esc(u.role || 'customer')}" data-role-user="${esc(u.id)}" ${locked ? `disabled title="${esc(why)}"` : ''}>
+          ${ROLE_OPTS.map(([v, l]) => `<option value="${v}" ${(u.role || 'customer') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+      const del = locked ? '' : `<button class="btn ghost-danger sm" type="button" data-del-user="${esc(u.id)}" title="Delete this account">Delete</button>`;
       return `
       <tr>
         <td><div class="cust">${avatar}<b>${esc(u.name)}</b></div></td>
@@ -178,8 +184,80 @@
         <td class="num">${u.active}</td>
         <td class="num">${peso(u.spent)}</td>
         <td>${u.lastOrderAt ? when(u.lastOrderAt) : '—'}</td>
+        <td>${role}</td>
+        <td class="actions-col">${del}</td>
       </tr>`;
     }).join('');
+  }
+
+  // ------------------------------------------------- roles & deletion --
+  const ROLE_OPTS = [['customer', 'Customer'], ['staff', 'Staff'], ['admin', 'Admin']];
+  const ROLE_PERMS = {
+    customer: ['Books trucks and sees only their own orders.', 'No access to the admin dashboard.'],
+    staff: ['Opens the admin dashboard: orders, drivers, trucking partners and chat.', 'Can update order status and assign drivers.',
+      'Cannot change prices, VAT, rates or alerts, delete orders, or manage accounts.'],
+    admin: ['Full access to everything in the admin dashboard.', 'Can change prices, rates and alerts, delete orders, and manage roles and accounts.']
+  };
+  const roleName = (r) => (ROLE_OPTS.find(([v]) => v === r) || [r, r])[1];
+  const pending = { action: null, user: null, role: null, select: null };
+
+  function askRole(select) {
+    const u = state.people.find((x) => x.id === select.dataset.roleUser);
+    if (!u) return;
+    Object.assign(pending, { action: 'role', user: u, role: select.value, select });
+    $('#userRef').textContent = u.email || (u.phone ? '+63 ' + u.phone : '');
+    $('#userTitle').textContent = `Make ${u.name} ${select.value === 'admin' ? 'an' : 'a'} ${roleName(select.value)}?`;
+    $('#userWhat').innerHTML = `Their role changes from <b>${esc(roleName(u.role || 'customer'))}</b> to <b>${esc(roleName(select.value))}</b>. As ${esc(roleName(select.value))} they:`;
+    $('#userPerms').innerHTML = ROLE_PERMS[select.value].map((t) => `<li>${esc(t)}</li>`).join('');
+    $('#userTypeWrap').hidden = true;
+    const btn = $('#userConfirmBtn');
+    btn.className = 'btn primary'; btn.disabled = false; btn.textContent = 'Yes, make ' + roleName(select.value);
+    openModal($('#userSheet'));
+  }
+
+  function askDeleteUser(id) {
+    const u = state.people.find((x) => x.id === id);
+    if (!u) return;
+    Object.assign(pending, { action: 'delete', user: u, role: null, select: null });
+    $('#userRef').textContent = u.email || (u.phone ? '+63 ' + u.phone : '');
+    $('#userTitle').textContent = `Delete ${u.name}'s account?`;
+    $('#userWhat').innerHTML = u.orders
+      ? `They are signed out everywhere and can no longer log in. Their email, mobile, password and Google link are erased. Because they have <b>${u.orders} order${u.orders === 1 ? '' : 's'}</b>, those orders and invoices are kept (with their name) for BIR records.`
+      : 'They are signed out everywhere and the account is erased completely. They can sign up again later as a new customer.';
+    $('#userPerms').innerHTML = '<li><b>This can\'t be undone.</b></li>';
+    $('#userTypeWrap').hidden = false; $('#userType').value = '';
+    const btn = $('#userConfirmBtn');
+    btn.className = 'btn danger'; btn.disabled = true; btn.textContent = 'Delete account';
+    openModal($('#userSheet'));
+    setTimeout(() => $('#userType').focus(), 50);
+  }
+
+  async function confirmUserAction() {
+    const { action, user: u, role } = pending;
+    if (!u) return;
+    const btn = $('#userConfirmBtn'); btn.disabled = true;
+    try {
+      if (action === 'role') {
+        await api('/api/admin/users/' + encodeURIComponent(u.id) + '/role', { method: 'POST', body: JSON.stringify({ role }) });
+        toast(`${u.name} is now ${role === 'admin' ? 'an' : 'a'} ${roleName(role)}.`);
+      } else {
+        const r = await api('/api/admin/users/' + encodeURIComponent(u.id) + '/delete', { method: 'POST', body: '{}' });
+        toast(r.kept ? `${u.name}'s account was deleted — their orders are kept for BIR.` : `${u.name}'s account was deleted.`);
+      }
+      pending.select = null;
+      closeModal($('#userSheet'));
+      loadCustomers();
+    } catch (err) { toast(err.message, true); btn.disabled = false; }
+  }
+
+  function wireUsers() {
+    $('#custRows').addEventListener('change', (e) => { const s = e.target.closest('[data-role-user]'); if (s) askRole(s); });
+    $('#custRows').addEventListener('click', (e) => { const b = e.target.closest('[data-del-user]'); if (b) askDeleteUser(b.dataset.delUser); });
+    $('#userType').addEventListener('input', () => { $('#userConfirmBtn').disabled = $('#userType').value.trim().toUpperCase() !== 'DELETE'; });
+    $('#userConfirmBtn').addEventListener('click', confirmUserAction);
+    // Closing the prompt without confirming puts the role menu back.
+    new MutationObserver(() => { if (!$('#userSheet').classList.contains('open') && state.people) renderCustomers(); })
+      .observe($('#userSheet'), { attributes: true, attributeFilter: ['class'] });
   }
 
   function showTab(tab) {
@@ -1162,8 +1240,14 @@
   async function boot() {
     try {
       const me = await api('/api/auth/me');
-      if (me.user.role !== 'admin') { location.href = '/'; return; }
+      if (me.user.role !== 'admin' && me.user.role !== 'staff') { location.href = '/'; return; }
+      state.me = me.user; state.isOwner = me.user.role === 'admin';
       $('#whoAmI').textContent = me.user.name;
+      if (!state.isOwner) {
+        document.body.classList.add('is-staff');
+        $('.admin-tab[data-tab="rates"]').hidden = true;
+        const badge = $('.admin-tag'); if (badge) badge.textContent = 'Staff';
+      }
     } catch (err) { return; }
 
     $('#logoutBtn').addEventListener('click', async () => {
@@ -1172,6 +1256,7 @@
     });
     $('#refreshBtn').addEventListener('click', () => (state.tab === 'customers' ? loadCustomers() : state.tab === 'rates' ? loadRates() : load()));
     $$('.admin-tab').forEach((t) => t.addEventListener('click', () => showTab(t.dataset.tab)));
+    wireUsers();
     $('#custSearch').addEventListener('input', (e) => { state.custQuery = e.target.value.trim().toLowerCase(); renderCustomers(); });
     $$('#filters .seg').forEach((b) => b.addEventListener('click', () => {
       state.filter = b.dataset.filter;

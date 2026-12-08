@@ -48,7 +48,7 @@
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Something went wrong. Please try again.');
-      location.href = next || (data.user.role === 'admin' ? '/admin' : '/');
+      location.href = next || ((data.user.role === 'admin' || data.user.role === 'staff') ? '/admin' : '/');
     } catch (err) {
       errEl.textContent = err.message;
       btn.disabled = false;

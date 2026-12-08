@@ -409,11 +409,15 @@ async function apiCreateQuotation(res, body, user) {
   sendJson(res, 201, quotation);
 }
 
-const canSee = (user, record) => !!record && (user.role === 'admin' || record.userId === user.id);
+/** Admins and staff run the dashboard; only admins change prices, rates, alerts, roles and deletions. */
+const isTeam = (u) => !!u && (u.role === 'admin' || u.role === 'staff');
+const ROLES = ['customer', 'staff', 'admin'];
+
+const canSee = (user, record) => !!record && (isTeam(user) || record.userId === user.id);
 
 /** What a customer sees of an order: driver details only once approved, no internal fields. */
 function forCustomer(b, user) {
-  if (!b || (user && user.role === 'admin')) return b;
+  if (!b || isTeam(user)) return b;
   const { driver, pricing, interisland: _cost, ...rest } = b;
   const shown = driver && (b.status === 'CONFIRMED' || b.status === 'COMPLETED');
   return {
@@ -436,7 +440,7 @@ function apiCancelBooking(res, id, body, user) {
   const updated = store.updateBooking(id, {
     status: 'CANCELLED',
     cancelledAt: new Date().toISOString(),
-    cancelledBy: user.role === 'admin' ? 'admin' : 'customer',
+    cancelledBy: isTeam(user) ? 'admin' : 'customer',
     cancelReason: String((body && body.reason) || '').slice(0, 300)
   });
   notify.cancelled(updated);
@@ -563,7 +567,7 @@ function adminNotifications(admin) {
     }
   }
   for (const u of store.listUsers()) {
-    if (u.role === 'admin' || !u.createdAt) continue;
+    if (isTeam(u) || !u.createdAt) continue;
     events.push({ id: 'u-' + u.id, type: 'signup', at: u.createdAt, title: 'New customer signed up',
       text: (u.name || 'Customer') + (u.email ? ' · ' + u.email : u.phone ? ' · +63 ' + u.phone : '') });
   }
@@ -579,6 +583,27 @@ function adminNotifications(admin) {
   events.sort((a, b) => String(b.at).localeCompare(String(a.at)));
   const list = events.slice(0, 40).map((e) => ({ ...e, unread: String(e.at) > seen }));
   return { unread: events.filter((e) => String(e.at) > seen).length, notifications: list };
+}
+
+// ------------------------------------------------ admin: roles & delete --
+function apiAdminUser(res, id, action, body, admin) {
+  const target = store.getUser(id);
+  if (!target || target.deletedAt) return sendJson(res, 404, { error: 'Account not found.' });
+  const isMainAdmin = auth.isAdminEmail(target);
+  if (action === 'role') {
+    const role = String(body.role || '');
+    if (!ROLES.includes(role)) return sendJson(res, 400, { error: 'Choose Customer, Staff or Admin.' });
+    if (target.id === admin.id) return sendJson(res, 409, { error: 'You can\'t change your own role.' });
+    if (isMainAdmin && role !== 'admin') return sendJson(res, 409, { error: 'This is the main admin account (ADMIN_EMAIL) — it always stays Admin.' });
+    store.updateUser(target.id, { role, roleSetBy: admin.email, roleSetAt: new Date().toISOString() });
+    console.log('[users] role', target.id, target.role, '->', role, 'by', admin.email);
+    return sendJson(res, 200, { ok: true, user: auth.publicUser(store.getUser(target.id)) });
+  }
+  if (target.id === admin.id) return sendJson(res, 409, { error: 'You can\'t delete your own account.' });
+  if (isMainAdmin) return sendJson(res, 409, { error: 'The main admin account (ADMIN_EMAIL) can\'t be deleted.' });
+  const r = store.deleteUser(target.id, admin.email);
+  console.log('[users] deleted', target.id, r && r.kept ? '(kept name for invoices)' : '', 'by', admin.email);
+  return sendJson(res, 200, { ok: true, ...r });
 }
 
 // -------------------------------------------------- admin: order pricing --
@@ -920,8 +945,8 @@ function apiPostMessage(res, id, body, user) {
   // the admin speaks for the driver or for KARGADA support.
   const owner = booking.userId === user.id;
   let sender = 'customer';
-  if (user.role === 'admin' && (body.as === 'driver' || body.as === 'admin')) sender = body.as;
-  else if (!owner && user.role === 'admin') sender = 'driver';
+  if (isTeam(user) && (body.as === 'driver' || body.as === 'admin')) sender = body.as;
+  else if (!owner && isTeam(user)) sender = 'driver';
   const message = store.addMessage(id, { sender, text, byUserId: user.id });
   if (sender === 'customer') notify.chat(booking, text);
   sendJson(res, 201, message);
@@ -1337,7 +1362,8 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname.startsWith('/api/')) {
       if (!user) return sendJson(res, 401, { error: 'Please log in.' });
-      const isAdmin = user.role === 'admin';
+      const isAdmin = isTeam(user);           // dashboard access (admin or staff)
+      const isOwner = user.role === 'admin';  // full admin
 
       if (req.method === 'GET' && pathname === '/api/config') return apiConfig(res);
       if (req.method === 'GET' && pathname === '/api/promo') return sendJson(res, 200, promo.status(user));
@@ -1376,6 +1402,7 @@ const server = http.createServer(async (req, res) => {
             const last = mine[0];
             return {
               ...auth.publicUser(u),
+              mainAdmin: auth.isAdminEmail(u),
               createdAt: u.createdAt,
               orders: mine.length,
               active: mine.filter((b) => b.status === 'PENDING' || b.status === 'CONFIRMED').length,
@@ -1409,7 +1436,7 @@ const server = http.createServer(async (req, res) => {
         if (req.method === 'GET' && pathname === '/api/admin/bookings') {
           return sendJson(res, 200, {
             bookings: store.listBookings(2000).map(withCustomer),
-            customers: store.listUsers().filter((u) => u.role !== 'admin').length
+            customers: store.listUsers().filter((u) => !isTeam(u)).length
           });
         }
       }
@@ -1458,8 +1485,13 @@ const server = http.createServer(async (req, res) => {
           if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
           return apiAdminSetStatus(res, statusMatch[1], body, user);
         }
+        const userRoleMatch = pathname.match(/^\/api\/admin\/users\/([A-Za-z0-9]+)\/(role|delete)$/);
+        if (userRoleMatch) {
+          if (!isOwner) return sendJson(res, 403, { error: 'Only an Admin can change roles or delete accounts.' });
+          return apiAdminUser(res, userRoleMatch[1], userRoleMatch[2], body, user);
+        }
         if (pathname === '/api/admin/rates') {
-          if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
+          if (!isOwner) return sendJson(res, 403, { error: 'Only an Admin can do this (Staff accounts can\'t).' });
           return apiAdminSaveRates(res, body, user);
         }
         if (pathname === '/api/admin/notifications/seen') {
@@ -1468,7 +1500,7 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 200, adminNotifications(store.getUser(user.id)));
         }
         if (pathname.startsWith('/api/admin/alerts/')) {
-          if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
+          if (!isOwner) return sendJson(res, 403, { error: 'Only an Admin can do this (Staff accounts can\'t).' });
           try {
             if (pathname === '/api/admin/alerts/test') {
               if (rateLimited(req, res, 'smsTest')) return;
@@ -1510,7 +1542,7 @@ const server = http.createServer(async (req, res) => {
         }
         const delMatch = pathname.match(/^\/api\/admin\/bookings\/([A-Za-z0-9-]+)\/delete$/);
         if (delMatch) {
-          if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
+          if (!isOwner) return sendJson(res, 403, { error: 'Only an Admin can do this (Staff accounts can\'t).' });
           const gone = store.deleteBooking(delMatch[1], user.email, body.reason);
           if (!gone) return sendJson(res, 404, { error: 'Order not found' });
           console.log('[delete]', gone.id, 'by', user.email);
@@ -1518,12 +1550,12 @@ const server = http.createServer(async (req, res) => {
         }
         const vatMatch = pathname.match(/^\/api\/admin\/bookings\/([A-Za-z0-9-]+)\/vat$/);
         if (vatMatch) {
-          if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
+          if (!isOwner) return sendJson(res, 403, { error: 'Only an Admin can do this (Staff accounts can\'t).' });
           return apiAdminSetVat(res, vatMatch[1], body, user);
         }
         const priceMatch = pathname.match(/^\/api\/admin\/bookings\/([A-Za-z0-9-]+)\/price$/);
         if (priceMatch) {
-          if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
+          if (!isOwner) return sendJson(res, 403, { error: 'Only an Admin can do this (Staff accounts can\'t).' });
           return apiAdminSetPrice(res, priceMatch[1], body, user);
         }
         const driverMatch = pathname.match(/^\/api\/admin\/bookings\/([A-Za-z0-9-]+)\/driver$/);
@@ -1561,14 +1593,14 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/login' || pathname === '/signup') {
-      if (user) return redirect(res, user.role === 'admin' ? '/admin' : '/');
+      if (user) return redirect(res, isTeam(user) ? '/admin' : '/');
       return serveStatic(req, res, '/login.html');
     }
     if (pathname === '/login.html' || pathname === '/admin.html') return redirect(res, pathname.replace('.html', ''));
 
     if (pathname === '/admin') {
       if (!user) return redirect(res, nextParam('/admin'));
-      if (user.role !== 'admin') return redirect(res, '/');
+      if (!isTeam(user)) return redirect(res, '/');
       return serveStatic(req, res, '/admin.html');
     }
 

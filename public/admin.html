@@ -89,7 +89,8 @@
       <table class="orders-table">
         <thead>
           <tr><th>Customer</th><th>Contact</th><th>Signs in with</th><th>Joined</th>
-            <th class="num">Orders</th><th class="num">Active</th><th class="num">Booked</th><th>Last order</th></tr>
+            <th class="num">Orders</th><th class="num">Active</th><th class="num">Booked</th><th>Last order</th>
+            <th>Role</th><th class="actions-col"></th></tr>
         </thead>
         <tbody id="custRows"></tbody>
       </table>
@@ -353,6 +354,26 @@
     <div class="modal-foot">
       <button class="btn secondary" data-close>Keep order</button>
       <button class="btn danger" id="confirmDeleteBtn">Delete order</button>
+    </div>
+  </div>
+</div>
+
+<!-- account role / delete prompt -->
+<div class="modal-backdrop" id="userSheet">
+  <div class="modal small-modal" role="alertdialog" aria-modal="true" aria-labelledby="userTitle">
+    <div class="modal-head">
+      <div><div class="eyebrow" id="userRef"></div><h3 id="userTitle"></h3></div>
+      <button class="close" data-close aria-label="Close">✕</button>
+    </div>
+    <div class="modal-body">
+      <p id="userWhat"></p>
+      <ul class="role-perms muted small" id="userPerms"></ul>
+      <label class="drv-f" id="userTypeWrap" hidden><span>Type <b>DELETE</b> to confirm</span>
+        <input class="input" id="userType" autocomplete="off" spellcheck="false" placeholder="DELETE"></label>
+    </div>
+    <div class="modal-foot">
+      <button class="btn secondary" data-close>Cancel</button>
+      <button class="btn primary" id="userConfirmBtn">Confirm</button>
     </div>
   </div>
 </div>

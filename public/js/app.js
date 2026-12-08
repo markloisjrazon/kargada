@@ -2057,7 +2057,7 @@
       const me = await api('/api/auth/me');
       state.user = me.user;
       $('#whoAmI').textContent = me.user.name;
-      $('#adminLink').hidden = me.user.role !== 'admin';
+      $('#adminLink').hidden = me.user.role !== 'admin' && me.user.role !== 'staff';
       // Prefill the order contact from the account.
       $('#senderName').value = me.user.name || '';
       $('#senderPhone').value = me.user.phone || '';

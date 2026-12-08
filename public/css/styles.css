@@ -1359,3 +1359,11 @@ b.thin { color: #b26a00; } b.pos { color: var(--ok); }
   .tabs::-webkit-scrollbar { display: none; }
   .tab { white-space: nowrap; flex: none; }
 }
+
+/* ---------------------------------------------------- account roles -- */
+.role-select { height: 34px; padding: 0 28px 0 10px; font-size: 13px; font-weight: 600; min-width: 118px; cursor: pointer; }
+.role-select.r-admin { color: var(--brand); border-color: #b9c7ff; background-color: var(--brand-soft); }
+.role-select.r-staff { color: #8a5a00; border-color: #f0d79a; background-color: #fff8e6; }
+.role-select:disabled { opacity: .7; cursor: not-allowed; }
+.method span.s { background: #fff3d6; color: #8a5a00; }
+.role-perms { margin: 6px 0 12px 18px; display: grid; gap: 4px; }
