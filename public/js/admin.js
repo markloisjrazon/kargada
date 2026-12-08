@@ -268,11 +268,14 @@
     $('#ratesSection').hidden = tab !== 'rates';
     $('#driversSection').hidden = tab !== 'drivers';
     $('#partnersSection').hidden = tab !== 'partners';
-    $('#pageTitle').textContent = { orders: 'Orders', customers: 'Customers', rates: 'Rates', drivers: 'Drivers', partners: 'Trucking partners' }[tab];
+    $('#financeSection').hidden = tab !== 'finance';
+    $('#stats').hidden = tab === 'finance';
+    $('#pageTitle').textContent = { orders: 'Orders', customers: 'Customers', rates: 'Rates', drivers: 'Drivers', partners: 'Trucking partners', finance: 'Finance' }[tab];
     if (tab === 'drivers') loadDrivers();
     if (tab === 'partners') loadPartners();
     if (tab === 'customers') loadCustomers();
     if (tab === 'rates') loadRates();
+    if (tab === 'finance') window.KargadaFinance.load();
   }
 
   // ----------------------------------------------------------- details --
@@ -1246,6 +1249,7 @@
       if (!state.isOwner) {
         document.body.classList.add('is-staff');
         $('.admin-tab[data-tab="rates"]').hidden = true;
+        $('.admin-tab[data-tab="finance"]').hidden = true;
         const badge = $('.admin-tag'); if (badge) badge.textContent = 'Staff';
       }
     } catch (err) { return; }
@@ -1254,7 +1258,8 @@
       await fetch('/api/auth/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
       location.href = '/login';
     });
-    $('#refreshBtn').addEventListener('click', () => (state.tab === 'customers' ? loadCustomers() : state.tab === 'rates' ? loadRates() : load()));
+    $('#refreshBtn').addEventListener('click', () => (state.tab === 'customers' ? loadCustomers() : state.tab === 'rates' ? loadRates()
+      : state.tab === 'finance' ? window.KargadaFinance.load() : load()));
     $$('.admin-tab').forEach((t) => t.addEventListener('click', () => showTab(t.dataset.tab)));
     wireUsers();
     $('#custSearch').addEventListener('input', (e) => { state.custQuery = e.target.value.trim().toLowerCase(); renderCustomers(); });

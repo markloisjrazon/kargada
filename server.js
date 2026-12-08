@@ -585,6 +585,62 @@ function adminNotifications(admin) {
   return { unread: events.filter((e) => String(e.at) > seen).length, notifications: list };
 }
 
+// ----------------------------------------------------- admin: finance --
+const EXPENSE_CATS = ['Fuel & tolls', 'Salaries & wages', 'Marketing & ads', 'Software & subscriptions', 'Office & rent',
+  'Utilities & internet', 'Taxes & permits', 'Bank & payment fees', 'Repairs & maintenance', 'Professional fees', 'Other'];
+
+/** One row per order with everything the finance dashboard needs. */
+function financeRow(b) {
+  const q = b.quote || {};
+  const bd = q.breakdown || {};
+  const p = pricingOf(b);
+  const u = b.userId ? store.getUser(b.userId) : null;
+  const total = r2(q.total || 0);
+  const vatType = b.vatType || 'vatable';
+  return {
+    id: b.id, invoiceNo: b.invoiceNo || null, status: b.status,
+    date: b.completedAt || b.confirmedAt || b.pickupAt || b.createdAt,
+    createdAt: b.createdAt, completedAt: b.completedAt || null,
+    customer: (b.contact && (b.contact.company || b.contact.name)) || (u && u.name) || '—',
+    kind: b.interisland ? 'Interisland' : 'City / provincial',
+    vehicle: (q.vehicle && q.vehicle.name) || '—',
+    total, vatType,
+    vatableSales: vatType === 'vatable' ? r2(bd.vatableSales != null ? bd.vatableSales : total / 1.12) : 0,
+    vat: vatType === 'vatable' ? r2(bd.vat != null ? bd.vat : total - total / 1.12) : 0,
+    zeroRated: vatType === 'zero_rated' ? total : 0, exempt: vatType === 'exempt' ? total : 0,
+    cost: r2(p.cost || 0), discount: r2((q.discount && q.discount.amount) || 0),
+    paymentMethod: b.paymentMethod || 'cash', paid: Boolean(b.paidAt), paidAt: b.paidAt || null, paidRef: b.paidRef || ''
+  };
+}
+
+function apiAdminFinance(res) {
+  const rows = store.listBookings(100000).map(financeRow);
+  sendJson(res, 200, { orders: rows, expenses: store.listExpenses(), categories: EXPENSE_CATS, generatedAt: new Date().toISOString() });
+}
+
+function apiAdminMarkPaid(res, id, body, admin) {
+  const b = store.getBooking(id);
+  if (!b) return sendJson(res, 404, { error: 'Order not found' });
+  if (b.status === 'CANCELLED') return sendJson(res, 409, { error: 'A cancelled order can\'t be marked paid.' });
+  const paid = body.paid !== false;
+  store.updateBooking(id, paid
+    ? { paidAt: new Date().toISOString(), paidBy: admin.email, paidRef: String(body.ref || '').slice(0, 80) }
+    : { paidAt: null, paidBy: null, paidRef: '' });
+  sendJson(res, 200, financeRow(store.getBooking(id)));
+}
+
+function apiAdminAddExpense(res, body, admin) {
+  const amount = r2(Number(body.amount));
+  if (!(amount > 0 && amount < 100000000)) return sendJson(res, 400, { error: 'Enter the amount.' });
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(String(body.date || '')) ? body.date : new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
+  const category = EXPENSE_CATS.includes(body.category) ? body.category : 'Other';
+  const description = String(body.description || '').trim().slice(0, 200);
+  if (!description) return sendJson(res, 400, { error: 'Describe the expense (e.g. "Facebook ads — December").' });
+  const e = store.addExpense({ date, category, description, amount, payee: String(body.payee || '').trim().slice(0, 120),
+    vatIncluded: body.vatIncluded !== false, receipt: String(body.receipt || '').trim().slice(0, 80), by: admin.email });
+  sendJson(res, 201, e);
+}
+
 // ------------------------------------------------ admin: roles & delete --
 function apiAdminUser(res, id, action, body, admin) {
   const target = store.getUser(id);
@@ -1413,6 +1469,10 @@ const server = http.createServer(async (req, res) => {
           }).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
           return sendJson(res, 200, { customers });
         }
+        if (req.method === 'GET' && pathname === '/api/admin/finance') {
+          if (!isOwner) return sendJson(res, 403, { error: 'Only an Admin can see Finance.' });
+          return apiAdminFinance(res);
+        }
         if (req.method === 'GET' && pathname === '/api/admin/rates') {
           const saved = store.getRateSettings() || {};
           return sendJson(res, 200, { ...rateCard.settingsView(), updatedAt: saved.updatedAt || null, updatedBy: saved.updatedBy || null,
@@ -1484,6 +1544,14 @@ const server = http.createServer(async (req, res) => {
         if (statusMatch) {
           if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
           return apiAdminSetStatus(res, statusMatch[1], body, user);
+        }
+        const paidMatch = pathname.match(/^\/api\/admin\/bookings\/([A-Za-z0-9-]+)\/paid$/);
+        const expDel = pathname.match(/^\/api\/admin\/expenses\/([A-Za-z0-9]+)\/delete$/);
+        if (paidMatch || expDel || pathname === '/api/admin/expenses') {
+          if (!isOwner) return sendJson(res, 403, { error: 'Only an Admin can change Finance records.' });
+          if (paidMatch) return apiAdminMarkPaid(res, paidMatch[1], body, user);
+          if (expDel) return store.deleteExpense(expDel[1]) ? sendJson(res, 200, { ok: true }) : sendJson(res, 404, { error: 'Expense not found.' });
+          return apiAdminAddExpense(res, body, user);
         }
         const userRoleMatch = pathname.match(/^\/api\/admin\/users\/([A-Za-z0-9]+)\/(role|delete)$/);
         if (userRoleMatch) {

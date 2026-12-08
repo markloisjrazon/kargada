@@ -53,7 +53,30 @@
     <button class="admin-tab" data-tab="drivers" id="drvTab">Drivers</button>
     <button class="admin-tab" data-tab="partners" id="ptTab">Trucking partners</button>
     <button class="admin-tab" data-tab="rates">Rates</button>
+    <button class="admin-tab" data-tab="finance" id="finTab">Finance</button>
   </nav>
+
+  <section id="financeSection" class="fin" hidden>
+    <div class="fin-top">
+      <nav class="fin-sub" id="finSub" aria-label="Finance sections">
+        <button class="fin-subtab active" data-fin="overview">Overview</button>
+        <button class="fin-subtab" data-fin="receivables">Receivables</button>
+        <button class="fin-subtab" data-fin="expenses">Expenses</button>
+        <button class="fin-subtab" data-fin="bir">BIR &amp; VAT</button>
+        <button class="fin-subtab" data-fin="ledger">Order ledger</button>
+      </nav>
+      <div class="fin-tools">
+        <div class="segmented" id="finPeriod">
+          <button class="seg active" data-period="all">All time</button>
+          <button class="seg" data-period="year">This year</button>
+          <button class="seg" data-period="q">Last 3 months</button>
+          <button class="seg" data-period="month">This month</button>
+        </div>
+        <button class="btn secondary sm" id="finExport" type="button">Export CSV</button>
+      </div>
+    </div>
+    <div id="finBody"><p class="muted">Loading finance…</p></div>
+  </section>
 
   <div id="ordersSection">
   <div class="admin-tools">
@@ -398,6 +421,7 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
+<script src="/js/finance.js"></script>
 <script src="/js/admin.js"></script>
 </body>
 </html>
