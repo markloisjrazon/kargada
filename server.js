@@ -15,6 +15,7 @@ const interisland = require('./lib/interisland');
 const legal = require('./lib/legal');
 const notify = require('./lib/notify');
 const promo = require('./lib/promo');
+const news = require('./lib/news');
 const store = require('./lib/store');
 const { renderInvoice, renderQuotation } = require('./lib/invoice');
 const transportify = require('./lib/transportify');
@@ -402,11 +403,8 @@ async function apiCreateQuotation(res, body, user) {
   const want = String(body.coupon == null ? 'auto' : body.coupon).trim();
   let picked = null, couponError = null;
   if (fullQuote && !fullQuote.error && want) {
-    if (want.toLowerCase() === 'auto') picked = promo.best(user, 'regular', fullQuote.total);
-    else {
-      const r = promo.check(user, want, { kind: 'regular', total: fullQuote.total });
-      if (r.ok) picked = { coupon: r.coupon, spec: r.spec }; else couponError = r.error;
-    }
+    const v = voucherFor(user, want, 'regular', fullQuote.total, voucherMaxFor('regular', fullQuote));
+    if (v.coupon) picked = v; else couponError = v.error || null;
   }
   const quote = picked ? promo.applyDiscount(fullQuote, picked.spec, 'vatable') : fullQuote;
   const quotation = store.createQuotation({
@@ -772,7 +770,7 @@ function apiAdminSetPrice(res, id, body, user) {
   }
   const before = booking.quote.total;
   const repriced = repriceQuote(base.quote, p, transport);
-  const quote = disc ? promo.applyDiscount(repriced, disc, booking.vatType) : repriced;
+  const quote = disc ? promo.applyDiscount(repriced, { ...disc, max: undefined }, booking.vatType) : repriced;   // the admin's price is final
   const entry = { at: new Date().toISOString(), by: user.email, from: before, to: quote.total,
     mode: body.mode === 'markup' ? 'markup' : 'total', reason: String(body.reason || '').trim().slice(0, 200) };
   const pricing = { ...(booking.pricing || {}), originalTotal: (booking.pricing && booking.pricing.originalTotal) || before,
@@ -1079,7 +1077,7 @@ async function apiCreateBooking(req, res, body, user) {
   const pickupAt = body.pickupAt && !Number.isNaN(new Date(body.pickupAt).getTime()) ? new Date(body.pickupAt).toISOString() : new Date().toISOString();
 
   let quote = await quoteFor({ ...body, pickup, destinations, points: [pickup, ...destinations], distanceKm, pickupAt, stops: destinations.length });
-  const coupon = await couponFromBody(body, user, { kind: 'regular', total: quote && quote.total });
+  const coupon = await couponFromBody(body, user, { kind: 'regular', total: quote && quote.total, max: quote && !quote.error ? voucherMaxFor('regular', quote) : undefined });
   if (coupon && coupon.error) return sendJson(res, 400, { error: coupon.error });
   if (coupon && quote && !quote.error) quote = promo.applyDiscount(quote, coupon.spec, 'vatable');
   const quotationId = body.quotationId && store.getQuotation(body.quotationId) ? body.quotationId : null;
@@ -1137,7 +1135,9 @@ function apiApplyCoupon(res, id, body, user) {
     return sendJson(res, 409, { error: 'Coupons can only be used on orders that are not yet completed or cancelled.' });
   }
   if (booking.quote.discount) return sendJson(res, 409, { error: 'This order already has a coupon.' });
-  const r = promo.check(user, body.code, { kind: booking.interisland ? 'interisland' : 'regular', total: booking.quote.total, bookingId: id });
+  const kindB = booking.interisland ? 'interisland' : 'regular';
+  const r = promo.check(user, body.code, { kind: kindB, total: booking.quote.total, bookingId: id,
+    max: kindB === 'interisland' ? promo.guardMax(booking.quote.total, booking.interisland.cost) : voucherMaxFor('regular', booking.quote) });
   if (!r.ok) return sendJson(res, 400, { error: r.error });
   const quote = promo.applyDiscount(booking.quote, r.spec, booking.vatType);
   store.updateBooking(id, { quote });
@@ -1157,24 +1157,51 @@ function apiInterislandSearch(res, body) {
     prices: r.prices.map((x) => ({ vehicle: x.vehicle, price: x.price })) });
 }
 
+/** The server's own interisland quote (price + carrier cost) for a booking body. { q } or { error }. */
+function interislandQuoteFor(body) {
+  if (body.mode === 'search') {
+    // Anywhere-in-PH booking: price is recomputed here, never taken from the page.
+    const pickup = cleanPlace(body.pickup), dropoff = cleanPlace(body.dropoff);
+    if (!pickup || !dropoff) return { error: 'Choose the pick-up and drop-off from the suggestions (Philippines only).' };
+    const r = interisland.searchQuote(pickup, dropoff);
+    if (!r.ok) return { error: r.message };
+    const hit = r.prices.find((x) => x.vehicle.id === body.vehicleId);
+    if (!hit) return { error: 'That truck is not available for interisland trips.' };
+    return { q: { from: r.from, to: r.to, vehicle: hit.vehicle, cost: hit.cost, price: hit.price, markupPct: hit.markupPct,
+      estimate: r.source === 'estimate', transit: r.transit, straightKm: r.straightKm,
+      legs: r.legs.map((l, i) => ({ ...l, price: hit.roro[i] })), road: hit.road, roadKm: r.roadKm } };
+  }
+  const q = interisland.quote(body.from, body.to, body.vehicleId);
+  return q ? { q } : { error: 'That interisland route or vehicle is not available.' };
+}
+
+/** Largest voucher discount allowed on an order (profit guard). */
+function voucherMaxFor(kind, quote, iiCost) {
+  if (kind === 'interisland') return promo.guardMax(quote.total, iiCost);
+  const p = pricingOf({ quote });
+  return promo.guardMax(p.transport, p.cost);
+}
+
+/** Pick a voucher for an order: want = 'auto' | code | ''. → { coupon (with .off), spec } | { error } | {} */
+function voucherFor(user, want, kind, total, max) {
+  want = String(want == null ? '' : want).trim();
+  if (!want || !(total > 0)) return {};
+  if (want.toLowerCase() === 'auto') {
+    const b = promo.best(user, kind, total, max);
+    return b ? { coupon: { ...b.coupon, off: b.off }, spec: b.spec } : {};
+  }
+  const r = promo.check(user, want, { kind, total, max });
+  if (!r.ok) return { error: r.error };
+  const off = r2(total - promo.applyDiscount({ lines: [{ code: 'X', amount: total }], total, breakdown: {} }, r.spec, 'vatable').total);
+  return { coupon: { ...r.coupon, off }, spec: r.spec };
+}
+
 async function apiCreateInterisland(req, res, body, user) {
   const pickup = cleanPlace(body.pickup);
   const dropoff = cleanPlace(body.dropoff);
-  let q;
-  if (body.mode === 'search') {
-    // Anywhere-in-PH booking: price is recomputed here, never taken from the page.
-    if (!pickup || !dropoff) return sendJson(res, 400, { error: 'Choose the pick-up and drop-off from the suggestions (Philippines only).' });
-    const r = interisland.searchQuote(pickup, dropoff);
-    if (!r.ok) return sendJson(res, 400, { error: r.message });
-    const hit = r.prices.find((x) => x.vehicle.id === body.vehicleId);
-    if (!hit) return sendJson(res, 400, { error: 'That truck is not available for interisland trips.' });
-    q = { from: r.from, to: r.to, vehicle: hit.vehicle, cost: hit.cost, price: hit.price, markupPct: hit.markupPct,
-      estimate: r.source === 'estimate', transit: r.transit, straightKm: r.straightKm,
-      legs: r.legs.map((l, i) => ({ ...l, price: hit.roro[i] })), road: hit.road, roadKm: r.roadKm };
-  } else {
-    q = interisland.quote(body.from, body.to, body.vehicleId);
-    if (!q) return sendJson(res, 400, { error: 'That interisland route or vehicle is not available.' });
-  }
+  const iq = interislandQuoteFor(body);
+  if (iq.error) return sendJson(res, 400, { error: iq.error });
+  const q = iq.q;
   if (!body.consent || body.consent.privacy !== true || body.consent.carriage !== true) {
     return sendJson(res, 400, { error: 'Please agree to the Privacy Notice and the Terms of Carriage to continue.' });
   }
@@ -1213,7 +1240,7 @@ async function apiCreateInterisland(req, res, body, user) {
     interisland: { from: q.from, to: q.to, transit: q.transit || '1–5 days',
       ...(q.legs ? { ferries: q.legs.map((l) => `${l.from} → ${l.to}`) } : {}) }
   };
-  const coupon = await couponFromBody(body, user, { kind: 'interisland', total: quote.total });
+  const coupon = await couponFromBody(body, user, { kind: 'interisland', total: quote.total, max: promo.guardMax(quote.total, q.cost) });
   if (coupon && coupon.error) return sendJson(res, 400, { error: coupon.error });
   const finalQuote = coupon ? promo.applyDiscount(quote, coupon.spec, 'vatable') : quote;
   const booking = store.createBooking({
@@ -1425,6 +1452,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 404, { error: 'Unknown endpoint' });
     }
 
+    if (req.method === 'GET' && pathname === '/api/news') return sendJson(res, 200, { posts: news.list() });
     if (req.method === 'GET' && pathname === '/api/legal') return sendJson(res, 200, legal.publicInfo());
 
     if (pathname.startsWith('/api/')) {
@@ -1519,7 +1547,14 @@ const server = http.createServer(async (req, res) => {
         }
         const body = await readBody(req);
         if (pathname === '/api/route') return await apiRoute(res, body);
-        if (pathname === '/api/quote') return await apiQuote(res, body);
+        if (pathname === '/api/quote') {
+          const q = await quoteFor(body);
+          if (q && !q.error && body.coupon !== undefined) {
+            const v = voucherFor(user, body.coupon, 'regular', q.total, voucherMaxFor('regular', q));
+            return sendJson(res, 200, { ...q, voucher: { coupon: v.coupon || null, error: v.error || null } });
+          }
+          return sendJson(res, 200, q);
+        }
         if (pathname === '/api/rates') return await apiRates(res, body);
         if (pathname === '/api/quotations') return await apiCreateQuotation(res, body, user);
         const cancelMatch = pathname.match(/^\/api\/bookings\/([A-Za-z0-9-]+)\/cancel$/);
@@ -1535,13 +1570,23 @@ const server = http.createServer(async (req, res) => {
         if (pathname === '/api/promo/check') {
           const ctx = { kind: ['regular', 'interisland'].includes(body.kind) ? body.kind : undefined,
             total: Number(body.total) > 0 ? Number(body.total) : undefined };
+          if (ctx.kind === 'interisland' && body.route) {
+            const iq = interislandQuoteFor(body.route);
+            if (!iq.error) {
+              const v = voucherFor(user, body.code, 'interisland', iq.q.price, promo.guardMax(iq.q.price, iq.q.cost));
+              return v.coupon ? sendJson(res, 200, { ok: true, pct: v.coupon.pct, coupon: v.coupon }) : sendJson(res, 400, { error: v.error || 'That coupon code is not valid.' });
+            }
+          }
           const r = promo.check(user, body.code, ctx);
           return r.ok ? sendJson(res, 200, { ok: true, pct: r.pct, coupon: r.coupon }) : sendJson(res, 400, { error: r.error });
         }
         if (pathname === '/api/promo/best') {
-          const kind = body.kind === 'interisland' ? 'interisland' : 'regular';
-          const b = Number(body.total) > 0 ? promo.best(user, kind, Number(body.total)) : null;
-          return sendJson(res, 200, { coupon: b ? b.coupon : null, off: b ? b.off : 0 });
+          // Interisland: { route } → priced and guarded on the server.
+          if (!body.route) return sendJson(res, 200, { coupon: null, off: 0 });
+          const iq = interislandQuoteFor(body.route);
+          if (iq.error) return sendJson(res, 200, { coupon: null, off: 0 });
+          const v = voucherFor(user, 'auto', 'interisland', iq.q.price, promo.guardMax(iq.q.price, iq.q.cost));
+          return sendJson(res, 200, { coupon: v.coupon || null, off: v.coupon ? v.coupon.off : 0 });
         }
         if (pathname === '/api/vouchers/claim') {
           try { return sendJson(res, 200, { ok: true, coupon: promo.claim(user, String(body.id || '')) }); }

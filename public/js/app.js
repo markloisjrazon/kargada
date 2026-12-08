@@ -497,15 +497,17 @@
       return null;
     }
     try {
-      state.quote = await api('/api/quote', {
+      const res = await api('/api/quote', {
         method: 'POST',
-        body: JSON.stringify({ vehicleId: state.vehicleId, ...pricingBody() })
+        body: JSON.stringify({ vehicleId: state.vehicleId, ...pricingBody(), coupon: couponWanted() })
       });
+      const v = res.voucher; delete res.voucher;
+      state.quote = res;
+      if (v) setBookCoupon(v.coupon, v.coupon ? null : (state.couponMode === 'manual' && v.error ? 'manual' : null), v.error);
     } catch (err) {
       state.quote = null;
       toast(err.message, true);
     }
-    await autoPickBook();
     updateFooter();
     if (state.step === 3) renderBreakdown();
     return state.quote;
@@ -1524,10 +1526,15 @@
   /** Amount a coupon takes off a pre-discount total (0 if under its minimum spend). */
   const couponOff = (t, c) => {
     if (!c || (c.minSpend && t < c.minSpend)) return 0;
+    if (Number.isFinite(c.off)) return r2(Math.min(t, c.off));   // the server's exact amount (caps + profit guard)
     const off = c.fixed ? c.fixed : c.cap ? Math.min(t * c.pct / 100, c.cap) : t * c.pct / 100;
     return r2(Math.min(t, off));
   };
-  const couponName = (c) => c.fixed ? peso(c.fixed) + ' off' : c.pct + '% off' + (c.cap ? ' (max ' + peso(c.cap) + ')' : '');
+  const couponName = (c, kind) => {
+    if (c.fixed) return peso(c.fixed) + ' off';
+    const cap = kind === 'interisland' && c.capIi ? c.capIi : c.cap;
+    return c.pct + '% off' + (cap ? ' (max ' + peso(cap) + ')' : '');
+  };
   const couponTotal = (t) => r2(t - couponOff(t, state.coupon));
   const SHARE_APPS = [
     { id: 'facebook', name: 'Facebook' }, { id: 'messenger', name: 'Messenger' }, { id: 'x', name: 'X' },
@@ -1557,7 +1564,7 @@
     if ($('#shareSheet').classList.contains('open')) renderShare();
     if (vch.list) loadVouchers();
     renderCouponChips();
-    if (state.couponMode === 'auto' && !state.coupon) autoPickBook().then(() => { updateFooter(); if (state.step === 3) renderBreakdown(); });
+    if (state.couponMode === 'auto' && !state.coupon && state.quote) autoPickBook();
   }
 
   function renderCouponBar() {
@@ -1680,7 +1687,8 @@
     if (!code) { setBookCoupon(null, 'off'); updateFooter(); if (state.step === 3) renderBreakdown(); return; }
     try {
       const r = await api('/api/promo/check', { method: 'POST', body: JSON.stringify({ code, kind: 'regular' }) });
-      setBookCoupon(r.coupon, 'manual');
+      state.couponMode = 'manual'; state.coupon = r.coupon;
+      if (state.quote) await refreshQuote(); else setBookCoupon(r.coupon, 'manual');
     } catch (e) {
       state.coupon = null;
       setCouponMsg('#couponMsg', e.message, false);
@@ -1704,7 +1712,7 @@
     };
     if (!code) { ii.coupon = null; ii.couponMode = 'off'; setCouponMsg('#iiCouponMsg', ''); renderCouponChips(); show(); return; }
     try {
-      const r = await api('/api/promo/check', { method: 'POST', body: JSON.stringify({ code, kind: 'interisland', total: ii.basePrice || undefined }) });
+      const r = await api('/api/promo/check', { method: 'POST', body: JSON.stringify({ code, kind: 'interisland', total: ii.basePrice || undefined, route: iiRoute() }) });
       setIiCoupon(r.coupon, 'manual');
     } catch (e) { ii.coupon = null; setCouponMsg('#iiCouponMsg', e.message, false); renderCouponChips(); }
     show();
@@ -1742,9 +1750,48 @@
     });
     $('#iiCouponApply').addEventListener('click', applyIiCoupon);
     wireVouchers();
+    wireNews();
     $('#iiCoupon').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); applyIiCoupon(); } });
     clearInterval(earn.tick);
     earn.tick = setInterval(renderCouponBar, 30000);   // keep the countdown fresh
+  }
+
+  // -------------------------------------------------------------- news --
+  const NEWS_SEEN = 'kargada.newsSeen';
+  const news = { posts: null };
+  const newsDate = (d) => new Date(d + 'T00:00:00+08:00').toLocaleDateString('en-PH', { timeZone: 'Asia/Manila', month: 'long', day: 'numeric', year: 'numeric' });
+
+  async function loadNews(badgeOnly) {
+    try { if (!news.posts) news.posts = (await api('/api/news')).posts; } catch (e) { if (!badgeOnly) $('#newsList').innerHTML = '<div class="empty">Could not load news right now.</div>'; return; }
+    let seen = ''; try { seen = localStorage.getItem(NEWS_SEEN) || ''; } catch (e) { /* storage off */ }
+    const unread = news.posts.filter((p) => p.date > seen).length;
+    const b = $('#newsBadge'); b.hidden = !unread || !badgeOnly; b.textContent = unread;
+    if (badgeOnly) return;
+    try { localStorage.setItem(NEWS_SEEN, news.posts[0].date); } catch (e) { /* storage off */ }
+    $('#newsList').innerHTML = news.posts.map((p, i) => `
+      <article class="news-card${i === 0 ? ' lead' : ''}">
+        <img class="news-img" src="${esc(p.image)}" alt="${esc(p.title)} — poster" loading="lazy" width="1080" height="1080">
+        <div class="news-body">
+          <div class="news-meta"><span class="news-tag">${esc(p.tag)}</span><span>${newsDate(p.date)}</span></div>
+          <h3>${esc(p.title)}</h3>
+          ${p.body.map((t) => `<p>${esc(t).replace(/\n/g, '<br>')}</p>`).join('')}
+          <div class="news-actions">
+            <button class="btn primary" type="button" data-news-cta="${esc(p.cta.action)}">${esc(p.cta.label)}</button>
+            <a class="btn secondary" href="${esc(p.image)}" download="KARGADA-${esc(p.id)}.jpg">Download poster</a>
+            <button class="btn ghost" type="button" data-open-share>Share KARGADA</button>
+          </div>
+        </div>
+      </article>`).join('');
+  }
+
+  function wireNews() {
+    $('#newsList').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-news-cta]'); if (!b) return;
+      const a = b.dataset.newsCta;
+      if (a === 'share') { openShare(); return; }
+      showView(a === 'vouchers' ? 'vouchers' : a === 'interisland' ? 'interisland' : 'book');
+    });
+    loadNews(true);
   }
 
   // ---------------------------------------------------------- vouchers --
@@ -1773,10 +1820,10 @@
     renderVoucherBadge();
     const el = $('#voucherList');
     if (!el || !vch.list) return;
-    const order = { available: 0, share: 0, claimed: 1, soon: 2, used: 3, ineligible: 4, expired: 4, ended: 5 };
+    const order = { available: 0, share: 0, claimed: 1, locked: 2, soon: 2, used: 3, ineligible: 4, expired: 4, ended: 5 };
     const list = [...vch.list].sort((a, b) => (a.id === 'first10' ? -1 : b.id === 'first10' ? 1 : order[a.state] - order[b.state]));
     el.innerHTML = list.map((v) => {
-      const cond = [v.minSpend ? '*Minimum spend of ' + peso(v.minSpend) : '*No minimum spend', v.cap ? 'Capped at ' + peso(v.cap) : '']
+      const cond = [v.minSpend ? '*Minimum spend of ' + peso(v.minSpend) : '*No minimum spend', v.cap ? 'Capped at ' + peso(v.cap) + (v.capIi && v.capIi !== v.cap ? ' (' + peso(v.capIi) + ' interisland)' : '') : '']
         .filter(Boolean).join(' · ');
       const c = v.coupon;
       let side = '', timer = '';
@@ -1789,12 +1836,13 @@
         side = `<button class="btn primary vc-claim" type="button" data-use-voucher="${esc(c.code)}">Use now</button>`;
         timer = `<span class="vc-timer live" data-until="${esc(c.expiresAt)}">⏱ Use within ${longLeft(c.expiresAt)}</span>`;
       } else {
-        const label = { used: 'Used', expired: 'Expired', ended: 'Ended', soon: 'Soon', ineligible: 'Not eligible' }[v.state];
+        const label = { used: 'Used', expired: 'Expired', ended: 'Ended', soon: 'Soon', ineligible: 'Not eligible', locked: 'Locked' }[v.state];
         side = `<span class="vc-state">${label}</span>`;
       }
       const note = v.state === 'claimed' ? `<span class="vc-codebox"><b class="vc-code">${esc(c.code)}</b><button class="text-btn" type="button" data-copy-code="${esc(c.code)}">Copy</button></span>`
         : v.state === 'used' && c ? 'Used on order ' + esc(c.bookingId || '')
         : v.state === 'ineligible' ? 'For first-time customers — your account already has a booking.'
+        : v.state === 'locked' ? 'Unlocks after your first completed booking — salamat, suki!'
         : v.state === 'soon' && v.validFrom ? 'Claim from ' + fmtDate(v.validFrom)
         : v.state === 'share' || (v.id === 'share' && v.state !== 'expired') ? 'Share your KARGADA link — when a friend opens it, this voucher is yours.'
         : `Timer: ${v.hours} hours from the moment you claim.`;
@@ -1807,7 +1855,7 @@
           <span class="vc-type">${esc(v.type)}${v.tag ? ` <em class="vc-tag">${esc(v.tag)}</em>` : ''}</span>
           <b class="vc-title">${esc(v.title)}</b>
           <span class="vc-cond">${esc(cond)}</span>
-          ${v.scope !== 'all' ? `<span class="vc-scope">${esc(SCOPE_LABEL[v.scope] || v.scope)}</span>` : v.firstBooking ? '<span class="vc-scope">First booking only</span>' : ''}
+          ${v.scope !== 'all' ? `<span class="vc-scope">${esc(SCOPE_LABEL[v.scope] || v.scope)}</span>` : v.firstBooking ? '<span class="vc-scope">First booking only</span>' : v.returning ? '<span class="vc-scope">Returning customers</span>' : ''}
           <span class="vc-till">${esc(till)} ${timer}</span>
           ${v.state === 'claimed' ? note : `<span class="vc-note">${note}</span>`}
         </div>
@@ -1854,8 +1902,10 @@
   // customer chose one) or 'off' (they removed it).
   const couponWanted = () => (state.couponMode === 'off' ? '' : state.couponMode === 'manual' && state.coupon ? state.coupon.code : 'auto');
 
-  function voucherLine(c, how) {
-    return `✓ ${how === 'auto' ? 'Best voucher applied automatically' : 'Voucher applied'}: <b>${esc(couponName(c))}</b> (${esc(c.code)}) · expires in ${left(c.expiresAt)}
+  function voucherLine(c, how, kind) {
+    const full = c.fixed || 0;
+    const note = Number.isFinite(c.off) ? ` · <b>−${peso(c.off)}</b>` : '';
+    return `✓ ${how === 'auto' ? 'Best voucher applied automatically' : 'Voucher applied'}: <b>${esc(couponName(c, kind))}</b> (${esc(c.code)})${note} · expires in ${left(c.expiresAt)}
       <button type="button" class="link-btn coupon-remove" data-coupon-remove>Remove</button>`;
   }
 
@@ -1879,26 +1929,24 @@
     ii.coupon = c || null;
     $('#iiCoupon').value = c ? c.code : '';
     const el = $('#iiCouponMsg');
-    if (c) { el.innerHTML = voucherLine(c, ii.couponMode); el.className = 'coupon-msg ok'; }
+    if (c) { el.innerHTML = voucherLine(c, ii.couponMode, 'interisland'); el.className = 'coupon-msg ok'; }
     else setCouponMsg('#iiCouponMsg', ii.couponMode === 'off' ? 'No voucher on this booking.' : '', true);
     showIiPrice();
     renderCouponChips();
   }
 
-  async function bestFor(kind, total) {
-    try { return (await api('/api/promo/best', { method: 'POST', body: JSON.stringify({ kind, total }) })).coupon; }
-    catch (e) { return null; }
-  }
+  const iiRoute = () => (ii.pick ? { ...ii.pick, pickup: ii.pickup, dropoff: ii.dropoff } : null);
 
+  /** City bookings: the quote endpoint picks the voucher (refreshQuote). */
   async function autoPickBook() {
     if (state.couponMode !== 'auto' || !state.quote) return;
-    const c = await bestFor('regular', state.quote.total);
-    if (state.couponMode === 'auto') setBookCoupon(c, 'auto');
+    await refreshQuote();
   }
 
   async function autoPickIi() {
-    if (ii.couponMode !== 'auto' || !ii.basePrice) return;
-    const c = await bestFor('interisland', ii.basePrice);
+    if (ii.couponMode !== 'auto' || !ii.basePrice || !ii.pick) return;
+    let c = null;
+    try { c = (await api('/api/promo/best', { method: 'POST', body: JSON.stringify({ kind: 'interisland', route: iiRoute() }) })).coupon; } catch (e) { c = null; }
     if (ii.couponMode === 'auto') setIiCoupon(c, 'auto');
   }
 
@@ -1910,7 +1958,7 @@
       const list = wallet.filter((c) => c.scope === 'all' || c.scope === kind);
       box.hidden = !list.length;
       box.innerHTML = list.length ? '<span>Your vouchers:</span>' + list.map((c) =>
-        `<button type="button" class="coupon-chip${current && current.code === c.code ? ' on' : ''}" data-chip-kind="${kind}" data-chip="${esc(c.code)}">${esc(couponName(c))}${c.minSpend ? ' · min ' + peso(c.minSpend) : ''}</button>`).join('') : '';
+        `<button type="button" class="coupon-chip${current && current.code === c.code ? ' on' : ''}" data-chip-kind="${kind}" data-chip="${esc(c.code)}">${esc(couponName(c, kind))}${c.minSpend ? ' · min ' + peso(c.minSpend) : ''}</button>`).join('') : '';
     };
     draw('#couponChips', 'regular', state.coupon);
     draw('#iiCouponChips', 'interisland', ii.coupon);
@@ -1974,6 +2022,7 @@
     if (name === 'orders') loadOrders();
     if (name === 'interisland') loadInterisland();
     if (name === 'vouchers') loadVouchers();
+    if (name === 'news') loadNews();
     const t = $('.tab[data-view="' + name + '"]'); if (t && t.scrollIntoView) t.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     if (name === 'book' && map) setTimeout(() => map.resize(), 50);
   }
@@ -2188,9 +2237,10 @@
     } else if (location.hash === '#orders') {
       history.replaceState(null, '', '/');
       showView('orders');
-    } else if (location.hash === '#vouchers') {
+    } else if (location.hash === '#vouchers' || location.hash === '#news') {
+      const v = location.hash.slice(1);
       history.replaceState(null, '', '/');
-      showView('vouchers');
+      showView(v);
     }
 
     // Bring back the live card for any order still searching or in progress.
