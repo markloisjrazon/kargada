@@ -17,6 +17,7 @@ const notify = require('./lib/notify');
 const promo = require('./lib/promo');
 const news = require('./lib/news');
 const tracking = require('./lib/tracking');
+const carrier = require('./lib/carrier');
 const store = require('./lib/store');
 const { renderInvoice, renderQuotation } = require('./lib/invoice');
 const transportify = require('./lib/transportify');
@@ -380,7 +381,13 @@ async function apiQuote(res, body) {
 /** Fare per vehicle for the vehicle list, before one is chosen. */
 async function apiRates(res, body) {
   const live = await fleetRates(body);
-  if (live) return sendJson(res, 200, { source: 'transportify', rates: live });
+  if (live) {
+    // Customers see KARGADA's price (carrier cost + markup), never the carrier's own fare.
+    const m = 1 + rateCard.markupPct / 100;
+    const out = {};
+    for (const [id, r] of Object.entries(live)) out[id] = { amount: r2(r.amount * m), distanceKm: r.distanceKm };
+    return sendJson(res, 200, { source: 'kargada', rates: out });
+  }
   // No live provider: return the calibrated KARGADA rate-card fare per vehicle
   // for this route, so the vehicle cards match the quote exactly.
   const points = routePoints(body);
@@ -416,19 +423,24 @@ async function apiCreateQuotation(res, body, user) {
     pickupAt: body.pickupAt || new Date().toISOString(),
     quote
   });
-  sendJson(res, 201, { ...quotation, fullQuote, coupon: picked ? picked.coupon : null, couponError });
+  sendJson(res, 201, { ...quotation, quote: hideCost(quotation.quote), fullQuote: hideCost(fullQuote), coupon: picked ? picked.coupon : null, couponError });
 }
 
 /** Admins and staff run the dashboard; only admins change prices, rates, alerts, roles and deletions. */
 const isTeam = (u) => !!u && (u.role === 'admin' || u.role === 'staff');
 const ROLES = ['customer', 'staff', 'admin'];
 
+/** Customers never see what KARGADA pays the carrier. */
+const hideCost = (q) => (q && typeof q === 'object' && 'carrierCost' in q ? (({ carrierCost: _c, carrierTypeId: _t, ...rest }) => rest)(q) : q);
+
 const canSee = (user, record) => !!record && (isTeam(user) || record.userId === user.id);
 
 /** What a customer sees of an order: driver details only once approved, no internal fields. */
 function forCustomer(b, user) {
   if (!b || isTeam(user)) return b;
-  const { driver, pricing, interisland: _cost, driverToken: _dt, ...rest } = b;
+  const { driver, pricing, interisland: _cost, driverToken: _dt, carrier, ...rest } = b;
+  rest.quote = hideCost(rest.quote);
+  if (carrier) rest.carrier = { trackingUrl: carrier.trackingUrl || null, pod: carrier.pod || [], status: carrier.status || null };
   const shown = driver && (b.status === 'CONFIRMED' || b.status === 'COMPLETED');
   return {
     ...rest,
@@ -454,7 +466,8 @@ function apiCancelBooking(res, id, body, user) {
     cancelReason: String((body && body.reason) || '').slice(0, 300)
   });
   notify.cancelled(updated);
-  sendJson(res, 200, updated);
+  if (updated.carrier && updated.carrier.id) carrier.cancel(id).catch(() => {});
+  sendJson(res, 200, forCustomer(updated, user));
 }
 
 // ------------------------------------------------------------ accounts --
@@ -595,6 +608,29 @@ function adminNotifications(admin) {
   return { unread: events.filter((e) => String(e.at) > seen).length, notifications: list };
 }
 
+// ------------------------------------------------- admin: Transportify --
+async function apiTransportifyStatus(req, res) {
+  const out = { configured: transportify.configured(), env: transportify.env(), base: transportify.baseUrl(),
+    webhookUrl: (process.env.PUBLIC_URL || ('https://' + req.headers.host)).replace(/\/+$/, '') + '/api/webhooks/transportify',
+    webhookKeySet: Boolean(process.env.TRANSPORTIFY_WEBHOOK_KEY), autoDispatch: process.env.TRANSPORTIFY_AUTO_DISPATCH === 'true',
+    paymentType: (process.env.TRANSPORTIFY_PAYMENT_TYPE || 'credit').toLowerCase(), profile: null, vehicleTypes: [], error: null };
+  if (out.configured) {
+    try { out.profile = await transportify.userProfile(); } catch (e) { out.error = e.message; }
+    try {
+      const types = await transportify.vehicleTypes();
+      let map = {}; try { map = JSON.parse(process.env.TRANSPORTIFY_VEHICLE_MAP || '{}'); } catch (e) { /* ignore */ }
+      out.vehicleTypes = types.map((t) => ({ id: t.id, name: t.name, kg: t.cargo_weight, cbm: t.cargo_cubic_meter }));
+      out.mapping = fleet.FLEET.map((v) => {
+        const forced = map[v.id];
+        const t = forced != null ? types.find((x) => String(x.id) === String(forced))
+          : types.filter((x) => Number(x.cargo_weight) >= v.capacityKg).sort((a, z) => a.cargo_weight - z.cargo_weight)[0];
+        return { kargada: v.name, kargadaId: v.id, capacityKg: v.capacityKg, transportify: t ? t.name + ' (#' + t.id + ', ' + t.cargo_weight + ' kg)' : '—', forced: forced != null };
+      });
+    } catch (e) { out.error = out.error || e.message; }
+  }
+  sendJson(res, 200, out);
+}
+
 // ----------------------------------------------------- admin: finance --
 const EXPENSE_CATS = ['Fuel & tolls', 'Salaries & wages', 'Marketing & ads', 'Software & subscriptions', 'Office & rent',
   'Utilities & internet', 'Taxes & permits', 'Bank & payment fees', 'Repairs & maintenance', 'Professional fees', 'Other'];
@@ -684,8 +720,11 @@ function pricingOf(b) {
   const km = Number(q.distanceKm) || 0;
   const card = rateCard.RATE_CARD[vid];
   const stops = Math.max(0, (Number(q.stops) || 1) - 1);
-  const fareCost = b.interisland ? b.interisland.cost : (rateCard.carrierFare(vid, km) || 0);
-  const stopCost = card && !b.interisland ? r2(card.addStop * stops) : 0;
+  // Best known cost: the carrier's actual fee (after dispatch), else the live quote, else the rate card.
+  const actual = b.carrier && Number(b.carrier.fee) > 0 ? Number(b.carrier.fee) : null;
+  const live = q.carrierCost != null ? Number(q.carrierCost) : null;
+  const fareCost = b.interisland ? b.interisland.cost : (actual != null ? actual : live != null ? live : (rateCard.carrierFare(vid, km) || 0));
+  const stopCost = card && !b.interisland && actual == null && live == null ? r2(card.addStop * stops) : 0;
   const cost = r2(fareCost + stopCost);
   const transport = r2(lines.filter((l) => TRANSPORT.has(l.code)).reduce((t, l) => t + l.amount, 0));
   const others = r2(lines.filter((l) => !TRANSPORT.has(l.code)).reduce((t, l) => t + l.amount, 0));
@@ -980,6 +1019,7 @@ function apiAdminSetStatus(res, id, body, user) {
   if (status === 'CANCELLED') Object.assign(patch, { cancelledAt: now, cancelledBy: 'admin', cancelReason: String(body.reason || '').slice(0, 300) });
   const updated = store.updateBooking(id, patch);
   if (status === 'CONFIRMED') greet(updated, booking.driver);
+  if (status === 'CANCELLED' && updated.carrier && updated.carrier.id) carrier.cancel(id).catch(() => {});
   sendJson(res, 200, withCustomer(store.getBooking(id)));
 }
 
@@ -1114,7 +1154,11 @@ async function apiCreateBooking(req, res, body, user) {
   const phone = store.normPhone(body.contact.phone);
   if (!user.phone && /^9\d{9}$/.test(phone) && !store.findUser(phone)) store.updateUser(user.id, { phone });
 
-  sendJson(res, 201, booking);
+  // Optional: send new city orders straight to Transportify.
+  if (process.env.TRANSPORTIFY_AUTO_DISPATCH === 'true' && transportify.configured()) {
+    carrier.dispatch(booking.id, 'auto').catch((e) => notify.carrierAlert(store.getBooking(booking.id), 'Auto-send to Transportify failed: ' + e.message));
+  }
+  sendJson(res, 201, forCustomer(booking, user));
 }
 
 // ---------------------------------------------------------- interisland --
@@ -1456,6 +1500,21 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && pathname === '/api/news') return sendJson(res, 200, { posts: news.list() });
 
+    // Transportify (Deliveree) webhook: status updates for dispatched orders.
+    if (pathname === '/api/webhooks/transportify') {
+      if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
+      const key = process.env.TRANSPORTIFY_WEBHOOK_KEY || '';
+      const got = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+      const okKey = key && got.length === key.length && crypto.timingSafeEqual(Buffer.from(got), Buffer.from(key));
+      if (!okKey) return sendJson(res, 401, { error: 'Unauthorized' });
+      const body = await readBody(req).catch(() => ({}));
+      const id = carrier.webhookId(body);
+      const b = id && carrier.byCarrierId(id);
+      sendJson(res, 200, { ok: true, matched: Boolean(b) });
+      if (b) carrier.sync(b.id).catch((e) => console.warn('[transportify webhook] sync failed:', e.message));
+      return;
+    }
+
     // Cargo tracking — public by secret link (customer/recipient) and driver link.
     const trackApi = pathname.match(/^\/api\/track\/([A-Za-z0-9_-]{20,40})$/);
     const driverApi = pathname.match(/^\/api\/driver\/([A-Za-z0-9_-]{20,40})(?:\/(location|event))?$/);
@@ -1547,6 +1606,10 @@ const server = http.createServer(async (req, res) => {
           }).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
           return sendJson(res, 200, { customers });
         }
+        if (req.method === 'GET' && pathname === '/api/admin/transportify') {
+          if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
+          return apiTransportifyStatus(req, res);
+        }
         if (req.method === 'GET' && pathname === '/api/admin/finance') {
           if (!isOwner) return sendJson(res, 403, { error: 'Only an Admin can see Finance.' });
           return apiAdminFinance(res);
@@ -1590,9 +1653,9 @@ const server = http.createServer(async (req, res) => {
           const q = await quoteFor(body);
           if (q && !q.error && body.coupon !== undefined) {
             const v = voucherFor(user, body.coupon, 'regular', q.total, voucherMaxFor('regular', q));
-            return sendJson(res, 200, { ...q, voucher: { coupon: v.coupon || null, error: v.error || null } });
+            return sendJson(res, 200, { ...hideCost(q), voucher: { coupon: v.coupon || null, error: v.error || null } });
           }
-          return sendJson(res, 200, q);
+          return sendJson(res, 200, isTeam(user) ? q : hideCost(q));
         }
         if (pathname === '/api/rates') return await apiRates(res, body);
         if (pathname === '/api/quotations') return await apiCreateQuotation(res, body, user);
@@ -1639,6 +1702,22 @@ const server = http.createServer(async (req, res) => {
         if (pathname === '/api/interisland/search') {
           if (rateLimited(req, res, 'geo')) return;
           return apiInterislandSearch(res, body);
+        }
+        const carrierAct = pathname.match(/^\/api\/admin\/bookings\/([A-Za-z0-9-]+)\/carrier\/(dispatch|sync|cancel|preview)$/);
+        if (carrierAct) {
+          if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
+          if ((carrierAct[2] === 'dispatch' || carrierAct[2] === 'cancel') && !isOwner) return sendJson(res, 403, { error: 'Only an Admin can send or cancel Transportify bookings.' });
+          try {
+            if (carrierAct[2] === 'preview') {
+              const b = store.getBooking(carrierAct[1]);
+              if (!b) return sendJson(res, 404, { error: 'Order not found' });
+              return sendJson(res, 200, await transportify.createDelivery(b, { dryRun: true }));
+            }
+            if (carrierAct[2] === 'dispatch') await carrier.dispatch(carrierAct[1], user.email);
+            if (carrierAct[2] === 'sync') await carrier.sync(carrierAct[1]);
+            if (carrierAct[2] === 'cancel' && !(await carrier.cancel(carrierAct[1]))) return sendJson(res, 409, { error: 'Could not cancel on Transportify — check the order notes.' });
+            return sendJson(res, 200, withCustomer(store.getBooking(carrierAct[1])));
+          } catch (err) { return sendJson(res, 400, { error: err.message }); }
         }
         const trackEv = pathname.match(/^\/api\/admin\/bookings\/([A-Za-z0-9-]+)\/(track-event|driver-link)$/);
         if (trackEv) {
@@ -1858,8 +1937,14 @@ setTimeout(() => phPlaces.load(), 0);   // load the PH places index once at star
   }
 })();
 
+carrier.setHooks({
+  onConfirmed: (b) => { try { greet(b, b.driver); } catch (e) { /* ignore */ } },
+  alert: (b, msg) => notify.carrierAlert(b, msg)
+});
+
 server.listen(PORT, HOST, () => {
   console.log(`KARGADA listening on http://${HOST}:${PORT}`);
+  carrier.startPolling(Number(process.env.TRANSPORTIFY_POLL_MS) || 60000);
 });
 
 module.exports = server;

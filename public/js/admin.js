@@ -330,6 +330,7 @@
         ${kv('Last edited', when(b.driver.updatedAt) + ' by ' + esc(b.driver.updatedBy || '—'))}
         ${b.status === 'SEARCHING' || b.status === 'PENDING' ? '<p class="muted small">Saved, not yet approved.</p>' : ''}`
         : `<p class="muted small">${b.assignedDriver ? esc(b.assignedDriver) + ' — no contact or truck details yet. Use <b>Edit driver</b> to add them.' : 'No driver yet.'}</p>`}
+      ${b.interisland || (b.quote && b.quote.interisland) ? '' : `<h4 class="mini-title">Transportify</h4><div id="adminCarrier">${carrierBlock(b)}</div>`}
       <h4 class="mini-title">Live tracking</h4>
       <div id="adminTrack">${trackBlock(b)}</div>
       <h4 class="mini-title">Charges</h4>
@@ -360,8 +361,52 @@
       <div id="adminChat"></div>`;
     $('#detailFoot').innerHTML = actionButtons(b, true);
     wireTrack(b);
+    wireCarrier(b);
     openModal($('#detailSheet'));
     loadAdminChat(b);
+  }
+
+  // ------------------------------------------------ admin: Transportify --
+  const TF_LABEL = { locating_driver: 'Finding a driver', driver_accept_booking: 'Driver accepted', delivery_in_progress: 'In transit',
+    delivery_complete: 'Delivered', delivery_completed: 'Delivered', canceled: 'Cancelled', cancelled: 'Cancelled', locating_driver_timeout: 'No driver found (timed out)' };
+  function carrierBlock(b) {
+    const c = b.carrier;
+    const open = b.status !== 'CANCELLED' && b.status !== 'COMPLETED';
+    const active = c && ['locating_driver', 'driver_accept_booking', 'delivery_in_progress'].includes(c.status);
+    if (!c || !c.id) {
+      return `<p class="muted small">Not sent. ${open ? 'Send it to Transportify to get a driver from their fleet, or assign your own partner driver below.' : ''}</p>
+        ${open ? '<div class="track-admin-btns"><button class="btn secondary sm" data-tf="preview">Preview request</button><button class="btn primary sm" data-tf="dispatch">Send to Transportify</button></div>' : ''}
+        <pre class="tf-preview" id="tfPreview" hidden></pre>`;
+    }
+    return `<div class="kv"><span>Transportify booking</span><span><b>#${esc(c.id)}</b> · ${esc(TF_LABEL[c.status] || c.status)}${c.env === 'sandbox' ? ' · <span class="pill-sand">SANDBOX</span>' : ''}</span></div>
+      ${c.typeName || c.vehicleType ? `<div class="kv"><span>Vehicle type</span><span>${esc(c.vehicleType || c.typeName)}</span></div>` : ''}
+      ${c.driver ? `<div class="kv"><span>Driver</span><span>${esc(c.driver.name)}${c.driver.phone ? ' · ' + esc(c.driver.phone) : ''}${c.plate ? ' · <b class="plate-tag">' + esc(c.plate) + '</b>' : ''}</span></div>` : ''}
+      ${c.fee ? `<div class="kv admin-only"><span>Transportify charge (your cost)</span><span>${peso(c.fee)}${c.reimbursements ? ' + ' + peso(c.reimbursements) + ' tolls/parking/waiting' : ''}</span></div>` : ''}
+      ${c.trackingUrl ? `<div class="kv"><span>Transportify tracking</span><span><a href="${esc(c.trackingUrl)}" target="_blank" rel="noopener">Open ↗</a></span></div>` : ''}
+      ${(c.pod || []).length ? `<div class="kv"><span>Proof of delivery</span><span>${c.pod.map((p, i) => `<a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.type === 'signature' ? 'Signature' : 'Photo ' + (i + 1))}</a>`).join(' · ')}</span></div>` : ''}
+      <div class="kv"><span>Last update</span><span>${c.lastSync ? when(c.lastSync) : 'waiting for first update'}</span></div>
+      <div class="track-admin-btns">
+        <button class="btn secondary sm" data-tf="sync">Refresh status</button>
+        ${active && open ? '<button class="btn ghost-danger sm" data-tf="cancel">Cancel on Transportify</button>' : ''}
+        ${!active && open ? '<button class="btn primary sm" data-tf="dispatch">Send again</button>' : ''}
+      </div>`;
+  }
+
+  function wireCarrier(b) {
+    const box = $('#adminCarrier'); if (!box) return;
+    box.onclick = async (e) => {
+      const btn = e.target.closest('[data-tf]'); if (!btn) return;
+      const act = btn.dataset.tf;
+      if (act === 'dispatch' && !window.confirm(`Send order ${b.id} to Transportify now?\n\nThis creates a real Transportify booking (charged to your Transportify account when live).`)) return;
+      if (act === 'cancel' && !window.confirm('Cancel this booking on Transportify? It is free only before a driver accepts or within 5 minutes before pick-up.')) return;
+      btn.disabled = true;
+      try {
+        const r = await api('/api/admin/bookings/' + encodeURIComponent(b.id) + '/carrier/' + act, { method: 'POST', body: '{}' });
+        if (act === 'preview') { const pre = $('#tfPreview'); pre.hidden = false; pre.textContent = JSON.stringify(r.request, null, 2); btn.disabled = false; return; }
+        Object.assign(b, r); box.innerHTML = carrierBlock(b);
+        toast({ dispatch: 'Sent to Transportify — finding a driver.', sync: 'Status refreshed.', cancel: 'Cancelled on Transportify.' }[act]);
+      } catch (err) { toast(err.message, true); btn.disabled = false; }
+    };
   }
 
   // ------------------------------------------------ admin: live tracking --
@@ -491,7 +536,29 @@
   const rs = { data: null, fitId: null, fit: null };
   const num = (v) => (v === '' || v == null ? NaN : Number(v));
 
+  async function loadTransportify() {
+    const el = $('#tfPanel'); if (!el) return;
+    let t;
+    try { t = await api('/api/admin/transportify'); } catch (err) { el.innerHTML = `<p class="muted small">${esc(err.message)}</p>`; return; }
+    if (!t.configured) {
+      el.innerHTML = `<h4 class="mini-title">Transportify API</h4>
+        <p class="small"><b>Not connected.</b> Prices use KARGADA's rate card. When Transportify sends your API key, add it in Railway → Variables as <code>TRANSPORTIFY_API_KEY</code> (sandbox first).</p>
+        <p class="muted small">Webhook URL to give Transportify: <code>${esc(t.webhookUrl)}</code> · also set <code>TRANSPORTIFY_WEBHOOK_KEY</code> (any long random text) and give the same key to Transportify.</p>`;
+      return;
+    }
+    const p = t.profile || {};
+    el.innerHTML = `<h4 class="mini-title">Transportify API — ${t.env === 'sandbox' ? '<span class="pill-sand">SANDBOX</span>' : '<span class="pill-live">LIVE</span>'}</h4>
+      ${t.error ? `<p class="comp-box blocked small">${esc(t.error)}</p>` : ''}
+      <p class="small">${p.name ? `Account: <b>${esc(p.name)}</b> · ${esc(p.user_type || '')} · ${esc(p.country_code || '')} · ${esc(p.currency || '')}${p.allow_post_payment ? ' · post-payment allowed' : ''}` : 'Account details unavailable.'}</p>
+      <p class="small">Payment type sent: <b>${esc(t.paymentType)}</b> · Auto-send new orders: <b>${t.autoDispatch ? 'ON' : 'OFF (click “Send to Transportify” on each order)'}</b></p>
+      <p class="small">Webhook: <code>${esc(t.webhookUrl)}</code> · key ${t.webhookKeySet ? '<b>set ✓</b>' : '<b class="neg">not set</b> — add <code>TRANSPORTIFY_WEBHOOK_KEY</code>'}</p>
+      ${(t.mapping || []).length ? `<details class="small"><summary>Vehicle matching (${t.vehicleTypes.length} Transportify types)</summary>
+        <table class="mini-table">${t.mapping.map((m) => `<tr><td>${esc(m.kargada)} (${m.capacityKg} kg)</td><td>→ ${esc(m.transportify)}${m.forced ? ' · set' : ' · auto'}</td></tr>`).join('')}</table>
+        <p class="muted">Override with <code>TRANSPORTIFY_VEHICLE_MAP</code>, e.g. {"wing_van_32": 123}.</p></details>` : ''}`;
+  }
+
   async function loadRates() {
+    loadTransportify();
     try {
       rs.data = await api('/api/admin/rates');
       $('#markupPct').value = rs.data.markupPct;
