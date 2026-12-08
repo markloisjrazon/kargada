@@ -146,7 +146,7 @@
         <input type="email" id="senderEmail" class="input" placeholder="Email for the invoice (optional)">
 
         <h3 class="section-title">Invoice details <span class="optional">optional</span></h3>
-        <p class="field-help">Needed on your sales invoice if you're a VAT-registered business claiming input VAT.</p>
+        <p class="field-help">Printed on your order documents if you provide it.</p>
         <input type="text" id="senderCompany" class="input" placeholder="Registered name / company">
         <input type="text" id="senderAddress" class="input" placeholder="Registered address">
         <input type="text" id="senderTin" class="input" placeholder="TIN (e.g. 123-456-789-00000)" inputmode="numeric">
@@ -239,7 +239,7 @@
 <main id="view-fleet" class="view">
   <div class="page">
     <h2 class="page-title">Vehicles &amp; rates</h2>
-    <p class="page-sub">Each price is a base fare plus a per-kilometre rate, VAT included. Your exact price shows when you set a route.</p>
+    <p class="page-sub">Each price is a base fare plus a per-kilometre rate, all-in. Your exact price shows when you set a route.</p>
     <div class="fleet-grid" id="fleetGrid"></div>
     <div class="site-foot" data-legal-footer></div>
   </div>
@@ -261,7 +261,7 @@
     </button>
 
     <h2 class="page-title">Interisland trucking</h2>
-    <p class="page-sub">Door-to-door trucking between Luzon, Visayas and Mindanao by RORO ferry. One fixed price per truck, VAT included.</p>
+    <p class="page-sub">Door-to-door trucking between Luzon, Visayas and Mindanao by RORO ferry. One fixed all-in price per truck.</p>
 
     <section class="ii-search card" aria-labelledby="iiSearchTitle">
       <h3 id="iiSearchTitle">Get a price for any route</h3>
@@ -336,7 +336,7 @@
       <ul class="promo-points">
         <li>Promo details and mechanics will be announced on <b>December 08, 2026</b>.</li>
         <li>Valid for bookings made on <b>kargadaph.com</b>.</li>
-        <li>Fixed prices, VAT inclusive, with an official BIR invoice — no hidden fees.</li>
+        <li>Fixed all-in prices you see before you book — no hidden fees.</li>
       </ul>
       <div class="promo-actions">
         <button class="btn primary" type="button" id="promoBook">Book a truck now</button>
@@ -366,7 +366,7 @@
       <button class="close" data-close aria-label="Close">✕</button>
     </div>
     <div class="modal-body">
-      <div class="ii-price"><span id="iiVehicle"></span><b id="iiPrice"></b><small>VAT inclusive</small></div>
+      <div class="ii-price"><span id="iiVehicle"></span><b id="iiPrice"></b><small data-vat-note="All-in price">VAT inclusive</small></div>
       <div class="ii-included">
         <b>✓ RoRo / ferry fees and all trip charges included</b><span id="iiFerries"></span>
         <ul id="iiIncludedList"></ul>
@@ -419,7 +419,7 @@
 <div class="modal-backdrop" id="corSheet">
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="corTitle">
     <div class="modal-head">
-      <div><div class="eyebrow">BIR Form 2303</div><h3 id="corTitle">Certificate of Registration</h3></div>
+      <div><div class="eyebrow">KARGADA</div><h3 id="corTitle">Business registration</h3></div>
       <button class="close" data-close aria-label="Close">✕</button>
     </div>
     <div class="modal-body" id="corBody"></div>
@@ -478,7 +478,7 @@
       <button class="close light" data-close aria-label="Close">✕</button>
       <div class="quote-title" id="quoteTitle">Your price</div>
       <div class="quote-amount" id="quoteAmount">₱0.00</div>
-      <div class="quote-note" id="quoteNote">VAT inclusive</div>
+      <div class="quote-note" id="quoteNote">All-in price</div>
     </div>
     <div class="quote-vehicle" id="quoteVehicle"></div>
     <div class="modal-body" id="quoteBody"></div>

@@ -518,7 +518,7 @@
     let meta;
     if (!state.distanceKm) meta = 'Set a route to see the price';
     else if (!state.vehicleId) meta = state.distanceKm.toFixed(1) + ' km · choose a vehicle';
-    else meta = (state.quote ? state.quote.distanceKm : state.distanceKm).toFixed(1) + ' km · VAT inclusive' +
+    else meta = (state.quote ? state.quote.distanceKm : state.distanceKm).toFixed(1) + ' km · ' + vatNote() +
       (state.coupon && state.quote ? (couponOff(state.quote.total, state.coupon) ? ' · ' + couponName(state.coupon) + ' voucher applied' : ' · voucher needs ' + peso(state.coupon.minSpend) + ' minimum') : '');
     $('#priceKm').textContent = meta;
     refreshSteps();
@@ -742,7 +742,7 @@
       $('#quoteTitle').textContent = 'Your ' + q.vehicle.name + ' price';
       const dq = qt.quote;   // with the voucher (if any) — what the customer pays
       $('#quoteAmount').innerHTML = dq.discount ? `${peso(dq.total)} <s class="quote-was">${peso(q.total)}</s>` : peso(q.total);
-      $('#quoteNote').textContent = 'VAT inclusive · ' + qt.id + ' · valid until ' + valid;
+      $('#quoteNote').textContent = vatNote() + ' · ' + qt.id + ' · valid until ' + valid;
       $('#quoteVehicle').innerHTML = art3d(v);
       $('#quoteBody').innerHTML = `
         <div class="kv"><span>Pick-up</span><span>${esc(qt.pickup.label)}</span></div>
@@ -798,30 +798,36 @@
     else if (state.coupon) rows.push(`<div class="kv discount"><span>Voucher ${esc(state.coupon.code)} needs a minimum spend of ${peso(state.coupon.minSpend)}</span><span>—</span></div>`);
     const vatable = r2(total / 1.12);
     rows.push(`<div class="kv total"><span>Total</span><span>${peso(total)}</span></div>`);
-    rows.push(`<p class="vat">Includes VAT 12% ${peso(r2(total - vatable))} · VATable sales ${peso(vatable)}</p>`);
+    if (window.KARGADA_VAT) rows.push(`<p class="vat">Includes VAT 12% ${peso(r2(total - vatable))} · VATable sales ${peso(vatable)}</p>`);
     el.innerHTML = rows.join('');
   }
+
+  /** 'VAT inclusive' only once the seller is VAT-registered. */
+  const vatNote = () => (window.KARGADA_VAT ? 'VAT inclusive' : 'All-in price');
 
   // ------------------------------------------------------ legal footer --
   async function renderLegalFooter() {
     let L;
     try { L = await (await fetch('/api/legal')).json(); } catch (e) { return; }
     const html = `
-      <div class="sf-main"><b>${esc(L.registeredName)}</b>${L.businessName ? ' (' + esc(L.businessName) + ')' : ''}
-        · ${esc(L.address)} · TIN ${esc(L.tin)} · ${L.vatRegistered ? 'VAT-registered' : 'Non-VAT'}</div>
+      <div class="sf-main"><b>KARGADA</b> · operated by <b>${esc(L.registeredName)}</b> (${esc(L.entityType || '')})
+        · ${esc(L.address)} · ${L.birRegistered ? 'TIN ' + esc(L.tin) + ' · ' + (L.vatRegistered ? 'VAT-registered' : 'Non-VAT') : 'BIR registration in process'}</div>
       <div class="sf-links">
-        <button type="button" class="sf-cor" data-cor>BIR Certificate of Registration</button>
+        <button type="button" class="sf-cor" data-cor>${L.birRegistered ? 'BIR Certificate of Registration' : 'Business registration'}</button>
         <a href="/privacy" target="_blank" rel="noopener">Privacy Notice</a>
         <a href="/terms" target="_blank" rel="noopener">Terms of Service</a>
         <a href="/terms-of-carriage" target="_blank" rel="noopener">Terms of Carriage</a>
         <a href="mailto:${esc(L.email)}">${esc(L.email)}</a>
       </div>
-      <div class="sf-sub">© ${new Date().getFullYear()} ${esc(L.registeredName)} · Powered by ${esc(L.poweredBy)}</div>`;
+      <div class="sf-sub">© ${new Date().getFullYear()} KARGADA · Powered by ${esc(L.poweredBy)}</div>`;
+    window.KARGADA_VAT = Boolean(L.vatRegistered);
+    if (!L.vatRegistered) $$('[data-vat-note]').forEach((el) => { el.textContent = el.dataset.vatNote || 'All-in price'; });
     $$('[data-legal-footer]').forEach((el) => { el.innerHTML = html; });
     const row = (k, v) => `<div class="kv"><span>${esc(k)}</span><span>${v ? esc(v) : '<span class="muted">To be posted</span>'}</span></div>`;
     $('#corBody').innerHTML =
-      row('Registered name', L.registeredName) + row('Trade name', L.businessName) + row('Address', L.address) +
-      row('TIN', L.tin) + row('VAT status', L.vatRegistered ? 'VAT-registered' : 'Non-VAT') +
+      row('Registered name', L.registeredName) + row('Business type', L.entityType) + row('Proprietor', L.ownerName) + row('Brand / app', L.businessName) + row('Address', L.address) +
+      (L.birRegistered ? row('TIN', L.tin) + row('VAT status', L.vatRegistered ? 'VAT-registered' : 'Non-VAT')
+        : '<p class="muted small">BIR registration is in process. Our TIN and Certificate of Registration (Form 2303) will be posted here once issued.</p>') +
       row('Revenue District Office', L.cor.rdo) + row('COR control no.', L.cor.ocn) + row('Registered on', L.cor.registeredOn) +
       row('Tax types', L.cor.taxTypes) + row('Line of business', L.cor.lineOfBusiness) +
       (L.cor.imageUrl ? `<img class="cor-img" src="${esc(L.cor.imageUrl)}" alt="BIR Certificate of Registration">`
@@ -1409,7 +1415,7 @@
             <b>${peso(x.price).replace('.00', '')}</b>
             <span class="ii-rc-book">Book</span>
           </button>`).join('')}</div>
-        <p class="muted small">VAT inclusive · <b>RoRo / ferry fees included</b>, plus port &amp; terminal fees, wharfage, arrastre, tolls, fuel, driver and helper — no extra charges at the port.${r.source === 'estimate' ? ' Estimated prices are confirmed with the truck and ferry schedule before we approve your booking.' : ''}</p>`;
+        <p class="muted small">${vatNote()} · <b>RoRo / ferry fees included</b>, plus port &amp; terminal fees, wharfage, arrastre, tolls, fuel, driver and helper — no extra charges at the port.${r.source === 'estimate' ? ' Estimated prices are confirmed with the truck and ferry schedule before we approve your booking.' : ''}</p>`;
     } catch (e) {
       out.innerHTML = `<div class="ii-result-msg">${esc(e.message)}</div>`;
     }
@@ -1562,7 +1568,7 @@
     { id: 'instagram', name: 'Instagram' }, { id: 'whatsapp', name: 'WhatsApp' }, { id: 'viber', name: 'Viber' },
     { id: 'wechat', name: 'WeChat' }, { id: 'other', name: 'More apps' }
   ];
-  const SHARE_TEXT = 'Book trucks and interisland RoRo delivery anywhere in the Philippines with KARGADA — fixed prices, VAT inclusive, official BIR invoice.';
+  const SHARE_TEXT = 'Book trucks and interisland RoRo delivery anywhere in the Philippines with KARGADA — fixed all-in prices you see before you book.';
   const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
   const earn = { status: null, links: {}, poll: null, tick: null };
 
