@@ -178,6 +178,9 @@
   const mapPadding = () => ({ top: 80, bottom: 60, left: 60, right: 60 });
 
   function drawMap() {
+    // Phones: the map only takes space once there is something to show on it.
+    const vb = document.getElementById('view-book');
+    if (vb) vb.classList.toggle('has-points', !!(state.pickup || state.destinations.some(Boolean)));
     if (!map || !mapReady) return;
 
     markers.forEach((m) => m.remove());
@@ -382,6 +385,49 @@
     input.addEventListener('blur', () => setTimeout(close, 150));
   }
 
+  /**
+   * Fill a pick-up or drop-off from the phone's GPS. `apply(spot)` stores the
+   * point and returns a check that it is still the current one (so a late
+   * address lookup never overwrites a newer choice).
+   */
+  function useMyLocation(btn, input, apply) {
+    if (!navigator.geolocation) return toast('Location is not available on this device.', true);
+    btn.disabled = true;
+    toast('Finding your location…');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        btn.disabled = false;
+        const spot = {
+          label: `My location (${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)})`,
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude
+        };
+        const stillCurrent = apply(spot);
+        input.value = spot.label;
+        refreshRoute();
+        // Swap the coordinates for a readable address (the route doesn't change).
+        api('/api/reverse?lat=' + spot.lat + '&lng=' + spot.lng).then((r) => {
+          if (!stillCurrent()) return;
+          spot.label = r.label; spot.name = r.name;
+          if (document.body.contains(input)) input.value = r.label;
+          places.remember(spot);
+        }).catch(() => {});
+      },
+      (err) => {
+        btn.disabled = false;
+        const why = {
+          1: 'Location access is blocked. Allow it in your browser’s site settings, or type the address.',
+          2: 'Your location isn’t available right now. Please type the address.',
+          3: 'Finding your location took too long. Try again or type the address.'
+        }[err && err.code];
+        toast(why || 'Could not get your location. Please type the address.', true);
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }
+    );
+  }
+
+  const LOCATE_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>';
+
   // ------------------------------------------------------- destinations --
   function renderDestinations() {
     const wrap = $('#destinations');
@@ -398,6 +444,7 @@
             autocomplete="off" aria-label="Drop-off location ${i + 1}">
           <div class="suggestions"></div>
         </div>
+        <button class="icon-btn locate-drop" type="button" title="Use my current location" aria-label="Use my current location for drop-off ${i + 1}">${LOCATE_SVG}</button>
         ${multi ? '<button class="icon-btn remove" title="Remove stop" aria-label="Remove stop">✕</button>' : ''}`;
 
       const input = $('input', row);
@@ -406,6 +453,14 @@
       attachAutocomplete(input, $('.suggestions', row), (picked) => {
         state.destinations[i] = picked;
         refreshRoute();
+      });
+
+      $('.locate-drop', row).addEventListener('click', (e) => {
+        useMyLocation(e.currentTarget, input, (spot) => {
+          const prev = state.destinations[i];
+          state.destinations[i] = prev ? Object.assign(spot, { details: prev.details, contactName: prev.contactName, contactPhone: prev.contactPhone }) : spot;
+          return () => state.destinations[i] === spot;
+        });
       });
 
       const removeBtn = $('.remove', row);
@@ -554,12 +609,17 @@
   function renderVehicles() {
     const list = $('#vehicleList');
     const keep = list.scrollLeft;
+    const selIdx = state.config.fleet.findIndex((v) => v.id === state.vehicleId);
+    const showAll = state.vehAll || selIdx >= 6;
+    list.classList.toggle('show-all', showAll);
+    const more = $('#vehMore');
+    if (more) { more.hidden = state.config.fleet.length <= 6; more.innerHTML = showAll ? 'Show fewer <span aria-hidden="true">⌃</span>' : 'See all ' + state.config.fleet.length + ' vehicles <span aria-hidden="true">⌄</span>'; }
     list.innerHTML = state.config.fleet
-      .map((v) => {
+      .map((v, idx) => {
         const est = estimateFor(v);
         const on = v.id === state.vehicleId;
         return `
-        <button class="vcard${on ? ' selected' : ''}" data-id="${v.id}" role="option" aria-selected="${on}">
+        <button class="vcard${on ? ' selected' : ''}${idx >= 6 ? ' extra' : ''}" data-id="${v.id}" role="option" aria-selected="${on}">
           <span class="vcard-art">${art3d(v)}</span>
           <span class="vcard-warn" title="${esc(cargoLimits(v).full)}" aria-label="${esc(cargoLimits(v).short)}">!</span>
           <span class="vcard-name">${v.capacityKg.toLocaleString()} kg ${esc(cardName(v))}</span>
@@ -667,8 +727,8 @@
     }
     if (!$('#senderName').value.trim()) return 'Enter your full name.';
     if (!phMobile($('#senderPhone').value)) return 'Enter a valid mobile number, e.g. 917 123 4567.';
-    const rp = $('#recipientPhone').value.trim();
-    if (rp && !phMobile(rp)) return 'Check the recipient\'s mobile number.';
+    const badStop = stopContactProblem();
+    if (badStop) return badStop;
     const email = $('#senderEmail').value.trim();
     if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return 'Check your email address.';
     if (!consentGiven($('#quoteConsent'))) return 'Agree to the Terms of Carriage and Privacy Notice.';
@@ -700,6 +760,7 @@
     const prev = state.step;
     state.step = n;
     state.maxStep = Math.max(state.maxStep, n);
+    const vb = document.getElementById('view-book'); if (vb) vb.dataset.step = String(n);
     $$('.pane').forEach((p) => {
       const on = Number(p.dataset.pane) === n;
       p.classList.toggle('active', on);
@@ -781,6 +842,95 @@
         <span>${esc(v.name)}</span><span>${state.distanceKm.toFixed(1)} km</span><span>${esc(when)}</span>
       </div>`;
     $$('[data-trip-summary]').forEach((el) => { el.innerHTML = html; });
+    renderStopContacts();
+  }
+
+  // ---------------------------------------------- contacts at each stop --
+  /** The pick-up and every drop-off, in order. Contacts live on the place objects. */
+  const withContact = (p) => p && ({ ...p,
+    details: String(p.details || '').trim(),
+    contactName: String(p.contactName || '').trim(),
+    contactPhone: phMobile(p.contactPhone || '') || String(p.contactPhone || '').trim() });
+  const allStops = () => [state.pickup, ...state.destinations.filter(Boolean)].filter(Boolean);
+  const me = () => ({ name: $('#senderName').value.trim(), phone: phMobile($('#senderPhone').value) || '' });
+
+  function renderStopContacts() {
+    const box = $('#stopContacts');
+    if (!box) return;
+    const stops = allStops();
+    if (state.payer == null || state.payer >= stops.length) state.payer = 0;
+    // First time at step 3: the pick-up contact defaults to the person booking.
+    if (stops[0] && stops[0].contactName == null && stops[0].contactPhone == null) {
+      const m = me(); stops[0].contactName = m.name; stops[0].contactPhone = m.phone; lastMe = m;
+    }
+    const multi = stops.length > 2;
+    box.innerHTML = stops.map((p, i) => `
+      <div class="sc" data-stop="${i}">
+        <div class="sc-head">
+          <span class="sc-badge ${i ? 'to' : 'fr'}">${i ? (multi ? 'TO ' + i : 'TO') : 'FR'}</span>
+          <span class="sc-addr">${esc(p.label)}</span>
+        </div>
+        <div class="sc-body">
+          <input type="text" class="input" data-f="details" maxlength="200" placeholder="Location details — floor, unit, gate, landmark" value="${esc(p.details || '')}">
+          <div class="sc-quick">
+            <button type="button" class="chip-btn" data-addme>＋ Add me</button>
+            ${i ? '<button type="button" class="chip-btn" data-same-as-pickup>Same as pick-up</button>' : ''}
+          </div>
+          <input type="text" class="input" data-f="contactName" maxlength="120" placeholder="${i ? 'Recipient name' : 'Contact name at pick-up'}" value="${esc(p.contactName || '')}">
+          <div class="phone-row"><span class="cc">+63</span>
+            <input type="tel" class="input" data-f="contactPhone" maxlength="13" placeholder="Phone number" value="${esc(p.contactPhone || '')}"></div>
+          <label class="payer${state.payer === i ? ' on' : ''}">
+            <input type="radio" name="payer" value="${i}" ${state.payer === i ? 'checked' : ''}>
+            <span class="radio" aria-hidden="true"></span> Responsible for payment
+          </label>
+        </div>
+      </div>`).join('');
+  }
+
+  /** Keep the pick-up contact in step with "Your contact" until the customer edits it. */
+  let lastMe = null;
+  function syncPickupContact() {
+    const p = state.pickup; if (!p) return;
+    const m = me();
+    if (lastMe && (p.contactName || '') === lastMe.name && (p.contactPhone || '') === lastMe.phone) { p.contactName = m.name; p.contactPhone = m.phone; renderStopContacts(); }
+    lastMe = m;
+  }
+
+  function stopContactProblem() {
+    const stops = allStops();
+    for (let i = 0; i < stops.length; i++) {
+      const ph = String(stops[i].contactPhone || '').trim();
+      if (ph && !phMobile(ph)) return i ? `Check the phone number for drop-off ${stops.length > 2 ? i : ''}`.trim() + '.' : 'Check the pick-up contact\'s phone number.';
+    }
+    return null;
+  }
+
+  function wireStopContacts() {
+    const box = $('#stopContacts');
+    box.addEventListener('input', (e) => {
+      const f = e.target.dataset.f; if (!f) return;
+      const i = Number(e.target.closest('[data-stop]').dataset.stop);
+      const p = allStops()[i]; if (!p) return;
+      p[f] = e.target.value;
+      refreshSteps();
+    });
+    box.addEventListener('change', (e) => {
+      if (e.target.name !== 'payer') return;
+      state.payer = Number(e.target.value);
+      $$('.payer', box).forEach((l) => l.classList.toggle('on', l.contains(e.target)));
+    });
+    box.addEventListener('click', (e) => {
+      const row = e.target.closest('[data-stop]'); if (!row) return;
+      const p = allStops()[Number(row.dataset.stop)]; if (!p) return;
+      let src = null;
+      if (e.target.closest('[data-addme]')) { src = me(); if (!src.name && !src.phone) return toast('Fill in Your contact first.', true); }
+      if (e.target.closest('[data-same-as-pickup]')) { const pk = allStops()[0]; src = { name: pk.contactName || '', phone: pk.contactPhone || '' }; }
+      if (!src) return;
+      p.contactName = src.name; p.contactPhone = src.phone;
+      $('[data-f="contactName"]', row).value = src.name;
+      $('[data-f="contactPhone"]', row).value = src.phone;
+      refreshSteps();
+    });
   }
 
   function renderBreakdown() {
@@ -865,8 +1015,10 @@
           ...pricingBody(),
           vehicleId: state.vehicleId,
           quotationId: state.quotation ? state.quotation.id : null,
-          pickup: state.pickup,
-          destinations: state.destinations.filter(Boolean),
+          pickup: withContact(state.pickup),
+          destinations: state.destinations.filter(Boolean).map(withContact),
+          payer: state.payer || 0,
+          requireSignatures: $('#requireSig').checked,
           assignedDriver: $('#assignDriver').value.trim() || null,
           paymentMethod: state.paymentMethod,
           notes: $('#notes').value.trim(),
@@ -879,10 +1031,10 @@
             address: $('#senderAddress').value.trim(),
             tin: $('#senderTin').value.trim()
           },
-          recipient: {
-            name: $('#recipientName').value.trim(),
-            phone: phMobile($('#recipientPhone').value) || $('#recipientPhone').value.trim()
-          }
+          recipient: (() => {
+            const d = state.destinations.filter(Boolean)[0] || {};
+            return { name: String(d.contactName || '').trim(), phone: phMobile(d.contactPhone || '') || String(d.contactPhone || '').trim() };
+          })()
         })
       });
 
@@ -2175,40 +2327,7 @@
     });
 
     $('#locateBtn').addEventListener('click', () => {
-      if (!navigator.geolocation) return toast('Location is not available on this device.', true);
-      const btn = $('#locateBtn');
-      btn.disabled = true;
-      toast('Finding your location…');
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          btn.disabled = false;
-          state.pickup = {
-            label: `My location (${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)})`,
-            lat: pos.coords.latitude,
-            lng: pos.coords.longitude
-          };
-          $('#pickupInput').value = state.pickup.label;
-          refreshRoute();
-          // Swap the coordinates for a readable address (the route doesn't change).
-          const here = state.pickup;
-          api('/api/reverse?lat=' + here.lat + '&lng=' + here.lng).then((r) => {
-            if (state.pickup !== here) return;
-            here.label = r.label; here.name = r.name;
-            $('#pickupInput').value = r.label;
-            places.remember(here);
-          }).catch(() => {});
-        },
-        (err) => {
-          btn.disabled = false;
-          const why = {
-            1: 'Location access is blocked. Allow it in your browser’s site settings, or type the address.',
-            2: 'Your location isn’t available right now. Please type the address.',
-            3: 'Finding your location took too long. Try again or type the address.'
-          }[err && err.code];
-          toast(why || 'Could not get your location. Please type the address.', true);
-        },
-        { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }
-      );
+      useMyLocation($('#locateBtn'), $('#pickupInput'), (spot) => { state.pickup = spot; return () => state.pickup === spot; });
     });
 
     $('#vehicleList').addEventListener('click', (e) => {
@@ -2315,12 +2434,54 @@
     renderLegalFooter();
     wireConsent($('#iiConsent'), $('#iiBook'));
 
-    $$('.tab').forEach((t) => t.addEventListener('click', () => showView(t.dataset.view)));
+    $$('.tab').forEach((t) => t.addEventListener('click', () => { showView(t.dataset.view); closeNav(); }));
+    wireNav();
+    wireModeSwitch();
+    wireStopContacts();
+    $('#senderName').addEventListener('change', syncPickupContact);
+    $('#senderPhone').addEventListener('change', syncPickupContact);
+    $('#vehMore').addEventListener('click', () => { state.vehAll = !state.vehAll; renderVehicles(); });
 
     wireModals();
     $$('[data-open-promo]').forEach((b) => b.addEventListener('click', () => promo.open()));
     $('#promoBook').addEventListener('click', () => { closeModal($('#promoSheet')); showView('book'); });
     wireRecommender();
+  }
+
+  // ---------------------------------------------------- mobile menu --
+  function openNav() {
+    const d = $('#navDrawer');
+    $('#navScrim').hidden = false;
+    requestAnimationFrame(() => { document.body.classList.add('nav-open'); });
+    d.setAttribute('aria-hidden', 'false');
+    $('#navToggle').setAttribute('aria-expanded', 'true');
+    setTimeout(() => { const a = $('.nd-item.active', d) || $('.nd-item', d); if (a) a.focus(); }, 60);
+  }
+  function closeNav() {
+    if (!document.body.classList.contains('nav-open')) return;
+    document.body.classList.remove('nav-open');
+    $('#navDrawer').setAttribute('aria-hidden', 'true');
+    $('#navToggle').setAttribute('aria-expanded', 'false');
+    setTimeout(() => { if (!document.body.classList.contains('nav-open')) $('#navScrim').hidden = true; }, 250);
+  }
+  function wireNav() {
+    $('#navToggle').addEventListener('click', () => (document.body.classList.contains('nav-open') ? closeNav() : openNav()));
+    $('#navClose').addEventListener('click', closeNav);
+    $('#navScrim').addEventListener('click', closeNav);
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeNav(); });
+    $('#ndLogout').addEventListener('click', () => $('#logoutBtn').click());
+    window.matchMedia('(min-width: 861px)').addEventListener('change', (m) => { if (m.matches) closeNav(); });
+  }
+
+  /** Delivery is live; Ride launches in 2027. */
+  function wireModeSwitch() {
+    $$('[data-mode-svc]').forEach((b) => b.addEventListener('click', () => {
+      if (b.dataset.modeSvc === 'ride') {
+        toast('KARGADA Ride is coming soon (2027). See News for updates.');
+        return;
+      }
+      showView('book');
+    }));
   }
 
   /** Pay-after-trip shows only for accounts KARGADA approved. */
@@ -2342,6 +2503,9 @@
       state.user = me.user;
       $('#whoAmI').textContent = me.user.name;
       $('#adminLink').hidden = me.user.role !== 'admin' && me.user.role !== 'staff';
+      $('#ndAdmin').hidden = $('#adminLink').hidden;
+      $('#ndName').textContent = me.user.name || 'KARGADA';
+      $('#ndEmail').textContent = me.user.email || (me.user.phone ? '+63 ' + me.user.phone : '');
       // Prefill the order contact from the account.
       $('#senderName').value = me.user.name || '';
       $('#senderPhone').value = me.user.phone || '';

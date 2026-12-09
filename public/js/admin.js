@@ -322,8 +322,11 @@
       ${kv('Company', esc(c.company))}${kv('Address', esc(c.address))}${kv('TIN', esc(c.tin))}
       ${kv('Account', b.account ? esc(b.account.name) + ' · ' + esc(b.account.email || '+63 ' + b.account.phone) : 'No account (older order)')}
       <h4 class="mini-title">Route</h4>
-      <div class="sum-stop"><span class="stop-dot pickup"></span><span>${esc(b.pickup.label)}</span></div>
-      ${b.destinations.map((d, i) => `<div class="sum-stop"><span class="stop-dot drop">${b.destinations.length > 1 ? i + 1 : ''}</span><span>${esc(d.label)}</span></div>`).join('')}
+      ${[b.pickup, ...b.destinations].map((d, i) => `<div class="sum-stop"><span class="stop-dot ${i ? 'drop' : 'pickup'}">${i && b.destinations.length > 1 ? i : ''}</span><span>${esc(d.label)}
+        ${d.details ? `<br><small>${esc(d.details)}</small>` : ''}
+        ${d.contactName || d.contactPhone ? `<br><small>👤 ${esc(d.contactName || '—')}${d.contactPhone ? ' · +63 ' + esc(d.contactPhone) : ''}</small>` : ''}
+        ${(b.payer || 0) === i && b.payer != null ? '<br><small class="payer-tag">Responsible for payment</small>' : ''}</span></div>`).join('')}
+      ${b.requireSignatures === false ? kv('Signatures', 'Not required') : b.requireSignatures ? kv('Signatures', 'Required at every stop') : ''}
       ${b.interisland && b.interisland.legs ? kv('Cost split (admin only)', esc('Road ' + peso(b.interisland.road) + ' (' + b.interisland.roadKm + ' km) · ' +
         b.interisland.legs.map((l) => 'RoRo ' + l.from + ' → ' + l.to + ' ' + peso(l.price)).join(' · '))) : ''}
       ${b.interisland && b.interisland.estimate ? '<p class="comp-box expiring"><b>Estimated interisland price.</b> This route came from the “anywhere” search — check the carrier\'s actual price and adjust the price/markup before approving.</p>' : ''}

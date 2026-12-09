@@ -1164,6 +1164,8 @@ async function apiCreateBooking(req, res, body, user) {
       ? { name: str(body.recipient.name, 120), phone: str(body.recipient.phone, 20) } : null,
     assignedDriver: str(body.assignedDriver, 120) || null,
     paymentMethod: payMethod(body.paymentMethod),
+    payer: Number.isInteger(Number(body.payer)) && Number(body.payer) >= 0 && Number(body.payer) <= destinations.length ? Number(body.payer) : 0,
+    requireSignatures: body.requireSignatures !== false,
     notes: str(body.notes, 1000),
     quote
   });
