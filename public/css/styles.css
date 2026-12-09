@@ -1816,3 +1816,62 @@ b.thin { color: #b26a00; } b.pos { color: var(--ok); }
   .sc-body .input { font-size: 16px; }
 }
 @media (max-width: 860px) { #view-book:not([data-step="1"]) .map-wrap { height: 0; } }
+
+/* ---------------------------- address box: current location + pin on map */
+.suggestion.locate-row { align-items: center; border-bottom: 1px solid var(--line); }
+.suggestion.locate-row svg { color: var(--brand); width: 22px; height: 22px; }
+.suggestion.locate-row b { color: var(--ink); }
+.suggest-foot { padding: 14px 14px 14px; border-top: 1px solid var(--line); background: #fafbfd; }
+.suggest-foot b { display: block; font-size: 14px; margin-bottom: 10px; }
+.pin-map-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 100%; height: 44px;
+  border-radius: 12px; border: 1.5px solid var(--brand); background: #fff; color: var(--brand);
+  font-weight: 700; font-size: 14px; cursor: pointer; transition: background .15s;
+}
+.pin-map-btn:hover, .pin-map-btn:active { background: var(--brand-soft); }
+.pin-map-btn svg { width: 18px; height: 18px; }
+
+.pin-modal { width: min(720px, 96vw); padding: 0; overflow: hidden; display: flex; flex-direction: column; }
+.pin-modal .modal-head { padding: 16px 18px 12px; }
+.pin-stage { position: relative; height: min(60vh, 520px); background: #e9edf3; }
+#pinMap { position: absolute; inset: 0; }
+.pin-centre { position: absolute; left: 50%; top: 50%; width: 40px; height: 52px; transform: translate(-50%, -100%); pointer-events: none; z-index: 2; }
+.pin-centre svg { width: 40px; height: 52px; display: block; filter: drop-shadow(0 4px 6px rgba(20, 40, 120, .35)); transition: transform .15s; }
+.pin-shadow { position: absolute; left: 50%; bottom: -4px; width: 14px; height: 5px; border-radius: 50%; background: rgba(0, 0, 0, .25); transform: translateX(-50%); }
+#pinSheet.moving .pin-centre svg { transform: translateY(-8px); }
+.pin-locate { position: absolute; right: 12px; top: 12px; z-index: 2; width: 44px; height: 44px; border-radius: 12px; background: #fff;
+  display: grid; place-items: center; color: var(--brand); box-shadow: 0 2px 12px rgba(20, 24, 31, .18); }
+.pin-locate svg { width: 22px; height: 22px; }
+.pin-foot { padding: 14px 18px 18px; display: grid; gap: 12px; }
+.pin-addr-wrap { display: flex; gap: 10px; align-items: flex-start; }
+.pin-dot { flex: none; width: 12px; height: 12px; margin-top: 4px; border-radius: 50%; background: var(--brand); box-shadow: 0 0 0 4px var(--brand-soft); }
+#pinAddr { margin: 0; font-weight: 600; font-size: 14.5px; line-height: 1.4; }
+.btn.full { width: 100%; }
+@media (max-width: 860px) {
+  #pinSheet .modal.pin-modal { width: 100%; max-height: 100vh; height: 100%; border-radius: 0; }
+  #pinSheet { align-items: stretch; }
+  .pin-stage { flex: 1; height: auto; }
+  .pin-foot { padding-bottom: calc(18px + env(safe-area-inset-bottom)); }
+  .pin-foot .btn { height: 52px; font-size: 16px; border-radius: 14px; }
+  .suggestions .suggestion { min-height: 56px; }
+}
+
+/* Notifications on phones: a centred card under the top bar (never off-screen) */
+@media (max-width: 860px) {
+  .bell-panel {
+    position: fixed !important; top: calc(var(--topbar) + 10px) !important; left: 50% !important; right: auto !important;
+    transform: translateX(-50%); width: min(480px, calc(100vw - 24px)) !important; max-width: none !important;
+    max-height: calc(100vh - var(--topbar) - 40px); border-radius: 18px; z-index: 70; color: var(--ink);
+  }
+  .bell-head { padding: 14px 16px; }
+}
+.vcard-price small { font-size: inherit; font-weight: 600; }
+@media (max-width: 860px) {
+  .veh-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .vcard { min-width: 0; grid-template-columns: 52px minmax(0, 1fr); padding: 12px 22px 12px 10px; }
+  .vcard-art, .vcard-art .v3, .vcard-art svg { width: 52px !important; }
+  .vcard-name { overflow-wrap: anywhere; }
+  .vcard-price { white-space: nowrap; font-size: 12.5px; }
+  .vcard-price small { display: block; font-size: 11px; color: var(--muted); }
+  .vcard-warn { top: 6px; right: 6px; width: 18px; height: 18px; font-size: 11px; }
+}

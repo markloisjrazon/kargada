@@ -587,6 +587,30 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
+<!-- ============================================ PIN YOUR ADDRESS ON MAP -->
+<div class="modal-backdrop" id="pinSheet">
+  <div class="modal pin-modal" role="dialog" aria-modal="true" aria-labelledby="pinTitle">
+    <div class="modal-head">
+      <div><div class="eyebrow">Drag the map</div><h3 id="pinTitle">Pin your address</h3></div>
+      <button class="close" data-close aria-label="Close">✕</button>
+    </div>
+    <div class="pin-stage">
+      <div id="pinMap"></div>
+      <div class="pin-centre" aria-hidden="true">
+        <svg viewBox="0 0 40 52"><path d="M20 51s17-15.6 17-30A17 17 0 0 0 3 21c0 14.4 17 30 17 30z" fill="#1f51ff"/><circle cx="20" cy="20" r="7" fill="#fff"/></svg>
+        <span class="pin-shadow"></span>
+      </div>
+      <button class="pin-locate" id="pinLocate" type="button" aria-label="Go to my current location" title="My location">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
+      </button>
+    </div>
+    <div class="pin-foot">
+      <div class="pin-addr-wrap"><span class="pin-dot" aria-hidden="true"></span><p id="pinAddr" aria-live="polite"></p></div>
+      <button class="btn primary full" id="pinConfirm" type="button">Confirm this location</button>
+    </div>
+  </div>
+</div>
+
 <script src="/vendor/maplibre/maplibre-gl.js"></script>
 <script src="/js/icons.js"></script>
 <script src="/js/vehicles3d.js"></script>

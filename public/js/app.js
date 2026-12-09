@@ -298,7 +298,14 @@
   const ICON_PIN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>';
   const ICON_CLOCK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
 
-  function attachAutocomplete(input, box, onPick) {
+  const ICON_LOCATE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>';
+  const ICON_MAP = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M9 4 3 6.5v13.5l6-2.5 6 2.5 6-2.5V4l-6 2.5z"/><path d="M9 4v13.5M15 6.5V20"/></svg>';
+
+  /**
+   * Address box with suggestions. `opts.locate` / `opts.pin` add the
+   * "Current location" row and the "Pin your address on map" button.
+   */
+  function attachAutocomplete(input, box, onPick, opts = {}) {
     let timer = null;
     let results = [];
     let seq = 0;                     // ignore answers that arrive after a newer keystroke
@@ -319,12 +326,18 @@
       });
     }
 
+    const locateRow = () => (opts.locate ? `<button type="button" class="suggestion locate-row" data-act="locate">
+        ${ICON_LOCATE}<span><b>Current location</b><small>Use where you are now (GPS)</small></span></button>` : '');
+    const pinFoot = () => (opts.pin ? `<div class="suggest-foot"><b>Don't see your address?</b>
+        <button type="button" class="pin-map-btn" data-act="pin">${ICON_MAP} Pin your address on map</button></div>` : '');
+
     function showRecent() {
       if (input.value.trim().length >= 2) return;
       results = recentFor('');
-      if (!results.length) return close();
-      box.innerHTML = '<div class="suggest-head">Recent places<button type="button" class="suggest-clear" data-clear>Clear</button></div>' +
-        results.map(row).join('');
+      if (!results.length && !opts.locate && !opts.pin) return close();
+      box.innerHTML = locateRow() +
+        (results.length ? '<div class="suggest-head">Recent places<button type="button" class="suggest-clear" data-clear>Clear</button></div>' + results.map(row).join('') : '') +
+        pinFoot();
       box.classList.add('open');
     }
     input.addEventListener('focus', showRecent);
@@ -345,11 +358,11 @@
           const recent = recentFor(q);
           results = [...recent, ...(data.results || []).filter((r) => !recent.some((p) => places.same(p, r)))];
           if (!results.length) {
-            box.innerHTML = '<div class="suggest-empty">No match yet — try the store or landmark name with the town, e.g. “WalterMart San Jose”.</div>';
+            box.innerHTML = '<div class="suggest-empty">No match yet — try the store or landmark name with the town, e.g. “WalterMart San Jose”.</div>' + pinFoot();
             box.classList.add('open');
             return;
           }
-          box.innerHTML = results.map(row).join('');
+          box.innerHTML = results.map(row).join('') + pinFoot();
           box.classList.add('open');
         } catch (err) {
           close();
@@ -359,6 +372,14 @@
 
     // mousedown fires before blur, so the pick lands before the list closes.
     box.addEventListener('mousedown', (e) => {
+      const act = e.target.closest('[data-act]');
+      if (act) {
+        e.preventDefault();
+        close(); input.blur();
+        if (act.dataset.act === 'locate') opts.locate();
+        else opts.pin();
+        return;
+      }
       if (e.target.closest('[data-clear]')) {
         e.preventDefault();
         places.clear(); close(); toast('Recent places cleared.');
@@ -426,6 +447,68 @@
     );
   }
 
+  // ------------------------------------------------- pin on the map --
+  let pinMap = null, pinDone = null, pinSeq = 0, pinSpot = null;
+
+  /** Full-screen map with a fixed centre pin; drag the map, then confirm. */
+  function openPinMap(title, start, onDone) {
+    pinDone = onDone; pinSpot = null;
+    $('#pinTitle').textContent = title;
+    $('#pinAddr').textContent = 'Move the map to put the pin on your exact spot';
+    $('#pinConfirm').disabled = true;
+    openModal($('#pinSheet'));
+    const centre = start ? [start.lng, start.lat] : map ? map.getCenter().toArray() : [121.0, 14.6];
+    const zoom = start ? 17 : 13;
+    if (!pinMap) {
+      pinMap = createMap('pinMap', { center: centre, zoom });
+      if (!pinMap) { closeModal($('#pinSheet')); return toast('The map could not load here. Please type the address.', true); }
+      pinMap.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
+      pinMap.on('movestart', () => $('#pinSheet').classList.add('moving'));
+      pinMap.on('moveend', () => { $('#pinSheet').classList.remove('moving'); lookUpPin(); });
+      if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => pinMap.resize()).observe($('#pinMap'));
+    } else {
+      setTimeout(() => { pinMap.resize(); pinMap.jumpTo({ center: centre, zoom }); lookUpPin(); }, 30);
+    }
+  }
+
+  function lookUpPin() {
+    const c = pinMap.getCenter();
+    const mine = ++pinSeq;
+    const lat = +c.lat.toFixed(6), lng = +c.lng.toFixed(6);
+    pinSpot = { label: `Pinned location (${lat.toFixed(5)}, ${lng.toFixed(5)})`, lat, lng, pinned: true };
+    $('#pinAddr').textContent = 'Finding the address…';
+    $('#pinConfirm').disabled = false;
+    api('/api/reverse?lat=' + lat + '&lng=' + lng).then((r) => {
+      if (mine !== pinSeq) return;
+      pinSpot.label = r.label; pinSpot.name = r.name;
+      $('#pinAddr').textContent = r.label;
+    }).catch(() => { if (mine === pinSeq) $('#pinAddr').textContent = pinSpot.label; });
+  }
+
+  function wirePinMap() {
+    $('#pinConfirm').addEventListener('click', () => {
+      if (!pinSpot || !pinDone) return;
+      const spot = { ...pinSpot };
+      closeModal($('#pinSheet'));
+      places.remember(spot);
+      pinDone(spot);
+    });
+    $('#pinLocate').addEventListener('click', () => {
+      if (!navigator.geolocation || !pinMap) return;
+      navigator.geolocation.getCurrentPosition((pos) => pinMap.flyTo({ center: [pos.coords.longitude, pos.coords.latitude], zoom: 17 }),
+        () => toast('Could not get your location.', true), { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+    });
+  }
+
+  /** Location options for an address box: GPS and pin-on-map, both feeding `set(spot)`. */
+  function spotOptions(input, btn, title, current, set) {
+    const put = (spot) => { set(spot); input.value = spot.label; };
+    return {
+      locate: () => useMyLocation(btn || input, input, (spot) => { set(spot); return () => current() === spot; }),
+      pin: () => openPinMap(title, current() || null, (spot) => { put(spot); refreshRoute(); })
+    };
+  }
+
   const LOCATE_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>';
 
   // ------------------------------------------------------- destinations --
@@ -453,7 +536,10 @@
       attachAutocomplete(input, $('.suggestions', row), (picked) => {
         state.destinations[i] = picked;
         refreshRoute();
-      });
+      }, spotOptions(input, $('.locate-drop', row), multi ? 'Pin stop ' + (i + 1) : 'Pin your drop-off', () => state.destinations[i], (spot) => {
+        const prev = state.destinations[i];
+        state.destinations[i] = prev ? Object.assign(spot, { details: prev.details, contactName: prev.contactName, contactPhone: prev.contactPhone }) : spot;
+      }));
 
       $('.locate-drop', row).addEventListener('click', (e) => {
         useMyLocation(e.currentTarget, input, (spot) => {
@@ -623,7 +709,7 @@
           <span class="vcard-art">${art3d(v)}</span>
           <span class="vcard-warn" title="${esc(cargoLimits(v).full)}" aria-label="${esc(cargoLimits(v).short)}">!</span>
           <span class="vcard-name">${v.capacityKg.toLocaleString()} kg ${esc(cardName(v))}</span>
-          <span class="vcard-price">${est ? peso(est) : 'from ' + peso(v.baseFare)}</span>
+          <span class="vcard-price">${est ? peso(est) : '<small>from</small> ' + peso(v.baseFare)}</span>
         </button>`;
       })
       .join('');
@@ -2316,7 +2402,8 @@
     attachAutocomplete($('#pickupInput'), $('#pickupSuggest'), (picked) => {
       state.pickup = picked;
       refreshRoute();
-    });
+    }, spotOptions($('#pickupInput'), $('#locateBtn'), 'Pin your pick-up', () => state.pickup, (spot) => { state.pickup = spot; }));
+    wirePinMap();
 
     $('#addStopBtn').addEventListener('click', () => {
       if (state.destinations.length >= MAX_STOPS) return toast('Up to ' + MAX_STOPS + ' stops per order.', true);
