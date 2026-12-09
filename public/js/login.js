@@ -79,11 +79,8 @@
   });
 
   // Background: KARGADA's own 3D fleet, parked around the card.
-  const v3 = window.KARGADA_VEH3D;
-  if (v3) {
-    $('#authArt').innerHTML = [
-      ['wingvan', 'a-wing'], ['fwd', 'a-truck'], ['pickup', 'a-pickup'],
-      ['suv', 'a-mpv'], ['sedan', 'a-sedan'], ['closedvan', 'a-van']
-    ].map(([k, cls]) => `<span class="${cls}">${v3.render(k)}</span>`).join('');
-  }
+  $('#authArt').innerHTML = [
+    ['wing_van_32', 'a-wing'], ['fwd_truck_6w', 'a-truck'], ['small_pickup', 'a-pickup'],
+    ['mpv_suv', 'a-mpv'], ['sedan', 'a-sedan'], ['closed_van_4w', 'a-van']
+  ].map(([id, cls]) => `<span class="${cls}"><img class="v3 v3-img" src="/img/vehicles/${id}.webp" srcset="/img/vehicles/${id}.webp 480w, /img/vehicles/${id}@2x.webp 960w" sizes="240px" alt="" decoding="async" draggable="false"></span>`).join('');
 })();

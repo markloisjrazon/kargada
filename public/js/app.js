@@ -50,7 +50,18 @@
 
   const iconFor = (v) => (window.KARGADA_ICONS && window.KARGADA_ICONS[v.icon]) || '';
   /** 3D vehicle on its road; falls back to the line icon. */
-  const art3d = (v) => (window.KARGADA_VEH3D ? window.KARGADA_VEH3D.render(v.icon) : iconFor(v));
+  // KARGADA's own vehicle pictures (public/img/vehicles); drawn art is the fallback.
+  const VEH_IMG = ['sedan', 'mpv_suv', 'light_van', 'small_pickup', 'l300_van', 'closed_van_4w', 'closed_van_6w',
+    'open_truck_10', 'open_truck_21', 'fwd_truck_6w', 'wing_van_32', 'wing_van_40'];
+  const VEH_BY_ICON = { sedan: 'sedan', suv: 'mpv_suv', van: 'light_van', pickup: 'small_pickup', l300: 'l300_van',
+    closedvan: 'closed_van_4w', opentruck: 'open_truck_10', fwd: 'fwd_truck_6w', wingvan: 'wing_van_32' };
+  const vehImg = (v) => {
+    const id = VEH_IMG.includes(v.id) ? v.id : VEH_BY_ICON[v.icon];
+    if (!id) return null;
+    const alt = v.name ? esc(v.name) : '';
+    return `<img class="v3 v3-img" src="/img/vehicles/${id}.webp" srcset="/img/vehicles/${id}.webp 480w, /img/vehicles/${id}@2x.webp 960w" sizes="(max-width: 860px) 160px, 240px" alt="${alt}" loading="lazy" decoding="async" draggable="false">`;
+  };
+  const art3d = (v) => vehImg(v) || (window.KARGADA_VEH3D ? window.KARGADA_VEH3D.render(v.icon) : iconFor(v));
 
   const vehicleById = (id) => state.config.fleet.find((v) => v.id === id);
 

@@ -1875,3 +1875,18 @@ b.thin { color: #b26a00; } b.pos { color: var(--ok); }
   .vcard-price small { display: block; font-size: 11px; color: var(--muted); }
   .vcard-warn { top: 6px; right: 6px; width: 18px; height: 18px; font-size: 11px; }
 }
+
+/* KARGADA vehicle pictures */
+img.v3-img { display: block; width: 100%; height: 100%; object-fit: contain; user-select: none; -webkit-user-drag: none;
+  filter: drop-shadow(0 6px 8px rgba(15, 30, 80, .10)); }
+.vcard-art img.v3-img { width: 112px; height: 84px; }
+.quote-vehicle img.v3-img { width: 220px; height: 160px; }
+.fleet-art img.v3-img, .rec-art img.v3-img { max-height: 150px; }
+.ii-art img.v3-img { width: 64px; height: 48px; }
+@media (max-width: 860px) {
+  .vcard-art { height: 52px !important; }
+  .vcard-art img.v3-img { width: 64px !important; height: 52px !important; }
+  .vcard { grid-template-columns: 64px minmax(0, 1fr); }
+  .vcard-art, .vcard-art .v3 { width: 64px !important; }
+}
+.auth-foot { position: relative; z-index: 3; background: rgba(255,255,255,.82); backdrop-filter: blur(4px); border-radius: 10px; padding: 6px 12px; width: fit-content; max-width: min(720px, 94vw); margin-left: auto; margin-right: auto; }
