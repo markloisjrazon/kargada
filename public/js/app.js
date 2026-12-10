@@ -1052,7 +1052,12 @@
     if (state.step === 1 && state.bookedSig && routeSig() !== state.bookedSig) { state.maxStep = 1; state.bookedSig = null; }
     const problem = stepProblem(state.step);
     const btn = $('#nextBtn');
-    if (!btn.dataset.busy) btn.disabled = Boolean(problem);
+    // On the last step Book now stays tappable: a tap with something missing takes the
+    // customer to the field that needs attention instead of doing nothing.
+    const contactIssue = state.step === 3 && problem && stopContactCheck() && stopContactCheck().msg === problem;
+    if (!btn.dataset.busy) btn.disabled = Boolean(problem) && !contactIssue;
+    btn.classList.toggle('needs-fix', Boolean(contactIssue));
+    btn.setAttribute('aria-describedby', 'nextHint');
     $('#nextHint').textContent = problem || '';
     $$('#stepper .step').forEach((el) => {
       const n = Number(el.dataset.step);
@@ -1087,7 +1092,11 @@
 
   async function handleNext() {
     const problem = stepProblem(state.step);
-    if (problem) return toast(problem, true);
+    if (problem) {
+      const c = state.step === 3 && stopContactCheck();
+      if (c && c.msg === problem) showContactError(c);
+      return toast(problem, true);
+    }
     if (state.step === 1) return showQuotation();
     if (state.step === 2) return goToStep(3);
     return placeOrder();
@@ -1186,15 +1195,19 @@
             <button type="button" class="chip-btn" data-addme>＋ Add me</button>
             ${i ? '<button type="button" class="chip-btn" data-same-as-pickup>Same as pick-up</button>' : ''}
           </div>
-          <input type="text" class="input" data-f="contactName" maxlength="120" placeholder="${i ? 'Recipient name' : 'Contact name at pick-up'}" value="${esc(p.contactName || '')}">
+          <p class="sc-req" hidden>Required — this person pays KARGADA</p>
+          <input type="text" class="input" data-f="contactName" maxlength="120" autocomplete="name" aria-label="${i ? 'Drop-off' : 'Pick-up'} contact name" placeholder="${i ? 'Recipient name' : 'Contact name at pick-up'}" value="${esc(p.contactName || '')}">
+          <p class="sc-err" id="scErrN${i}" data-for="contactName" role="alert" hidden></p>
           <div class="phone-row"><span class="cc">+63</span>
-            <input type="tel" class="input" data-f="contactPhone" maxlength="13" placeholder="Phone number" value="${esc(p.contactPhone || '')}"></div>
+            <input type="tel" class="input" data-f="contactPhone" maxlength="13" inputmode="tel" autocomplete="tel-national" aria-label="${i ? 'Drop-off' : 'Pick-up'} contact phone" placeholder="Phone number" value="${esc(p.contactPhone || '')}"></div>
+          <p class="sc-err" id="scErrP${i}" data-for="contactPhone" role="alert" hidden></p>
           <label class="payer${state.payer === i ? ' on' : ''}">
             <input type="radio" name="payer" value="${i}" ${state.payer === i ? 'checked' : ''}>
             <span class="radio" aria-hidden="true"></span> Responsible for payment
           </label>
         </div>
       </div>`).join('');
+    applyPayerRequired();
   }
 
   /** Keep the pick-up contact in step with "Your contact" until the customer edits it. */
@@ -1206,13 +1219,69 @@
     lastMe = m;
   }
 
-  function stopContactProblem() {
+  /**
+   * Contact checks for step 3. The person marked "Responsible for payment" must
+   * have a name and a valid phone; other contacts are optional, but a phone that
+   * is filled in must be valid. Returns { msg, stop, field } or null.
+   */
+  function stopContactCheck() {
     const stops = allStops();
-    for (let i = 0; i < stops.length; i++) {
-      const ph = String(stops[i].contactPhone || '').trim();
-      if (ph && !phMobile(ph)) return i ? `Check the phone number for drop-off ${stops.length > 2 ? i : ''}`.trim() + '.' : 'Check the pick-up contact\'s phone number.';
+    const i = state.payer || 0;
+    const p = stops[i];
+    if (p) {
+      if (!String(p.contactName || '').trim()) return { msg: 'Enter the payer\'s name.', stop: i, field: 'contactName' };
+      if (!phMobile(p.contactPhone || '')) return { msg: 'Enter a valid phone number for the payer.', stop: i, field: 'contactPhone' };
+    }
+    for (let k = 0; k < stops.length; k++) {
+      const ph = String(stops[k].contactPhone || '').trim();
+      if (ph && !phMobile(ph)) {
+        return { msg: k ? `Check the phone number for drop-off ${stops.length > 2 ? k : ''}`.trim() + '.' : 'Check the pick-up contact\'s phone number.', stop: k, field: 'contactPhone' };
+      }
     }
     return null;
+  }
+  const stopContactProblem = () => { const c = stopContactCheck(); return c ? c.msg : null; };
+
+  /** Mark the payer's name and phone as required (other contacts keep what they typed). */
+  function applyPayerRequired() {
+    $$('#stopContacts .sc').forEach((row) => {
+      const on = Number(row.dataset.stop) === (state.payer || 0);
+      row.classList.toggle('is-payer', on);
+      $$('[data-f="contactName"], [data-f="contactPhone"]', row).forEach((inp) => {
+        inp.required = on;
+        inp.setAttribute('aria-required', String(on));
+        if (!on) { inp.removeAttribute('aria-invalid'); inp.classList.remove('invalid'); }
+      });
+      const n = $('[data-f="contactName"]', row), ph = $('[data-f="contactPhone"]', row);
+      n.placeholder = on ? "Payer's name (required)" : (Number(row.dataset.stop) ? 'Recipient name' : 'Contact name at pick-up');
+      ph.placeholder = on ? 'Payer\'s mobile number (required)' : 'Phone number';
+      const hint = $('.sc-req', row); if (hint) hint.hidden = !on;
+      if (!on) $$('.sc-err', row).forEach((e) => { e.hidden = true; });
+    });
+  }
+
+  /** Show which field needs attention: scroll to it, focus it, say what's wrong. */
+  function showContactError(c) {
+    const row = $(`#stopContacts .sc[data-stop="${c.stop}"]`); if (!row) return;
+    const inp = $(`[data-f="${c.field}"]`, row);
+    const err = $(`.sc-err[data-for="${c.field}"]`, row);
+    if (inp) {
+      inp.setAttribute('aria-invalid', 'true'); inp.classList.add('invalid');
+      if (err) { err.textContent = c.msg; err.hidden = false; inp.setAttribute('aria-describedby', err.id); }
+      inp.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setTimeout(() => inp.focus({ preventScroll: true }), 250);
+    }
+  }
+  /** As the customer fixes a field, clear its error. */
+  function clearFixedErrors() {
+    const c = stopContactCheck();
+    $$('#stopContacts [aria-invalid="true"]').forEach((inp) => {
+      const row = inp.closest('.sc');
+      if (!c || Number(row.dataset.stop) !== c.stop || inp.dataset.f !== c.field) {
+        inp.removeAttribute('aria-invalid'); inp.classList.remove('invalid');
+        const err = $(`.sc-err[data-for="${inp.dataset.f}"]`, row); if (err) err.hidden = true;
+      }
+    });
   }
 
   function wireStopContacts() {
@@ -1222,12 +1291,15 @@
       const i = Number(e.target.closest('[data-stop]').dataset.stop);
       const p = allStops()[i]; if (!p) return;
       p[f] = e.target.value;
+      clearFixedErrors();
       refreshSteps();
     });
     box.addEventListener('change', (e) => {
       if (e.target.name !== 'payer') return;
       state.payer = Number(e.target.value);
       $$('.payer', box).forEach((l) => l.classList.toggle('on', l.contains(e.target)));
+      applyPayerRequired();   // the requirement moves; everyone's details stay
+      refreshSteps();
     });
     box.addEventListener('click', (e) => {
       const row = e.target.closest('[data-stop]'); if (!row) return;
@@ -1239,6 +1311,7 @@
       p.contactName = src.name; p.contactPhone = src.phone;
       $('[data-f="contactName"]', row).value = src.name;
       $('[data-f="contactPhone"]', row).value = src.phone;
+      clearFixedErrors();       // filled by Add me / Same as pick-up: checked exactly like typing
       refreshSteps();
     });
   }
@@ -1367,6 +1440,7 @@
         return;
       }
       if (err.data && err.data.pickupError) { state.pickupProblem = err.message; renderTimeMode(); }
+      if (err.data && err.data.payerField) showContactError({ msg: err.message, stop: err.data.payerStop, field: err.data.payerField });
       if (!err.status) {
         // We can't tell whether it arrived — the same checkout id makes tapping again safe.
         toast('We couldn\'t confirm your booking — check your connection and tap Book now again. You won\'t be booked twice.', true);

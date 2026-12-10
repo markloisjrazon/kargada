@@ -1141,6 +1141,15 @@ async function apiCreateBooking(req, res, body, user) {
     return sendJson(res, 400, { error: 'Please choose the pick-up and drop-off addresses from the suggestions (Philippines only).' });
   }
   if (!fleet.FLEET.some((v) => v.id === body.vehicleId)) return sendJson(res, 400, { error: 'Unknown vehicle type.' });
+  // Whoever is "Responsible for payment" needs a name and a valid mobile number.
+  if (body.payer != null) {
+    const stops = [pickup, ...destinations];
+    const pi = Number(body.payer);
+    if (!Number.isInteger(pi) || pi < 0 || pi >= stops.length) return sendJson(res, 400, { error: 'Choose who pays for this trip.' });
+    const payer = stops[pi];
+    if (!str(payer.contactName, 120)) return sendJson(res, 400, { error: 'Enter the payer\'s name.', payerStop: pi, payerField: 'contactName' });
+    if (!/^9\d{9}$/.test(store.normPhone(payer.contactPhone || ''))) return sendJson(res, 400, { error: 'Enter a valid phone number for the payer.', payerStop: pi, payerField: 'contactPhone' });
+  }
   let straightKm = 0;
   [pickup, ...destinations].reduce((a, b) => { straightKm += haversineKm(a, b); return b; });
   const claimedKm = Number(body.distanceKm);
