@@ -827,6 +827,13 @@
       : new Date(ms).toLocaleDateString('en-PH', { timeZone: 'Asia/Manila', weekday: 'short', month: 'short', day: 'numeric' });
     return day + ', ' + fmtTime(ms);
   }
+  /** Full Day end, read-only: start + configured hours. Time only on the same day, date + time if it crosses midnight. */
+  const fullDayEnd = (start) => start + fullDayCfg().hours * 3600e3;
+  function fmtEnd(start, end = fullDayEnd(start)) {
+    const a = ph(start), b = ph(end);
+    if (dayKey(a) === dayKey(b)) return fmtTime(end);
+    return new Date(end).toLocaleDateString('en-PH', { timeZone: 'Asia/Manila', weekday: 'short', month: 'short', day: 'numeric' }) + ', ' + fmtTime(end);
+  }
   function currentPickupMs() {
     if (state.schedulingMode === 'schedule') return state.schedAt;
     if (state.schedulingMode === 'fullday') return state.fullDayAt;
@@ -834,7 +841,7 @@
   }
   const currentPickupIso = () => { const ms = currentPickupMs(); return new Date(ms || Date.now()).toISOString(); };
   function pickupText() {
-    if (state.schedulingMode === 'fullday') return state.fullDayAt ? 'Full Day from ' + fmtWhen(state.fullDayAt) : 'Full Day';
+    if (state.schedulingMode === 'fullday') return state.fullDayAt ? 'Full Day ' + fmtWhen(state.fullDayAt) + ' – ' + fmtEnd(state.fullDayAt) + ' (' + fullDayCfg().hours + ' h)' : 'Full Day';
     if (state.schedulingMode === 'schedule') return state.schedAt ? fmtWhen(state.schedAt) : 'Schedule';
     return state.quickOption ? fmtWhen(quickMs(state.quickOption)) + ' (in ' + state.quickOption + ' h)' : 'ASAP';
   }
@@ -853,7 +860,7 @@
     } else {
       const fd = fullDayCfg();
       label = 'Full Day'; when = state.fullDayAt ? fmtWhen(state.fullDayAt) : 'Choose date & start time';
-      sub = state.fullDayAt ? 'Up to ' + fd.hours + ' service hours · until about ' + fmtWhen(state.fullDayAt + fd.hours * 3600e3) : 'Up to ' + fd.hours + ' service hours';
+      sub = state.fullDayAt ? 'Ends ' + fmtEnd(state.fullDayAt) + ' · ' + fd.hours + ' hours' : fd.hours + ' hours from your start time';
     }
     $('#tsLabel').textContent = label; $('#tsWhen').textContent = when; $('#tsSub').textContent = sub || '';
     $('#timeSummary').classList.toggle('has-problem', !!state.pickupProblem);
@@ -861,7 +868,7 @@
     const q = state.quote;
     if (mode === 'fullday' && q && q.fullDay) {
       note.hidden = false;
-      note.innerHTML = `<div class="fd-row"><span>Full Day fare <small>${q.fullDay.multiplier} × ${peso(q.fullDay.standardFare)} standard fare · up to ${q.fullDay.hours} hours</small></span><b>${peso(q.fullDay.fare)}</b></div>
+      note.innerHTML = `<div class="fd-row"><span>Full Day fare <small>${q.fullDay.multiplier} × ${peso(q.fullDay.standardFare)} standard fare · ${q.fullDay.hours} hours</small></span><b>${peso(q.fullDay.fare)}</b></div>
         <div class="fd-row fd-total"><span>Total</span><b>${peso(couponTotal(q.total))}</b></div>`;
     } else note.hidden = true;
   }
@@ -896,7 +903,7 @@
     $('#timeEyebrow').textContent = kind === 'fullday' ? 'Full Day' : 'Schedule';
     $('#timeTitle').textContent = kind === 'fullday' ? 'Choose pick-up date & start time' : 'Choose pick-up date & time';
     $('#timeNote').hidden = kind !== 'fullday';
-    $('#timeNote').innerHTML = `<b>Full Day</b> books the vehicle for up to <b>${fd.hours} service hours</b> from the start time. The fare is ${fd.multiplier} × the standard transport fare.`;
+    $('#timeNote').innerHTML = `<b>Full Day</b> books the vehicle for exactly <b>${fd.hours} hours</b> from the start time you pick — the end time is set for you. The fare is ${fd.multiplier} × the standard transport fare.`;
     drawPicker();
     openModal($('#timeSheet'));
   }
@@ -923,7 +930,7 @@
     let slots = '', avail = 0;
     for (let mins = 0; mins < 1440; mins += step) {
       const ms = phMs(y, m, d, Math.floor(mins / 60), mins % 60);
-      const off = ms < min || ms > max;
+      const off = ms < min || ms > max || (pk.kind === 'fullday' && fullDayEnd(ms) > max);
       if (!off) avail += 1;
       slots += `<button type="button" class="slot${ms === pk.sel ? ' sel' : ''}" data-ms="${ms}" role="option" aria-selected="${ms === pk.sel}" ${off ? 'disabled aria-disabled="true"' : ''}>${fmtTime(ms)}</button>`;
     }
@@ -931,9 +938,10 @@
     $('#slotHint').textContent = dayKey(ph(min)) === pk.day ? 'Earliest ' + fmtTime(min) + (leadHoursFor(state.vehicleId) > 1 ? ' (trucks need 4 hours)' : '') : '';
     if (!avail) $('#slotHint').textContent = 'No times left on this day.';
     const fd = fullDayCfg();
-    $('#timePreview').innerHTML = pk.sel
-      ? (pk.kind === 'fullday' ? `<b>${fmtWhen(pk.sel)}</b> to about ${fmtWhen(pk.sel + fd.hours * 3600e3)} · up to ${fd.hours} hours` : `Pick-up <b>${fmtWhen(pk.sel)}</b>`)
-      : 'Choose a time.';
+    $('#timePreview').innerHTML = pk.kind === 'fullday'
+      ? `<span class="fd-window"><span class="fdw-cell"><small>Starts</small><b>${pk.sel ? fmtWhen(pk.sel) : 'Choose a time'}</b></span>
+         <span class="fdw-cell ro" aria-readonly="true"><small>Ends (${fd.hours} h, automatic)</small><b id="fdEnd">${pk.sel ? fmtEnd(pk.sel) : '—'}</b></span></span>`
+      : (pk.sel ? `Pick-up <b>${fmtWhen(pk.sel)}</b>` : 'Choose a time.');
     $('#timeConfirm').disabled = !pk.sel;
     const sel = $('#slotGrid .slot.sel') || $('#slotGrid .slot:not(:disabled)');
     if (sel) sel.scrollIntoView({ block: 'nearest' });
@@ -959,9 +967,10 @@
       // Keep the same clock time on the new day when it's available; otherwise the first free slot.
       const min = earliestMs(), max = latestMs();
       let next = null;
-      if (pk.sel) { const t = ph(pk.sel); const ms = phMs(pk.y, pk.m, d, t.h, t.mi); if (ms >= min && ms <= max) next = ms; }
+      const okAt = (ms) => ms >= min && ms <= max && !(pk.kind === 'fullday' && fullDayEnd(ms) > max);
+      if (pk.sel) { const t = ph(pk.sel); const ms = phMs(pk.y, pk.m, d, t.h, t.mi); if (okAt(ms)) next = ms; }
       if (next == null) {
-        for (let mins = 0; mins < 1440; mins += schedCfg().slotMinutes) { const ms = phMs(pk.y, pk.m, d, Math.floor(mins / 60), mins % 60); if (ms >= min && ms <= max) { next = ms; break; } }
+        for (let mins = 0; mins < 1440; mins += schedCfg().slotMinutes) { const ms = phMs(pk.y, pk.m, d, Math.floor(mins / 60), mins % 60); if (okAt(ms)) { next = ms; break; } }
       }
       pk.sel = next;
       drawPicker();
@@ -1110,7 +1119,7 @@
       $('#quoteBody').innerHTML = `
         <div class="kv"><span>Pick-up</span><span>${esc(qt.pickup.label)}</span></div>
         ${dests.map((d, i) => `<div class="kv"><span>${dests.length > 1 ? 'Stop ' + (i + 1) : 'Drop-off'}</span><span>${esc(d.label)}</span></div>`).join('')}
-        <div class="kv"><span>Pick-up time</span><span>${esc(pickupText())}${q.fullDay ? `<small>Full Day · up to ${q.fullDay.hours} hours · ${q.fullDay.multiplier} × ${peso(q.fullDay.standardFare)} standard fare</small>` : ''}</span></div>
+        <div class="kv"><span>Pick-up time</span><span>${esc(pickupText())}${q.fullDay ? `<small>${q.fullDay.hours}-hour Full Day · ${q.fullDay.multiplier} × ${peso(q.fullDay.standardFare)} standard fare</small>` : ''}</span></div>
         <div class="kv"><span>Distance</span><span>${q.distanceKm.toFixed(1)} km</span></div>
         <div class="kv"><span>Est. duration</span><span>${q.durationMin} min</span></div>
         <div class="kv"><span>Price</span><span>${peso(q.total)}</span></div>
@@ -1433,6 +1442,7 @@
         </div>
         <div class="cf-trip">
           <div class="cf-row"><span>Vehicle</span><b>${esc((b.quote && b.quote.vehicle && b.quote.vehicle.name) || '')}</b></div>
+          <div class="cf-row"><span>Pick-up</span><b>${esc(bookingWhen(b))}</b></div>
           <div class="cf-row"><span>Total</span><b>${peso(b.quote.total)}</b></div>
           <div class="cf-stop"><span class="stop-dot pickup"></span><span>${esc(b.pickup.label)}</span></div>
           ${dests.map((d, i) => `<div class="cf-stop"><span class="stop-dot drop">${dests.length > 1 ? i + 1 : ''}</span><span>${esc(d.label)}</span></div>`).join('')}
@@ -1448,6 +1458,14 @@
     try { history.replaceState({ kargada: 'confirmed' }, '', location.pathname + location.hash); } catch (e) { /* ignore */ }
     const t = $('.cf-title', $('#confirmPane')); if (t) t.focus();
     if (b.status === 'SEARCHING' || b.status === 'CONFIRMED') { try { showLiveOrder(b); } catch (e) { /* map optional */ } }
+  }
+
+  /** "Full Day Fri, Dec 11, 1:00 AM – 11:00 AM (10 h)", "Tomorrow, 10:00 AM" or "ASAP". */
+  function bookingWhen(b) {
+    const start = new Date(b.pickupAt).getTime();
+    if (b.schedulingMode === 'fullday' && b.fullDay) return 'Full Day ' + fmtWhen(start) + ' – ' + fmtEnd(start, new Date(b.fullDay.endsAt).getTime()) + ' (' + b.fullDay.hours + ' h)';
+    if (b.schedulingMode === 'quick' && !b.quickOption) return 'ASAP';
+    return fmtWhen(start);
   }
 
   /** Only this starts a separate checkout. */

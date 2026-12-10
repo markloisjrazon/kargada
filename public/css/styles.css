@@ -2006,3 +2006,10 @@ img.v3-img { display: block; width: 100%; height: 100%; object-fit: contain; use
   .slot-grid { grid-template-columns: repeat(3, 1fr); }
   #timeSheet .modal, #quickSheet .modal { max-height: 92vh; }
 }
+/* Full Day window: one start choice, end shown read-only */
+.fd-window { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.fdw-cell { display: grid; gap: 2px; padding: 10px 12px; border-radius: 12px; border: 1.5px solid var(--brand); background: #fff; }
+.fdw-cell small { font-size: 11.5px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.fdw-cell b { font-size: 14.5px; color: var(--ink); }
+.fdw-cell.ro { border: 1.5px dashed #c6ccd6; background: #f6f7fa; }
+.fdw-cell.ro b::before { content: '🔒 '; font-size: 12px; }
