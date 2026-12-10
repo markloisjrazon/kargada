@@ -1141,6 +1141,20 @@ async function apiCreateBooking(req, res, body, user) {
     return sendJson(res, 400, { error: 'Please choose the pick-up and drop-off addresses from the suggestions (Philippines only).' });
   }
   if (!fleet.FLEET.some((v) => v.id === body.vehicleId)) return sendJson(res, 400, { error: 'Unknown vehicle type.' });
+  // Every drop-off needs a recipient the driver can reach: name + valid mobile number,
+  // whoever is paying. Checked before the payer so switching the payer can't skip it.
+  // Older callers send a single drop-off's contact as a separate "recipient".
+  if (destinations.length === 1 && body.recipient && !destinations[0].contactName && !destinations[0].contactPhone) {
+    destinations[0].contactName = str(body.recipient.name, 120);
+    destinations[0].contactPhone = str(body.recipient.phone, 20);
+  }
+  for (let k = 0; k < destinations.length; k++) {
+    const d = destinations[k];
+    if (!str(d.contactName, 120) || !/^9\d{9}$/.test(store.normPhone(d.contactPhone || ''))) {
+      const which = destinations.length > 1 ? ` for drop-off ${k + 1}` : '';
+      return sendJson(res, 400, { error: `Enter the recipient's name and a valid phone number${which}.`, recipientStop: k + 1, payerStop: k + 1, payerField: !str(d.contactName, 120) ? 'contactName' : 'contactPhone' });
+    }
+  }
   // Whoever is "Responsible for payment" needs a name and a valid mobile number.
   if (body.payer != null) {
     const stops = [pickup, ...destinations];

@@ -1054,7 +1054,10 @@
     const btn = $('#nextBtn');
     // On the last step Book now stays tappable: a tap with something missing takes the
     // customer to the field that needs attention instead of doing nothing.
-    const contactIssue = state.step === 3 && problem && stopContactCheck() && stopContactCheck().msg === problem;
+    const cc = state.step === 3 && problem ? stopContactCheck() : null;
+    // A missing or invalid recipient keeps Book now disabled (the hint says why);
+    // other contact issues leave it tappable so a tap leads to the field.
+    const contactIssue = cc && cc.msg === problem && !cc.recipient;
     if (!btn.dataset.busy) btn.disabled = Boolean(problem) && !contactIssue;
     btn.classList.toggle('needs-fix', Boolean(contactIssue));
     btn.setAttribute('aria-describedby', 'nextHint');
@@ -1226,6 +1229,16 @@
    */
   function stopContactCheck() {
     const stops = allStops();
+    // Every drop-off needs a recipient name and a valid phone, whoever pays.
+    // Book now stays disabled until these are right (recipient: true).
+    for (let k = 1; k < stops.length; k++) {
+      const d = stops[k];
+      const noName = !String(d.contactName || '').trim();
+      if (noName || !phMobile(d.contactPhone || '')) {
+        const which = stops.length > 2 ? ` for drop-off ${k}` : '';
+        return { msg: `Enter the recipient's name and a valid phone number${which} to continue.`, stop: k, field: noName ? 'contactName' : 'contactPhone', recipient: true };
+      }
+    }
     const i = state.payer || 0;
     const p = stops[i];
     if (p) {
@@ -1246,17 +1259,20 @@
   function applyPayerRequired() {
     $$('#stopContacts .sc').forEach((row) => {
       const on = Number(row.dataset.stop) === (state.payer || 0);
+      const drop = Number(row.dataset.stop) > 0;      // recipients are always required
       row.classList.toggle('is-payer', on);
+      row.classList.toggle('is-recipient', drop);
       $$('[data-f="contactName"], [data-f="contactPhone"]', row).forEach((inp) => {
-        inp.required = on;
-        inp.setAttribute('aria-required', String(on));
-        if (!on) { inp.removeAttribute('aria-invalid'); inp.classList.remove('invalid'); }
+        inp.required = on || drop;
+        inp.setAttribute('aria-required', String(on || drop));
+        if (!on && !drop) { inp.removeAttribute('aria-invalid'); inp.classList.remove('invalid'); }
       });
       const n = $('[data-f="contactName"]', row), ph = $('[data-f="contactPhone"]', row);
-      n.placeholder = on ? "Payer's name (required)" : (Number(row.dataset.stop) ? 'Recipient name' : 'Contact name at pick-up');
-      ph.placeholder = on ? 'Payer\'s mobile number (required)' : 'Phone number';
-      const hint = $('.sc-req', row); if (hint) hint.hidden = !on;
-      if (!on) $$('.sc-err', row).forEach((e) => { e.hidden = true; });
+      n.placeholder = on ? "Payer's name (required)" : (drop ? 'Recipient name (required)' : 'Contact name at pick-up');
+      ph.placeholder = on || drop ? 'Mobile number (required)' : 'Phone number';
+      const hint = $('.sc-req', row);
+      if (hint) { hint.hidden = !on && !drop; hint.textContent = on ? 'Required — this person pays KARGADA' : 'Required — the driver calls this person at drop-off'; }
+      if (!on && !drop) $$('.sc-err', row).forEach((e) => { e.hidden = true; });
     });
   }
 
