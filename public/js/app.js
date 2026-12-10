@@ -60,7 +60,9 @@
   const VEH_BY_ICON = { sedan: 'sedan', suv: 'mpv_suv', van: 'light_van', pickup: 'small_pickup', l300: 'l300_van',
     closedvan: 'closed_van_4w', opentruck: 'open_truck_10', fwd: 'fwd_truck_6w', wingvan: 'wing_van_32' };
   const vehImg = (v) => {
-    const id = VEH_IMG.includes(v.id) ? v.id : VEH_BY_ICON[v.icon];
+    // Interisland-only vehicles borrow a picture: the 21ft Wing Van uses the closed-van photo.
+    const VEH_ALIAS = { wing_van_21: 'closed_van_6w' };
+    const id = VEH_IMG.includes(v.id) ? v.id : (VEH_ALIAS[v.id] || VEH_BY_ICON[v.icon]);
     if (!id) return null;
     const alt = v.name ? esc(v.name) : '';
     return `<img class="v3 v3-img" src="/img/vehicles/${id}.webp" srcset="/img/vehicles/${id}.webp 480w, /img/vehicles/${id}@2x.webp 960w" sizes="(max-width: 860px) 160px, 240px" alt="${alt}" loading="lazy" decoding="async" draggable="false">`;
@@ -1976,7 +1978,7 @@
     $('#iiOrigins').innerHTML = Object.keys(d.origins).map((o) =>
       `<button class="seg${o === ii.from ? ' active' : ''}" role="tab" data-from="${esc(o)}">From ${esc(o)}</button>`).join('');
     $('#iiHead').innerHTML = '<th>To</th>' + d.vehicles.map((v) =>
-      `<th><span class="ii-art">${art3d(vehicleById(v.id) || { icon: v.icon || v.id })}</span>${esc(v.name)}</th>`).join('');
+      `<th><span class="ii-art">${art3d(vehicleById(v.id) || { id: v.id, icon: v.icon || v.id, name: v.name })}</span>${esc(v.name)}</th>`).join('');
     $('#iiRows').innerHTML = d.origins[ii.from].map((r) => `<tr><th scope="row">${esc(r.to)}${r.estimate ? '<sup class="ii-est" title="Island-by-island estimate, confirmed before approval">*</sup>' : ''}</th>${
       r.prices.map((p, i) => `<td><button class="ii-cell" data-to="${esc(r.to)}" data-v="${i}">${peso(p).replace('.00', '')}</button></td>`).join('')}</tr>`).join('');
   }
@@ -2024,7 +2026,7 @@
         </div>
         <div class="ii-result-grid">${r.prices.map((x, i) => `
           <button type="button" class="ii-result-card" data-iis-v="${i}">
-            <span class="ii-art">${art3d(vehicleById(x.vehicle.id) || { icon: x.vehicle.icon || x.vehicle.id })}</span>
+            <span class="ii-art">${art3d(vehicleById(x.vehicle.id) || { id: x.vehicle.id, icon: x.vehicle.icon || x.vehicle.id, name: x.vehicle.name })}</span>
             <span class="ii-rc-name">${esc(x.vehicle.name)}</span>
             <b>${peso(x.price).replace('.00', '')}</b>
             <span class="ii-rc-book">Book</span>
