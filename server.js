@@ -1185,6 +1185,100 @@ async function apiCreateBooking(req, res, body, user) {
   sendJson(res, 201, forCustomer(booking, user));
 }
 
+// ------------------------------------------------------------- checkout --
+/*
+ * Every checkout carries a stable id made by the page (ck_…). The server keeps
+ * one record per id and handles requests for the same id one at a time, so
+ * repeated taps, two tabs, network retries and concurrent submissions all get
+ * the SAME booking reference. A new booking needs a new checkout id, which the
+ * page only makes after "Start new booking".
+ */
+const CHECKOUT_RE = /^ck_[A-Za-z0-9_-]{16,64}$/;
+const ckLocks = new Map();
+/** Run fn after any earlier work for the same key has finished. */
+function withLock(key, fn) {
+  const prev = ckLocks.get(key) || Promise.resolve();
+  const run = prev.catch(() => {}).then(fn);
+  const tail = run.catch(() => {});
+  ckLocks.set(key, tail);
+  tail.then(() => { if (ckLocks.get(key) === tail) ckLocks.delete(key); });
+  return run;
+}
+
+/** Payment state shown to the customer (follows the existing pay-KARGADA rules). */
+function paymentStatus(b) {
+  if (!b) return null;
+  if (b.paidAt) return 'paid';
+  if (b.status === 'CANCELLED') return 'cancelled';
+  if (b.paymentMethod === 'billed') return 'pay_after_trip';
+  if (b.paidNoticeAt || (b.paymentNotice && b.paymentNotice.at)) return 'checking';
+  return b.paymentMethod === 'cash' ? 'awaiting_cash' : 'awaiting_transfer';
+}
+const withPay = (b, user) => ({ ...forCustomer(b, user), paymentStatus: paymentStatus(b) });
+
+function checkoutView(ck, user) {
+  const b = ck.bookingId ? store.getBooking(ck.bookingId) : null;
+  return { id: ck.id, kind: ck.kind || 'regular', state: b ? 'booked' : ck.state, dismissed: !!ck.dismissedAt, booking: b ? withPay(b, user) : null };
+}
+
+/** Create a booking once per checkout id; repeats return the first booking (duplicate: true). */
+async function createOnce(req, res, body, user, kind, create) {
+  const id = String(body.checkoutId || '');
+  // No checkout id (pages from before this update): unchanged behaviour.
+  if (!id) {
+    if (!isTeam(user) && rateLimited(req, res, 'booking')) return;
+    return create(res);
+  }
+  if (!CHECKOUT_RE.test(id)) return sendJson(res, 400, { error: 'Invalid checkout. Please refresh the page and try again.' });
+  return withLock('ck:' + id, async () => {
+    const ck = store.getCheckout(id);
+    if (ck && ck.userId !== user.id) return sendJson(res, 404, { error: 'Checkout not found.' });
+    const done = ck && ck.bookingId && store.getBooking(ck.bookingId);
+    if (done) return sendJson(res, 200, { ...withPay(done, user), duplicate: true, checkoutId: id });
+    // Retries of the same checkout don't count against the booking rate limit.
+    if (!(ck && ck.counted) && !isTeam(user) && rateLimited(req, res, 'booking')) return;
+    store.saveCheckout({ id, userId: user.id, kind, state: 'creating', counted: true });
+    const cap = captureRes();
+    await create(cap);
+    if (cap.status === 201 && cap.body && cap.body.id) {
+      store.updateBooking(cap.body.id, { checkoutId: id });
+      store.saveCheckout({ id, state: 'booked', bookingId: cap.body.id });
+      return sendJson(res, 201, { ...withPay(store.getBooking(cap.body.id), user), checkoutId: id });
+    }
+    store.saveCheckout({ id, state: 'open' });
+    return sendJson(res, cap.status || 500, cap.body || { error: 'Could not place the order.' });
+  });
+}
+
+/** A stand-in response that records what a handler would send. */
+function captureRes() {
+  const cap = { status: 0, body: null };
+  cap.setHeader = () => {};
+  cap.writeHead = (st) => { cap.status = st; };
+  cap.end = (raw) => { try { cap.body = JSON.parse(String(raw || 'null')); } catch { cap.body = null; } };
+  return cap;
+}
+
+/** The confirmed booking to show when the app opens (until the customer taps Start new booking). */
+function apiCheckoutCurrent(res, user) {
+  const week = 7 * 24 * 3600e3;
+  const ck = store.listCheckouts(user.id).find((c) => c.bookingId && !c.dismissedAt && Date.now() - new Date(c.updatedAt).getTime() < week);
+  return sendJson(res, 200, { checkout: ck && store.getBooking(ck.bookingId) ? checkoutView(ck, user) : null });
+}
+function apiCheckoutGet(res, id, user) {
+  const ck = CHECKOUT_RE.test(id) && store.getCheckout(id);
+  if (!ck || ck.userId !== user.id) return sendJson(res, 404, { error: 'Checkout not found.' });
+  return sendJson(res, 200, checkoutView(ck, user));
+}
+function apiCheckoutDismiss(res, id, user) {
+  const ck = CHECKOUT_RE.test(id) && store.getCheckout(id);
+  if (!ck || ck.userId !== user.id) return sendJson(res, 404, { error: 'Checkout not found.' });
+  // "Start new booking" puts every confirmation shown so far behind the customer.
+  const at = new Date().toISOString();
+  for (const c of store.listCheckouts(user.id)) if (!c.dismissedAt && (c.bookingId || c.id === id)) store.saveCheckout({ id: c.id, dismissedAt: at });
+  return sendJson(res, 200, { ok: true });
+}
+
 // ---------------------------------------------------------- interisland --
 // ------------------------------------------------------------------ promo --
 
@@ -1605,6 +1699,9 @@ const server = http.createServer(async (req, res) => {
       const msgMatch = pathname.match(/^\/api\/bookings\/([A-Za-z0-9-]+)\/messages$/);
       if (req.method === 'GET' && msgMatch) return apiGetMessages(res, msgMatch[1], user);
       if (req.method === 'GET' && pathname === '/api/payment-info') return sendJson(res, 200, payInfo());
+      if (req.method === 'GET' && pathname === '/api/checkouts/current') return apiCheckoutCurrent(res, user);
+      const ckGet = pathname.match(/^\/api\/checkouts\/([A-Za-z0-9_-]+)$/);
+      if (req.method === 'GET' && ckGet) return apiCheckoutGet(res, ckGet[1], user);
       const trackLink = pathname.match(/^\/api\/bookings\/([A-Za-z0-9-]+)\/track$/);
       if (req.method === 'GET' && trackLink) {
         const b = store.getBooking(trackLink[1]);
@@ -1734,9 +1831,11 @@ const server = http.createServer(async (req, res) => {
         }
         const couponMatch = pathname.match(/^\/api\/bookings\/([A-Za-z0-9-]+)\/coupon$/);
         if (couponMatch) return apiApplyCoupon(res, couponMatch[1], body, user);
-        if (!isAdmin && (pathname === '/api/interisland/bookings' || pathname === '/api/bookings') && rateLimited(req, res, 'booking')) return;
-        if (pathname === '/api/bookings') return await apiCreateBooking(req, res, body, user);
-        if (pathname === '/api/interisland/bookings') return await apiCreateInterisland(req, res, body, user);
+        // One booking per checkout id (rate limits are applied inside).
+        if (pathname === '/api/bookings') return await createOnce(req, res, body, user, 'regular', (r) => apiCreateBooking(req, r, body, user));
+        if (pathname === '/api/interisland/bookings') return await createOnce(req, res, body, user, 'interisland', (r) => apiCreateInterisland(req, r, body, user));
+        const ckDismiss = pathname.match(/^\/api\/checkouts\/([A-Za-z0-9_-]+)\/dismiss$/);
+        if (ckDismiss) return apiCheckoutDismiss(res, ckDismiss[1], user);
         if (pathname === '/api/interisland/search') {
           if (rateLimited(req, res, 'geo')) return;
           return apiInterislandSearch(res, body);

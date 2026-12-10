@@ -148,7 +148,7 @@
 
       </div>
 
-      <!-- STEP 2 · extras (shown after Book Now) -->
+      <!-- STEP 2 · extras (shown after Continue to extras) -->
       <div class="pane" data-pane="2">
         <button class="back-link" type="button" data-back="1">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>
@@ -228,6 +228,9 @@
 
       <div class="site-foot compact" data-legal-footer></div>
     </div>
+
+    <!-- Shown after booking; survives refresh, Back and reopening the app -->
+    <section class="confirm-pane" id="confirmPane" hidden aria-live="polite"></section>
 
     <footer class="panel-foot">
       <div class="total">
@@ -536,7 +539,7 @@
     </div>
     <div class="modal-foot split">
       <a class="btn secondary" id="quoteDocLink" target="_blank" rel="noopener">View quotation</a>
-      <button class="btn primary" id="bookNowBtn" disabled title="Tick both boxes to continue">Book Now</button>
+      <button class="btn primary" id="bookNowBtn" disabled title="Tick both boxes to continue">Continue to extras</button>
     </div>
   </div>
 </div>

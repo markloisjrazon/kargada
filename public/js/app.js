@@ -26,8 +26,8 @@
     quote: null,
     quotation: null,         // saved quotation { id, ... }
     step: 1,
-    maxStep: 1,              // furthest step unlocked (2 needs Book Now)
-    bookedSig: null,         // route + vehicle that Book Now was pressed for
+    maxStep: 1,              // furthest step unlocked (2 needs Continue to extras)
+    bookedSig: null,         // route + vehicle that Continue to extras was pressed for
     rates: {},               // live per-vehicle fares { vehicleId: { amount, distanceKm } }
     rateSource: 'kargada',
     recommender: { weightKg: null, volumeM3: null, weatherSensitive: false, oversized: false }
@@ -80,7 +80,7 @@
       throw new Error('Please log in.');
     }
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || 'Request failed (' + res.status + ')');
+    if (!res.ok) throw Object.assign(new Error(data.error || 'Request failed (' + res.status + ')'), { status: res.status, data });
     return data;
   }
 
@@ -799,7 +799,7 @@
   }
 
   // ------------------------------------------------------- step flow --
-  // 1 Route & vehicle → (quotation + Book Now) → 2 Extras → 3 Details & payment.
+  // 1 Route & vehicle → (quotation + Continue to extras) → 2 Extras → 3 Details & payment.
   // Each step's button only unlocks once that step's requirements are met.
   const STEP_BUTTON = { 1: 'Next', 2: 'Continue', 3: 'Book now' };
 
@@ -834,7 +834,7 @@
 
   /** Enable/disable the step button, show what's missing, and update the stepper. */
   function refreshSteps() {
-    // Changing the route or vehicle after Book Now needs a fresh quotation.
+    // Changing the route or vehicle after Continue to extras needs a fresh quotation.
     if (state.step === 1 && state.bookedSig && routeSig() !== state.bookedSig) { state.maxStep = 1; state.bookedSig = null; }
     const problem = stepProblem(state.step);
     const btn = $('#nextBtn');
@@ -848,7 +848,7 @@
       el.classList.toggle('locked', n > state.maxStep);
       el.disabled = !open;
       el.setAttribute('aria-current', n === state.step ? 'step' : 'false');
-      el.title = n > state.maxStep ? (n === 2 ? 'Choose your route and vehicle, then press Book Now' : 'Finish the extras first') : '';
+      el.title = n > state.maxStep ? (n === 2 ? 'Choose your route and vehicle, then press Continue to extras' : 'Finish the extras first') : '';
     });
     $$('#stepper .step-bar').forEach((bar, i) => bar.classList.toggle('filled', i + 1 < state.maxStep || i + 1 < state.step));
   }
@@ -879,7 +879,7 @@
     return placeOrder();
   }
 
-  /** Saves a quotation on the server and shows it with Book Now. */
+  /** Saves a quotation on the server and shows it with Continue to extras. */
   async function showQuotation() {
     const btn = $('#nextBtn');
     btn.disabled = true; btn.dataset.busy = '1';
@@ -1103,12 +1103,15 @@
       openModal($('#quoteSheet'));
       return toast('Please agree to the Terms of Carriage and Privacy Notice first.', true);
     }
+    if (state.placing) return;          // extra taps while sending do nothing
+    state.placing = true;
     const btn = $('#nextBtn');
     btn.disabled = true; btn.dataset.busy = '1';
     try {
       const booking = await api('/api/bookings', {
         method: 'POST',
         body: JSON.stringify({
+          checkoutId: checkoutId(),          // same id on every retry → the server returns the same booking
           ...pricingBody(),
           vehicleId: state.vehicleId,
           quotationId: state.quotation ? state.quotation.id : null,
@@ -1134,20 +1137,126 @@
           })()
         })
       });
-
-      // Show the live "finding a driver" card over the map and keep the route.
-      booking._geometry = state.geometry;
-      state.maxStep = 1; state.bookedSig = null;
       if (state.coupon) { state.coupon = null; $('#couponInput').value = ''; setCouponMsg('#couponMsg', ''); loadPromo(); }
       state.couponMode = 'auto';
-      goToStep(1);
-      showLiveOrder(booking);
-      toast(state.paymentMethod === 'billed' ? 'Order placed — finding a driver near you…' : 'Order placed! Pay KARGADA (see Orders) so we can dispatch your truck.');
+      booking._geometry = state.geometry;
+      showConfirmation({ id: booking.checkoutId || (readCk() || {}).id, booking });
     } catch (err) {
-      toast(err.message, true);
+      if (!err.status) {
+        // We can't tell whether it arrived — the same checkout id makes tapping again safe.
+        toast('We couldn\'t confirm your booking — check your connection and tap Book now again. You won\'t be booked twice.', true);
+      } else toast(err.message, true);
     } finally {
+      state.placing = false;
       delete btn.dataset.busy;
       refreshSteps();
+    }
+  }
+
+  // ------------------------------------------------- checkout + confirm --
+  const CK_KEY = 'kargada.checkout';
+  function readCk() { try { return JSON.parse(localStorage.getItem(CK_KEY) || 'null'); } catch (e) { return null; } }
+  function writeCk(v) { try { localStorage.setItem(CK_KEY, JSON.stringify(v)); } catch (e) { /* private mode: the server still guards */ } }
+  function newCheckoutId() {
+    const c = window.crypto || {};
+    const hex = c.randomUUID ? c.randomUUID().replace(/-/g, '')
+      : Array.from(c.getRandomValues ? c.getRandomValues(new Uint8Array(16)) : Array.from({ length: 16 }, () => Math.random() * 256 | 0),
+        (b) => b.toString(16).padStart(2, '0')).join('');
+    return 'ck_' + hex;
+  }
+  /** One stable id per checkout; replaced only after a booking is confirmed and Start new booking is tapped. */
+  function checkoutId() {
+    let ck = readCk();
+    if (!ck || !ck.id || ck.done) { ck = { id: newCheckoutId() }; writeCk(ck); }
+    return ck.id;
+  }
+
+  const PAY_STATUS = {
+    paid: ['Paid', 'ok', () => 'Payment confirmed by KARGADA.'],
+    checking: ['Payment being checked', 'wait', () => 'You told us you paid. KARGADA is checking it now.'],
+    pay_after_trip: ['Pay after trip', 'info', () => 'No payment now. Your account pays KARGADA after the delivery.'],
+    awaiting_cash: ['Not paid yet — cash to KARGADA', 'wait', () => 'No payment was taken at checkout. ' + esc((payInfoCache && payInfoCache.cashWhere) || 'Pay cash to KARGADA staff.') + ' Never pay the driver.'],
+    awaiting_transfer: ['Not paid yet — bank transfer', 'wait', (b) => {
+      const P = payInfoCache || {};
+      const acct = P.bankName && P.accountNo ? `<b>${esc(P.bankName)}</b> · ${esc(P.accountName || '')} · <b>${esc(P.accountNo)}</b>` : 'KARGADA\'s bank account (details in Orders)';
+      return `No payment was taken at checkout. Send <b>${peso(b.quote.total)}</b> to ${acct} with <b>${esc(b.id)}</b> as the reference, then tap <b>I've paid</b> in Orders. Never pay the driver.`;
+    }],
+    cancelled: ['Cancelled', 'info', () => 'This order was cancelled.']
+  };
+
+  /** Booking reference + current status. Stays until "Start new booking". */
+  async function showConfirmation(view) {
+    const b = view.booking;
+    if (!b) return;
+    state.ckView = view;
+    writeCk({ id: view.id, done: true, bookingId: b.id });
+    if (!payInfoCache) { try { payInfoCache = await api('/api/payment-info'); } catch (e) { payInfoCache = {}; } }
+    const st = PAY_STATUS[b.paymentStatus] || PAY_STATUS.awaiting_transfer;
+    const dests = b.destinations || [];
+    $('#confirmPane').innerHTML = `
+      <div class="cf-card">
+        <div class="cf-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
+        <h2 class="cf-title" tabindex="-1">Booking placed</h2>
+        <div class="cf-ref">
+          <span>Booking reference</span>
+          <b id="cfRef">${esc(b.id)}</b>
+          <button type="button" class="chip-btn" data-copy-ref>Copy</button>
+        </div>
+        <div class="cf-row cf-status"><span>Status</span><b class="badge s-${esc(String(b.status).toLowerCase())}" id="cfStatus">${esc(STATUS_LABEL[b.status] || b.status)}</b></div>
+        <div class="cf-pay is-${st[1]}">
+          <div class="cf-pay-head"><span>Payment</span><b id="cfPay">${st[0]}</b></div>
+          <p>${st[2](b)}</p>
+        </div>
+        <div class="cf-trip">
+          <div class="cf-row"><span>Vehicle</span><b>${esc((b.quote && b.quote.vehicle && b.quote.vehicle.name) || '')}</b></div>
+          <div class="cf-row"><span>Total</span><b>${peso(b.quote.total)}</b></div>
+          <div class="cf-stop"><span class="stop-dot pickup"></span><span>${esc(b.pickup.label)}</span></div>
+          ${dests.map((d, i) => `<div class="cf-stop"><span class="stop-dot drop">${dests.length > 1 ? i + 1 : ''}</span><span>${esc(d.label)}</span></div>`).join('')}
+        </div>
+        <div class="cf-actions">
+          <button type="button" class="btn secondary" data-cf-orders>View in Orders</button>
+          <button type="button" class="btn primary" data-cf-new>Start new booking</button>
+        </div>
+      </div>`;
+    $('#view-book').classList.add('confirmed');
+    $('#confirmPane').hidden = false;
+    // Replace, don't push: Back leaves cleanly and coming back lands on this same booking.
+    try { history.replaceState({ kargada: 'confirmed' }, '', location.pathname + location.hash); } catch (e) { /* ignore */ }
+    const t = $('.cf-title', $('#confirmPane')); if (t) t.focus();
+    if (b.status === 'SEARCHING' || b.status === 'CONFIRMED') { try { showLiveOrder(b); } catch (e) { /* map optional */ } }
+  }
+
+  /** Only this starts a separate checkout. */
+  async function startNewBooking() {
+    const v = state.ckView;
+    if (v && v.id) { try { await api('/api/checkouts/' + encodeURIComponent(v.id) + '/dismiss', { method: 'POST', body: '{}' }); } catch (e) { /* reset locally anyway */ } }
+    try { localStorage.removeItem(CK_KEY); } catch (e) { /* ignore */ }
+    location.replace('/');
+  }
+
+  function wireConfirm() {
+    $('#confirmPane').addEventListener('click', (e) => {
+      if (e.target.closest('[data-cf-new]')) return startNewBooking();
+      if (e.target.closest('[data-cf-orders]')) return showView('orders');
+      if (e.target.closest('[data-copy-ref]')) {
+        const ref = $('#cfRef').textContent;
+        (navigator.clipboard ? navigator.clipboard.writeText(ref) : Promise.reject()).then(() => toast('Reference copied.'), () => toast(ref));
+      }
+    });
+    // Coming Back to a cached page: re-check with the server.
+    window.addEventListener('pageshow', (e) => { if (e.persisted) recoverCheckout(); });
+  }
+
+  /** On open, refresh or Back: bring back the confirmed booking until Start new booking. */
+  async function recoverCheckout() {
+    try {
+      const { checkout } = await api('/api/checkouts/current');
+      if (checkout && checkout.booking) return showConfirmation(checkout);
+    } catch (e) { /* nothing to recover */ }
+    // A checkout this browser sent but never saw confirmed (e.g. connection dropped): ask the server.
+    const ck = readCk();
+    if (ck && ck.id && !ck.done) {
+      try { const v = await api('/api/checkouts/' + encodeURIComponent(ck.id)); if (v.booking && !v.dismissed) showConfirmation(v); } catch (e) { /* not booked */ }
     }
   }
 
@@ -2651,10 +2760,13 @@
       showView(v);
     }
 
+    wireConfirm();
+    await recoverCheckout();
+
     // Bring back the live card for any order still searching or in progress.
     resumeLiveOrder();
     wireEarn();
-    loadPromo().then(() => promo.maybeShow());
+    loadPromo().then(() => { if (!state.ckView) promo.maybeShow(); });   // never over a booking confirmation
     loadVouchers();
   }
 
