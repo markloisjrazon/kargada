@@ -801,7 +801,7 @@
   // ------------------------------------------------------- step flow --
   // 1 Route & vehicle → (quotation + Book Now) → 2 Extras → 3 Details & payment.
   // Each step's button only unlocks once that step's requirements are met.
-  const STEP_BUTTON = { 1: 'Next', 2: 'Continue', 3: 'Place order' };
+  const STEP_BUTTON = { 1: 'Next', 2: 'Continue', 3: 'Book now' };
 
   /** Normalise a PH mobile to 9XXXXXXXXX ('' if invalid). */
   function phMobile(v) {
