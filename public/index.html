@@ -122,11 +122,22 @@
         <p class="pin-hint" id="pinHint" hidden>Pin in the wrong spot? <b>Drag it on the map</b> to the exact pick-up or drop-off point.</p>
 
         <h3 class="section-title">Pick-up time</h3>
-        <div class="segmented" id="timeSeg">
-          <button class="seg active" data-mode="quick">Now</button>
-          <button class="seg" data-mode="schedule">Schedule</button>
+        <div class="time-modes" role="radiogroup" aria-label="Pick-up time">
+          <button type="button" class="tm active" data-tmode="quick" role="radio" aria-checked="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2.5h6M19 6l1.5-1.5"/></svg>
+            <span>Quick</span></button>
+          <button type="button" class="tm" data-tmode="schedule" role="radio" aria-checked="false">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/><path d="M8 14h2M12 14h2M16 14h.5M8 17.5h2M12 17.5h2"/></svg>
+            <span>Schedule</span></button>
+          <button type="button" class="tm" data-tmode="fullday" role="radio" aria-checked="false">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3h10M7 21h10M8 3c0 5 8 5 8 9s-8 4-8 9M16 3c0 5-8 5-8 9s8 4 8 9"/></svg>
+            <span>Full Day</span></button>
         </div>
-        <input type="datetime-local" id="pickupAt" class="input" hidden>
+        <button type="button" class="time-summary" id="timeSummary" aria-label="Change pick-up time">
+          <span class="ts-main"><span class="ts-label" id="tsLabel">Pick-up</span><b id="tsWhen">ASAP</b><span class="ts-sub" id="tsSub"></span></span>
+          <span class="ts-edit">Change</span>
+        </button>
+        <div class="fullday-note" id="fullDayNote" hidden aria-live="polite"></div>
 
         <div class="section-head">
           <h3 class="section-title">Vehicle type</h3>
@@ -610,6 +621,48 @@
     <div class="pin-foot">
       <div class="pin-addr-wrap"><span class="pin-dot" aria-hidden="true"></span><p id="pinAddr" aria-live="polite"></p></div>
       <button class="btn primary full" id="pinConfirm" type="button">Confirm this location</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================== QUICK PICK-UP CHOICES -->
+<div class="modal-backdrop" id="quickSheet">
+  <div class="modal small time-modal" role="dialog" aria-modal="true" aria-labelledby="quickTitle">
+    <div class="modal-head">
+      <div><div class="eyebrow">Pick-up time</div><h3 id="quickTitle">Quick choices</h3></div>
+      <button class="close" data-close aria-label="Close">✕</button>
+    </div>
+    <div class="modal-body"><div class="quick-list" id="quickList" role="radiogroup" aria-labelledby="quickTitle"></div>
+      <p class="field-help" id="quickHelp"></p></div>
+    <div class="modal-foot"><button type="button" class="btn secondary" data-close>Cancel</button></div>
+  </div>
+</div>
+
+<!-- ======================================== SCHEDULE / FULL DAY PICKER -->
+<div class="modal-backdrop" id="timeSheet">
+  <div class="modal time-modal" role="dialog" aria-modal="true" aria-labelledby="timeTitle">
+    <div class="modal-head">
+      <div><div class="eyebrow" id="timeEyebrow">Schedule</div><h3 id="timeTitle">Choose pick-up date &amp; time</h3></div>
+      <button class="close" data-close aria-label="Close">✕</button>
+    </div>
+    <div class="modal-body">
+      <p class="fullday-hours" id="timeNote" hidden></p>
+      <div class="cal">
+        <div class="cal-head">
+          <button type="button" class="cal-nav" id="calPrev" aria-label="Previous month">‹</button>
+          <b id="calMonth" aria-live="polite">December 2026</b>
+          <button type="button" class="cal-nav" id="calNext" aria-label="Next month">›</button>
+        </div>
+        <div class="cal-week" aria-hidden="true"><span>Su</span><span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span></div>
+        <div class="cal-grid" id="calGrid" role="grid"></div>
+      </div>
+      <div class="slot-head"><b id="slotDay">Times</b><span class="muted small" id="slotHint"></span></div>
+      <div class="slot-grid" id="slotGrid" role="listbox" aria-label="Pick-up time"></div>
+      <p class="time-preview" id="timePreview" aria-live="polite"></p>
+    </div>
+    <div class="modal-foot split">
+      <button type="button" class="btn secondary" id="timeCancel">Cancel</button>
+      <button type="button" class="btn primary" id="timeConfirm" disabled>Confirm pickup time</button>
     </div>
   </div>
 </div>

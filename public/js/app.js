@@ -16,7 +16,11 @@
     vehicleId: null,
     services: [],
     driverPreference: 'all',
-    schedulingMode: 'quick',
+    schedulingMode: 'quick',   // quick | schedule | fullday
+    quickOption: 0,            // 0 = ASAP, else hours from now
+    schedAt: null,             // chosen Schedule time (ms)
+    fullDayAt: null,           // chosen Full Day start (ms)
+    pickupProblem: null,       // server said the pick-up time isn't available
     pickupAt: null,
     paymentMethod: 'bank',
     distanceKm: 0,
@@ -626,7 +630,8 @@
     services: state.services,
     driverPreference: state.driverPreference,
     schedulingMode: state.schedulingMode,
-    pickupAt: state.pickupAt || new Date().toISOString()
+    quickOption: state.schedulingMode === 'quick' ? state.quickOption : undefined,
+    pickupAt: currentPickupIso()
   });
 
   /** Live fares for every vehicle (Transportify when configured). */
@@ -656,11 +661,16 @@
       const v = res.voucher; delete res.voucher;
       state.quote = res;
       if (v) setBookCoupon(v.coupon, v.coupon ? null : (state.couponMode === 'manual' && v.error ? 'manual' : null), v.error);
+      state.pickupProblem = null;
+      state.ackTotal = null;                       // a fresh quote replaces any acknowledged change
+      const pc = document.getElementById('priceChange'); if (pc) pc.hidden = true;
     } catch (err) {
       state.quote = null;
-      toast(err.message, true);
+      if (err.data && err.data.pickupError) state.pickupProblem = err.message;   // shown under the Next button
+      else toast(err.message, true);
     }
     updateFooter();
+    renderTimeMode();
     if (state.step === 3) renderBreakdown();
     return state.quote;
   }
@@ -679,10 +689,11 @@
   /** Client-side estimate for the vehicle list; the server quote is the real price. */
   function estimateFor(v) {
     if (!state.distanceKm) return null;
+    const mult = state.schedulingMode === 'fullday' ? fullDayCfg().multiplier : 1;   // Full Day: × standard fare
     const live = state.rates[v.id];
-    if (live) return live.amount + state.config.kargadaServiceFee;
+    if (live) return live.amount * mult + state.config.kargadaServiceFee;
     const extra = Math.max(0, state.distanceKm - v.baseKm) * v.perKm;
-    return v.baseFare + extra + state.config.kargadaServiceFee;
+    return (v.baseFare + extra) * mult + state.config.kargadaServiceFee;
   }
 
   // --------------------------------------------------------- vehicles --
@@ -754,7 +765,13 @@
 
   async function selectVehicle(id) {
     state.vehicleId = id;
+    // A truck can't do "Pickup in 2 hours": fall back to ASAP and say so.
+    if (state.schedulingMode === 'quick' && state.quickOption && state.quickOption < leadHoursFor(id)) {
+      toast(`Pickup in ${state.quickOption} hours isn't available for this truck — set to ASAP. Trucks need about ${leadHoursFor(id)} hours.`);
+      state.quickOption = 0;
+    }
     renderVehicles();
+    renderTimeMode();
     await refreshQuote();
   }
 
@@ -785,6 +802,192 @@
       .join('');
   }
 
+  // ------------------------------------------------- pick-up time modes --
+  // All times are Philippine time (UTC+8, no daylight saving).
+  const PH_OFF = 8 * 3600e3;
+  const ph = (ms) => { const d = new Date(ms + PH_OFF); return { y: d.getUTCFullYear(), m: d.getUTCMonth(), d: d.getUTCDate(), h: d.getUTCHours(), mi: d.getUTCMinutes(), wd: d.getUTCDay() }; };
+  const phMs = (y, m, d, h = 0, mi = 0) => Date.UTC(y, m, d, h, mi) - PH_OFF;
+  const dayKey = (p) => p.y * 10000 + p.m * 100 + p.d;
+  const schedCfg = () => (state.config && state.config.schedule) || { quickOptions: [0, 2, 4, 6, 9], slotMinutes: 30, daysAhead: 30, quickVehicles: [], fullDay: { hours: 10, multiplier: 4 } };
+  const fullDayCfg = () => schedCfg().fullDay;
+  const leadHoursFor = (id) => (!id || schedCfg().quickVehicles.includes(id) ? 1 : 4);
+  const SLOT = () => schedCfg().slotMinutes * 60e3;
+  /** Earliest bookable slot for the chosen vehicle (now + lead time, rounded up to the slot). */
+  const earliestMs = (id = state.vehicleId) => Math.ceil((Date.now() + leadHoursFor(id) * 3600e3) / SLOT()) * SLOT();
+  const latestMs = () => Date.now() + schedCfg().daysAhead * 86400e3;
+  const quickMs = (opt) => (opt ? Math.ceil((Date.now() + opt * 3600e3) / 300e3) * 300e3 : Date.now());
+  const fmtTime = (ms) => new Date(ms).toLocaleTimeString('en-PH', { timeZone: 'Asia/Manila', hour: 'numeric', minute: '2-digit' });
+  /** "Today, 1:30 PM" · "Tomorrow, 1:00 AM" · "Sat, Dec 12, 9:00 AM" */
+  function fmtWhen(ms) {
+    const t = ph(ms), now = ph(Date.now());
+    const diff = Math.round((phMs(t.y, t.m, t.d) - phMs(now.y, now.m, now.d)) / 86400e3);
+    const day = diff === 0 ? 'Today' : diff === 1 ? 'Tomorrow'
+      : new Date(ms).toLocaleDateString('en-PH', { timeZone: 'Asia/Manila', weekday: 'short', month: 'short', day: 'numeric' });
+    return day + ', ' + fmtTime(ms);
+  }
+  function currentPickupMs() {
+    if (state.schedulingMode === 'schedule') return state.schedAt;
+    if (state.schedulingMode === 'fullday') return state.fullDayAt;
+    return quickMs(state.quickOption);
+  }
+  const currentPickupIso = () => { const ms = currentPickupMs(); return new Date(ms || Date.now()).toISOString(); };
+  function pickupText() {
+    if (state.schedulingMode === 'fullday') return state.fullDayAt ? 'Full Day from ' + fmtWhen(state.fullDayAt) : 'Full Day';
+    if (state.schedulingMode === 'schedule') return state.schedAt ? fmtWhen(state.schedAt) : 'Schedule';
+    return state.quickOption ? fmtWhen(quickMs(state.quickOption)) + ' (in ' + state.quickOption + ' h)' : 'ASAP';
+  }
+
+  /** The three mode buttons, the summary line and the Full Day fare note. */
+  function renderTimeMode() {
+    const mode = state.schedulingMode;
+    $$('[data-tmode]').forEach((b) => { const on = b.dataset.tmode === mode; b.classList.toggle('active', on); b.setAttribute('aria-checked', String(on)); });
+    const lead = leadHoursFor(state.vehicleId);
+    let label = 'Pick-up', when, sub;
+    if (mode === 'quick') {
+      if (state.quickOption) { when = 'Pickup in ' + state.quickOption + ' hours'; sub = fmtWhen(quickMs(state.quickOption)); }
+      else { when = 'ASAP'; sub = lead === 1 ? 'Driver at pick-up in about an hour' : 'Trucks reach the pick-up in about 4 hours'; }
+    } else if (mode === 'schedule') {
+      label = 'Scheduled'; when = state.schedAt ? fmtWhen(state.schedAt) : 'Choose date & time'; sub = '';
+    } else {
+      const fd = fullDayCfg();
+      label = 'Full Day'; when = state.fullDayAt ? fmtWhen(state.fullDayAt) : 'Choose date & start time';
+      sub = state.fullDayAt ? 'Up to ' + fd.hours + ' service hours · until about ' + fmtWhen(state.fullDayAt + fd.hours * 3600e3) : 'Up to ' + fd.hours + ' service hours';
+    }
+    $('#tsLabel').textContent = label; $('#tsWhen').textContent = when; $('#tsSub').textContent = sub || '';
+    $('#timeSummary').classList.toggle('has-problem', !!state.pickupProblem);
+    const note = $('#fullDayNote');
+    const q = state.quote;
+    if (mode === 'fullday' && q && q.fullDay) {
+      note.hidden = false;
+      note.innerHTML = `<div class="fd-row"><span>Full Day fare <small>${q.fullDay.multiplier} × ${peso(q.fullDay.standardFare)} standard fare · up to ${q.fullDay.hours} hours</small></span><b>${peso(q.fullDay.fare)}</b></div>
+        <div class="fd-row fd-total"><span>Total</span><b>${peso(couponTotal(q.total))}</b></div>`;
+    } else note.hidden = true;
+  }
+
+  // Quick: one tap picks an option.
+  function openQuick() {
+    const lead = leadHoursFor(state.vehicleId);
+    $('#quickList').innerHTML = schedCfg().quickOptions.map((h) => {
+      const off = h && h < lead;
+      const on = state.schedulingMode === 'quick' && state.quickOption === h;
+      const name = h ? 'Pickup in ' + h + ' hours' : 'ASAP — now';
+      const sub = off ? 'Not available for trucks (needs about ' + lead + ' hours)' : h ? fmtWhen(quickMs(h)) : (lead === 1 ? 'Driver at pick-up in about an hour' : 'Earliest truck pick-up in about 4 hours');
+      return `<label class="quick-opt${on ? ' on' : ''}${off ? ' off' : ''}">
+        <input type="radio" name="quickOpt" value="${h}" ${on ? 'checked' : ''} ${off ? 'disabled' : ''}>
+        <span class="qo-text"><b>${name}</b><small>${esc(sub)}</small></span><span class="radio" aria-hidden="true"></span></label>`;
+    }).join('');
+    $('#quickHelp').textContent = 'Times are Philippine time and are set when you book.';
+    openModal($('#quickSheet'));
+    const first = $('#quickList input:checked') || $('#quickList input:not(:disabled)'); if (first) first.focus();
+  }
+
+  // Schedule / Full Day: calendar + 30-minute slots. Nothing changes until Confirm.
+  const pk = { kind: 'schedule', y: 0, m: 0, sel: null };
+  function openPicker(kind) {
+    pk.kind = kind;
+    const cur = kind === 'fullday' ? state.fullDayAt : state.schedAt;
+    const min = earliestMs();
+    pk.sel = cur && cur >= min && cur <= latestMs() ? cur : null;
+    const show = ph(pk.sel || min);
+    pk.y = show.y; pk.m = show.m; pk.day = pk.sel ? dayKey(ph(pk.sel)) : dayKey(ph(min));
+    const fd = fullDayCfg();
+    $('#timeEyebrow').textContent = kind === 'fullday' ? 'Full Day' : 'Schedule';
+    $('#timeTitle').textContent = kind === 'fullday' ? 'Choose pick-up date & start time' : 'Choose pick-up date & time';
+    $('#timeNote').hidden = kind !== 'fullday';
+    $('#timeNote').innerHTML = `<b>Full Day</b> books the vehicle for up to <b>${fd.hours} service hours</b> from the start time. The fare is ${fd.multiplier} × the standard transport fare.`;
+    drawPicker();
+    openModal($('#timeSheet'));
+  }
+  function drawPicker() {
+    const min = earliestMs(), max = latestMs();
+    const minDay = dayKey(ph(min)), maxDay = dayKey(ph(max)), today = dayKey(ph(Date.now()));
+    $('#calMonth').textContent = new Date(Date.UTC(pk.y, pk.m, 1)).toLocaleDateString('en-PH', { timeZone: 'UTC', month: 'long', year: 'numeric' });
+    $('#calPrev').disabled = pk.y * 12 + pk.m <= ph(min).y * 12 + ph(min).m;
+    $('#calNext').disabled = pk.y * 12 + pk.m >= ph(max).y * 12 + ph(max).m;
+    const first = new Date(Date.UTC(pk.y, pk.m, 1)).getUTCDay();
+    const days = new Date(Date.UTC(pk.y, pk.m + 1, 0)).getUTCDate();
+    let html = '';
+    for (let i = 0; i < first; i++) html += '<span class="cal-pad"></span>';
+    for (let d = 1; d <= days; d++) {
+      const k = pk.y * 10000 + pk.m * 100 + d;
+      const off = k < minDay || k > maxDay;
+      html += `<button type="button" class="cal-day${k === pk.day ? ' sel' : ''}${k === today ? ' today' : ''}" data-day="${d}" ${off ? 'disabled aria-disabled="true"' : ''} aria-pressed="${k === pk.day}" aria-label="${new Date(Date.UTC(pk.y, pk.m, d)).toLocaleDateString('en-PH', { timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric' })}${off ? ' (unavailable)' : ''}">${d}</button>`;
+    }
+    $('#calGrid').innerHTML = html;
+    // Time slots for the selected day.
+    const y = Math.floor(pk.day / 10000), m = Math.floor(pk.day / 100) % 100, d = pk.day % 100;
+    $('#slotDay').textContent = new Date(Date.UTC(y, m, d)).toLocaleDateString('en-PH', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' });
+    const step = schedCfg().slotMinutes;
+    let slots = '', avail = 0;
+    for (let mins = 0; mins < 1440; mins += step) {
+      const ms = phMs(y, m, d, Math.floor(mins / 60), mins % 60);
+      const off = ms < min || ms > max;
+      if (!off) avail += 1;
+      slots += `<button type="button" class="slot${ms === pk.sel ? ' sel' : ''}" data-ms="${ms}" role="option" aria-selected="${ms === pk.sel}" ${off ? 'disabled aria-disabled="true"' : ''}>${fmtTime(ms)}</button>`;
+    }
+    $('#slotGrid').innerHTML = slots;
+    $('#slotHint').textContent = dayKey(ph(min)) === pk.day ? 'Earliest ' + fmtTime(min) + (leadHoursFor(state.vehicleId) > 1 ? ' (trucks need 4 hours)' : '') : '';
+    if (!avail) $('#slotHint').textContent = 'No times left on this day.';
+    const fd = fullDayCfg();
+    $('#timePreview').innerHTML = pk.sel
+      ? (pk.kind === 'fullday' ? `<b>${fmtWhen(pk.sel)}</b> to about ${fmtWhen(pk.sel + fd.hours * 3600e3)} · up to ${fd.hours} hours` : `Pick-up <b>${fmtWhen(pk.sel)}</b>`)
+      : 'Choose a time.';
+    $('#timeConfirm').disabled = !pk.sel;
+    const sel = $('#slotGrid .slot.sel') || $('#slotGrid .slot:not(:disabled)');
+    if (sel) sel.scrollIntoView({ block: 'nearest' });
+  }
+  function wireTimeModes() {
+    $$('[data-tmode]').forEach((b) => b.addEventListener('click', () => {
+      const m = b.dataset.tmode;
+      if (m === 'quick') openQuick(); else openPicker(m);
+    }));
+    $('#timeSummary').addEventListener('click', () => (state.schedulingMode === 'quick' ? openQuick() : openPicker(state.schedulingMode)));
+    $('#quickList').addEventListener('change', async (e) => {
+      if (e.target.name !== 'quickOpt') return;
+      state.schedulingMode = 'quick'; state.quickOption = Number(e.target.value);
+      closeModal($('#quickSheet'));
+      await afterTimeChange();
+    });
+    $('#calPrev').addEventListener('click', () => { pk.m -= 1; if (pk.m < 0) { pk.m = 11; pk.y -= 1; } drawPicker(); });
+    $('#calNext').addEventListener('click', () => { pk.m += 1; if (pk.m > 11) { pk.m = 0; pk.y += 1; } drawPicker(); });
+    $('#calGrid').addEventListener('click', (e) => {
+      const b = e.target.closest('.cal-day'); if (!b || b.disabled) return;
+      const d = Number(b.dataset.day);
+      pk.day = pk.y * 10000 + pk.m * 100 + d;
+      // Keep the same clock time on the new day when it's available; otherwise the first free slot.
+      const min = earliestMs(), max = latestMs();
+      let next = null;
+      if (pk.sel) { const t = ph(pk.sel); const ms = phMs(pk.y, pk.m, d, t.h, t.mi); if (ms >= min && ms <= max) next = ms; }
+      if (next == null) {
+        for (let mins = 0; mins < 1440; mins += schedCfg().slotMinutes) { const ms = phMs(pk.y, pk.m, d, Math.floor(mins / 60), mins % 60); if (ms >= min && ms <= max) { next = ms; break; } }
+      }
+      pk.sel = next;
+      drawPicker();
+    });
+    $('#slotGrid').addEventListener('click', (e) => {
+      const b = e.target.closest('.slot'); if (!b || b.disabled) return;
+      pk.sel = Number(b.dataset.ms); drawPicker();
+    });
+    $('#timeCancel').addEventListener('click', () => closeModal($('#timeSheet')));   // previous selection untouched
+    $('#timeConfirm').addEventListener('click', async () => {
+      if (!pk.sel || pk.sel < earliestMs()) { drawPicker(); return toast('That time just became unavailable. Please choose another.', true); }
+      if (pk.kind === 'fullday') state.fullDayAt = pk.sel; else state.schedAt = pk.sel;
+      state.schedulingMode = pk.kind;
+      closeModal($('#timeSheet'));
+      await afterTimeChange();
+    });
+    // Keep "Today, 11:30 AM" style labels current.
+    setInterval(() => { if (state.schedulingMode === 'quick') renderTimeMode(); }, 60000);
+    renderTimeMode();
+  }
+  async function afterTimeChange() {
+    state.pickupProblem = null;
+    renderTimeMode();
+    renderVehicles();
+    await Promise.all([refreshRates(), refreshQuote()]);
+    if (state.step > 1) renderSummary();
+  }
+
   // ------------------------------------------------------------- steps --
   function validateStep1() {
     if (!state.pickup) return 'Please set a pick-up location.';
@@ -792,9 +995,9 @@
     if (state.destinations.some((d) => !d)) return 'Fill in or remove the empty stop.';
     if (!state.distanceKm) return 'Still calculating the route. Try again in a moment.';
     if (!state.vehicleId) return 'Please choose a vehicle.';
-    if (state.schedulingMode === 'schedule' && (!state.pickupAt || new Date(state.pickupAt) < new Date())) {
-      return 'Choose a pick-up date and time in the future.';
-    }
+    if (state.schedulingMode === 'schedule' && !state.schedAt) return 'Choose a pick-up date and time.';
+    if (state.schedulingMode === 'fullday' && !state.fullDayAt) return 'Choose the Full Day pick-up date and start time.';
+    if (state.pickupProblem) return state.pickupProblem;
     return null;
   }
 
@@ -905,6 +1108,7 @@
       $('#quoteBody').innerHTML = `
         <div class="kv"><span>Pick-up</span><span>${esc(qt.pickup.label)}</span></div>
         ${dests.map((d, i) => `<div class="kv"><span>${dests.length > 1 ? 'Stop ' + (i + 1) : 'Drop-off'}</span><span>${esc(d.label)}</span></div>`).join('')}
+        <div class="kv"><span>Pick-up time</span><span>${esc(pickupText())}${q.fullDay ? `<small>Full Day · up to ${q.fullDay.hours} hours · ${q.fullDay.multiplier} × ${peso(q.fullDay.standardFare)} standard fare</small>` : ''}</span></div>
         <div class="kv"><span>Distance</span><span>${q.distanceKm.toFixed(1)} km</span></div>
         <div class="kv"><span>Est. duration</span><span>${q.durationMin} min</span></div>
         <div class="kv"><span>Price</span><span>${peso(q.total)}</span></div>
@@ -927,9 +1131,7 @@
   function renderSummary() {
     const v = vehicleById(state.vehicleId);
     const dests = state.destinations.filter(Boolean);
-    const when = state.schedulingMode === 'quick'
-      ? 'Now'
-      : new Date(state.pickupAt).toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' });
+    const when = pickupText();
 
     const html = `
       <div class="sum-stop"><span class="stop-dot pickup"></span><span>${esc(state.pickup.label)}</span></div>
@@ -1113,6 +1315,7 @@
         body: JSON.stringify({
           checkoutId: checkoutId(),          // same id on every retry → the server returns the same booking
           ...pricingBody(),
+          expectedTotal: state.ackTotal != null ? state.ackTotal : (state.quote ? couponTotal(state.quote.total) : undefined),
           vehicleId: state.vehicleId,
           quotationId: state.quotation ? state.quotation.id : null,
           pickup: withContact(state.pickup),
@@ -1142,6 +1345,17 @@
       booking._geometry = state.geometry;
       showConfirmation({ id: booking.checkoutId || (readCk() || {}).id, booking });
     } catch (err) {
+      if (err.data && err.data.quoteChanged) {
+        // Show the new total; the next Book now agrees to it.
+        const was = err.data.previousTotal;
+        await refreshQuote();
+        state.ackTotal = err.data.total;
+        renderBreakdown();
+        $('#priceAmount').textContent = peso(err.data.total);
+        showPriceChange(was, err.data.total);
+        return;
+      }
+      if (err.data && err.data.pickupError) { state.pickupProblem = err.message; renderTimeMode(); }
       if (!err.status) {
         // We can't tell whether it arrived — the same checkout id makes tapping again safe.
         toast('We couldn\'t confirm your booking — check your connection and tap Book now again. You won\'t be booked twice.', true);
@@ -1151,6 +1365,14 @@
       delete btn.dataset.busy;
       refreshSteps();
     }
+  }
+
+  /** "Price updated" banner above Book now. */
+  function showPriceChange(was, now) {
+    let el = $('#priceChange');
+    if (!el) { el = document.createElement('div'); el.id = 'priceChange'; el.className = 'price-change'; el.setAttribute('role', 'alert'); $('.panel-foot').before(el); }
+    el.innerHTML = `<b>Price updated</b> from ${peso(was)} to <b>${peso(now)}</b>. Check the total, then tap <b>Book now</b> to confirm.`;
+    el.hidden = false;
   }
 
   // ------------------------------------------------- checkout + confirm --
@@ -2573,31 +2795,7 @@
       await refreshQuote();
     });
 
-    $$('[data-mode]').forEach((btn) =>
-      btn.addEventListener('click', async () => {
-        $$('[data-mode]').forEach((b) => b.classList.toggle('active', b === btn));
-        state.schedulingMode = btn.dataset.mode;
-        const picker = $('#pickupAt');
-        if (state.schedulingMode === 'schedule') {
-          picker.hidden = false;
-          if (!picker.value) {
-            const d = new Date(Date.now() + 2 * 3600 * 1000);
-            d.setMinutes(0, 0, 0);
-            picker.value = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-          }
-          state.pickupAt = new Date(picker.value).toISOString();
-        } else {
-          picker.hidden = true;
-          state.pickupAt = new Date(Date.now() + 30 * 60000).toISOString();
-        }
-        await Promise.all([refreshRates(), refreshQuote()]);
-      }));
-
-    $('#pickupAt').addEventListener('change', async (e) => {
-      if (!e.target.value) return;
-      state.pickupAt = new Date(e.target.value).toISOString();
-      await Promise.all([refreshRates(), refreshQuote()]);
-    });
+    wireTimeModes();
 
     $$('[data-pay]').forEach((btn) =>
       btn.addEventListener('click', () => {

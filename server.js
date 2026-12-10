@@ -24,6 +24,7 @@ const transportify = require('./lib/transportify');
 const rateCard = require('./lib/rates');
 const auth = require('./lib/auth');
 const google = require('./lib/google');
+const schedule = require('./lib/schedule');
 
 /**
  * Build stamp appended to local asset URLs. Because it changes whenever a
@@ -145,6 +146,7 @@ function apiConfig(res) {
     driverPreferences: fleet.DRIVER_PREFERENCES,
     surcharges: fleet.SURCHARGES,
     kargadaServiceFee: fleet.KARGADA_SERVICE_FEE,
+    schedule: schedule.config(),
     rateSource: transportify.configured() ? 'transportify' : 'kargada'
   });
 }
@@ -360,7 +362,9 @@ function fleetRates(body) {
 }
 
 /** Server-side quote: the browser never decides a price. */
+/** Server-side price for a request. The pick-up time and mode are checked here (throws 400 if unavailable). */
 async function quoteFor(body) {
+  const pick = schedule.resolvePickup(body, body.vehicleId);
   const rates = await fleetRates(body);
   const points = routePoints(body);
   return pricing.buildQuote({
@@ -369,7 +373,11 @@ async function quoteFor(body) {
     stops: body.stops || Math.max(1, points.length - 1),
     services: body.services,
     driverPreference: body.driverPreference,
-    pickupAt: body.pickupAt,
+    pickupAt: pick.pickupAt,
+    schedulingMode: pick.mode,
+    quickOption: pick.quickOption,
+    fullDay: pick.fullDay,
+    availableText: schedule.availableText(pick),
     providerFare: rates && rates[body.vehicleId]
   });
 }
@@ -419,8 +427,9 @@ async function apiCreateQuotation(res, body, user) {
     userId: user.id,
     pickup: points[0],
     destinations: points.slice(1),
-    schedulingMode: body.schedulingMode === 'schedule' ? 'schedule' : 'quick',
-    pickupAt: body.pickupAt || new Date().toISOString(),
+    schedulingMode: fullQuote.schedulingMode,
+    quickOption: fullQuote.quickOption,
+    pickupAt: fullQuote.pickupAt,
     quote
   });
   sendJson(res, 201, { ...quotation, quote: hideCost(quotation.quote), fullQuote: hideCost(fullQuote), coupon: picked ? picked.coupon : null, couponError });
@@ -1139,18 +1148,33 @@ async function apiCreateBooking(req, res, body, user) {
   if (distanceKm > 3000) return sendJson(res, 400, { error: 'That route is too long for land delivery — try Interisland.' });
   const pickupAt = body.pickupAt && !Number.isNaN(new Date(body.pickupAt).getTime()) ? new Date(body.pickupAt).toISOString() : new Date().toISOString();
 
-  let quote = await quoteFor({ ...body, pickup, destinations, points: [pickup, ...destinations], distanceKm, pickupAt, stops: destinations.length });
+  let quote;
+  try {
+    quote = await quoteFor({ ...body, pickup, destinations, points: [pickup, ...destinations], distanceKm, pickupAt, stops: destinations.length });
+  } catch (err) {
+    if (err.pickupError) return sendJson(res, 400, { error: err.message, pickupError: true });
+    throw err;
+  }
   const coupon = await couponFromBody(body, user, { kind: 'regular', total: quote && quote.total, max: quote && !quote.error ? voucherMaxFor('regular', quote) : undefined });
   if (coupon && coupon.error) return sendJson(res, 400, { error: coupon.error });
   if (coupon && quote && !quote.error) quote = promo.applyDiscount(quote, coupon.spec, 'vatable');
+  // The customer must see the exact total before booking: if it changed since their
+  // last quote (time passed, live rate moved, voucher ended), stop and show the new one.
+  const expected = Number(body.expectedTotal);
+  if (body.expectedTotal != null && Number.isFinite(expected) && quote && Math.abs(quote.total - expected) > 0.009) {
+    return sendJson(res, 409, { error: `The price changed to ₱${quote.total.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}. Review the new total, then tap Book now again.`,
+      quoteChanged: true, total: quote.total, previousTotal: expected, quote: hideCost(quote) });
+  }
   const quotationId = body.quotationId && store.getQuotation(body.quotationId) ? body.quotationId : null;
 
   const booking = store.createBooking({
     userId: user.id,
     pickup,
     destinations,
-    pickupAt,
-    schedulingMode: body.schedulingMode === 'schedule' ? 'schedule' : 'quick',
+    pickupAt: quote.pickupAt || pickupAt,
+    schedulingMode: quote.schedulingMode || 'quick',
+    quickOption: quote.quickOption,
+    fullDay: quote.fullDay || null,
     contact: {
       name: str(body.contact.name, 120),
       phone: str(body.contact.phone, 20),
@@ -2050,7 +2074,7 @@ const server = http.createServer(async (req, res) => {
   } catch (err) {
     const status = err.statusCode || 500;
     if (status >= 500) console.error('[kargada]', err);
-    sendJson(res, status, { error: err.message || 'Server error' });
+    sendJson(res, status, { error: err.message || 'Server error', ...(err.pickupError ? { pickupError: true } : {}) });
   }
 });
 
