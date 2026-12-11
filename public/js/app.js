@@ -60,8 +60,8 @@
   const VEH_BY_ICON = { sedan: 'sedan', suv: 'mpv_suv', van: 'light_van', pickup: 'small_pickup', l300: 'l300_van',
     closedvan: 'closed_van_4w', opentruck: 'open_truck_10', fwd: 'fwd_truck_6w', wingvan: 'wing_van_32' };
   const vehImg = (v) => {
-    // Interisland-only vehicles borrow a picture: the 21ft Wing Van uses the closed-van photo.
-    const VEH_ALIAS = { wing_van_21: 'closed_van_6w' };
+    // Interisland-only vehicles borrow a picture: the 21ft Wing Van uses the Isuzu Forward wing-van photo.
+    const VEH_ALIAS = { wing_van_21: 'fwd_truck_6w' };
     const id = VEH_IMG.includes(v.id) ? v.id : (VEH_ALIAS[v.id] || VEH_BY_ICON[v.icon]);
     if (!id) return null;
     const alt = v.name ? esc(v.name) : '';

@@ -108,8 +108,13 @@
   // Showcase panel: the KARGADA fleet driving through, with a live-tracking card.
   const FLEET = [
     ['sedan', 'Sedan', 'Documents & small parcels · up to 200 kg'],
+    ['mpv_suv', 'MPV / SUV', 'Bulkier parcels · up to 300 kg'],
+    ['light_van', 'Light Van', 'Boxes & online-shop orders · up to 600 kg'],
+    ['small_pickup', 'Small Pickup', 'Open-bed loads · up to 1 ton'],
     ['l300_van', 'L300 / Van', 'Boxes & appliances · up to 1 ton'],
     ['closed_van_4w', 'Closed Van 4W', 'Stocks & lipat-bahay · up to 2 tons'],
+    ['open_truck_10', 'Open Truck 10ft', 'Materials & equipment · up to 2 tons'],
+    ['closed_van_6w', 'Closed Van 6W', 'Bigger moves & deliveries · up to 5 tons'],
     ['open_truck_21', 'Open Truck 21ft', 'Construction materials · up to 7 tons'],
     ['fwd_truck_6w', '6W FWD Truck', 'Heavy cargo · up to 7 tons'],
     ['wing_van_32', 'Wing Van 32ft', 'Pallets & bulk loads · up to 12 tons'],
