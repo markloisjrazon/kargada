@@ -2459,3 +2459,8 @@ body.tab-dispatch .admin-head { display: none; }
 .ntf-test-row { display: flex; gap: 8px; flex-wrap: wrap; }
 .ntf-test-row .input { flex: 1 1 180px; min-width: 0; }
 .ntf-test-row .btn { flex: 0 0 auto; }
+
+/* Login / sign-up: centre the card when it fits, start at the top (fully scrollable) when it is taller than the window */
+.auth-body { height: auto; min-height: 100vh; min-height: 100dvh; justify-content: flex-start; overflow-x: clip; overflow-y: visible; }
+.auth-card { margin-top: auto; flex-shrink: 0; }
+.auth-foot { margin-bottom: auto; flex-shrink: 0; }
