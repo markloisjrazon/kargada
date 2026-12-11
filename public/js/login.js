@@ -105,9 +105,52 @@
     }, $('#signupError'), e.submitter || $('#signupForm button[type=submit]'));
   });
 
-  // Background: KARGADA's own 3D fleet, parked around the card.
-  $('#authArt').innerHTML = [
-    ['wing_van_32', 'a-wing'], ['fwd_truck_6w', 'a-truck'], ['small_pickup', 'a-pickup'],
-    ['mpv_suv', 'a-mpv'], ['sedan', 'a-sedan'], ['closed_van_4w', 'a-van']
-  ].map(([id, cls]) => `<span class="${cls}"><img class="v3 v3-img" src="/img/vehicles/${id}.webp" srcset="/img/vehicles/${id}.webp 480w, /img/vehicles/${id}@2x.webp 960w" sizes="240px" alt="" decoding="async" draggable="false"></span>`).join('');
+  // Showcase panel: the KARGADA fleet driving through, with a live-tracking card.
+  const FLEET = [
+    ['sedan', 'Sedan', 'Documents & small parcels · up to 200 kg'],
+    ['l300_van', 'L300 / Van', 'Boxes & appliances · up to 1 ton'],
+    ['closed_van_4w', 'Closed Van 4W', 'Stocks & lipat-bahay · up to 2 tons'],
+    ['open_truck_21', 'Open Truck 21ft', 'Construction materials · up to 7 tons'],
+    ['fwd_truck_6w', '6W FWD Truck', 'Heavy cargo · up to 7 tons'],
+    ['wing_van_32', 'Wing Van 32ft', 'Pallets & bulk loads · up to 12 tons'],
+    ['wing_van_40', 'Wing Van 40ft', 'Full truckloads · up to 28 tons']
+  ];
+  const img = (id) => `<img src="/img/vehicles/${id}.webp" srcset="/img/vehicles/${id}.webp 480w, /img/vehicles/${id}@2x.webp 960w" sizes="(max-width: 1200px) 420px, 560px" alt="" decoding="async" draggable="false">`;
+  const art = $('#authArt');
+  art.innerHTML = `
+    <div class="as-bg"><svg class="as-route" viewBox="0 0 600 800" preserveAspectRatio="none"><path d="M-20 690 C 140 640, 120 520, 260 470 S 470 380, 520 250 S 560 90, 640 40"/></svg></div>
+    <div class="as-in">
+      <a class="as-brand" href="/" tabindex="-1"><img src="/brand/kargada-icon.svg" alt="" width="36" height="36"><span>KARGADA</span></a>
+      <div class="as-copy">
+        <p class="as-kicker"><span class="as-live"></span>Trucking across the Philippines</p>
+        <h2>Move any cargo, <em>anywhere</em> — booked in minutes.</h2>
+        <p class="as-lead">Instant all-in prices, verified drivers and live tracking from pick-up to delivery.</p>
+      </div>
+      <div class="as-stage">
+        <div class="as-glow"></div><div class="as-road"><i></i></div>
+        ${FLEET.map(([id], i) => `<div class="as-veh${i === 0 ? ' on' : ''}" data-i="${i}">${img(id)}</div>`).join('')}
+        <div class="as-track">
+          <div class="as-track-top"><span class="as-pulse"></span><b>In transit</b><small id="asRef">KG-202612-00418</small></div>
+          <div class="as-bar"><i></i></div>
+          <div class="as-track-foot"><span>Bulacan → Quezon City</span><b id="asEta">ETA 18 min</b></div>
+        </div>
+      </div>
+      <div class="as-cap"><b id="asName">${FLEET[0][1]}</b><span id="asDesc">${FLEET[0][2]}</span>
+        <div class="as-dots">${FLEET.map((_, i) => `<i class="${i === 0 ? 'on' : ''}"></i>`).join('')}</div></div>
+      <ul class="as-trust"><li><b>Instant</b><span>all-in price</span></li><li><b>Live</b><span>GPS tracking</span></li><li><b>12</b><span>vehicle types</span></li><li><b>Luzon · Visayas · Mindanao</b><span>coverage</span></li></ul>
+    </div>`;
+  const reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let cur = 0;
+  const vehs = art.querySelectorAll('.as-veh'), dots = art.querySelectorAll('.as-dots i');
+  function go(n) {
+    const prev = vehs[cur]; prev.classList.remove('on'); prev.classList.add('out');
+    setTimeout(() => prev.classList.remove('out'), 900);
+    cur = n % vehs.length;
+    vehs[cur].classList.add('on');
+    dots.forEach((d, i) => d.classList.toggle('on', i === cur));
+    $('#asName').textContent = FLEET[cur][1]; $('#asDesc').textContent = FLEET[cur][2];
+    $('#asEta').textContent = 'ETA ' + (8 + ((cur * 7) % 23)) + ' min';
+    $('#asRef').textContent = 'KG-202612-00' + (418 + cur * 13);
+  }
+  if (!reduce && art.offsetParent !== null) setInterval(() => { if (!document.hidden) go(cur + 1); }, 3400);
 })();
