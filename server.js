@@ -798,8 +798,15 @@ function apiAdminSetVat(res, id, body, user) {
     return sendJson(res, 400, { error: 'Enter the basis for this treatment, e.g. the buyer\'s PEZA/BOI certificate number.' });
   }
   const from = booking.vatType || 'vatable';
-  const q = booking.quote;
-  // Prices are VAT-inclusive when VATable; zero-rated/exempt prices exclude the 12%.
+  const finalQuote = vatConvert(booking.quote, from, type);
+  store.updateBooking(id, { quote: finalQuote, vatType: type, vatReference: type === 'vatable' ? '' : reference,
+    vatSetBy: user.email, vatSetAt: new Date().toISOString() });
+  console.log('[vat]', id, from, '->', type, 'by', user.email);
+  sendJson(res, 200, withCustomer(store.getBooking(id)));
+}
+
+/** Convert a quote between VAT treatments (VAT-inclusive when VATable; zero-rated/exempt exclude the 12%). */
+function vatConvert(q, from, type) {
   const factor = from === type ? 1 : from === 'vatable' ? 1 / 1.12 : type === 'vatable' ? 1.12 : 1;
   const lines = q.lines.map((l) => ({ ...l, unit: r2(l.unit * factor), amount: r2(l.amount * factor) }));
   const total = r2(lines.reduce((t, l) => t + l.amount, 0));
@@ -809,10 +816,75 @@ function apiAdminSetVat(res, id, body, user) {
     breakdown: { ...q.breakdown, baseFare: r2(q.breakdown.baseFare * factor), distanceFare: r2(q.breakdown.distanceFare * factor),
       stopFee: r2(q.breakdown.stopFee * factor), servicesTotal: r2(q.breakdown.servicesTotal * factor),
       subtotal: total, total, vatableSales, vat: type === 'vatable' ? r2(total - vatableSales) : 0 } };
-  const finalQuote = promo.reapply(quote, type);
-  store.updateBooking(id, { quote: finalQuote, vatType: type, vatReference: type === 'vatable' ? '' : reference,
-    vatSetBy: user.email, vatSetAt: new Date().toISOString() });
-  console.log('[vat]', id, from, '->', type, 'by', user.email);
+  return promo.reapply(quote, type);
+}
+
+// ----------------------------------------------------------- change vehicle --
+/**
+ * The order's price with another vehicle: same route, stops, extras, driver
+ * preference, pick-up time and Full Day; VAT treatment and voucher re-applied.
+ */
+async function vehicleQuote(b, vehicleId) {
+  if (b.interisland) return { error: 'Interisland orders don\'t use a land vehicle.' };
+  if (!fleet.FLEET.some((v) => v.id === vehicleId)) return { error: 'Unknown vehicle type.' };
+  const oq = b.quote || {};
+  const rates = await fleetRates({ pickup: b.pickup, destinations: b.destinations, schedulingMode: b.schedulingMode, pickupAt: b.pickupAt }).catch(() => null);
+  let q = pricing.buildQuote({
+    vehicleId,
+    distanceKm: oq.distanceKm,
+    stops: oq.stops || (b.destinations || []).length || 1,
+    services: (oq.services || []).map((x) => x.id),
+    driverPreference: oq.driverPreference && oq.driverPreference.id,
+    pickupAt: b.pickupAt,
+    schedulingMode: b.schedulingMode,
+    quickOption: b.quickOption,
+    fullDay: b.fullDay ? { hours: b.fullDay.hours, multiplier: b.fullDay.multiplier, endsAt: b.fullDay.endsAt } : null,
+    availableText: oq.available,
+    providerFare: rates && rates[vehicleId]
+  });
+  if (!q || q.error) return { error: (q && q.error) || 'Could not price that vehicle.' };
+  if (b.vatType && b.vatType !== 'vatable') q = vatConvert(q, 'vatable', b.vatType);
+  if (oq.discount) q = promo.applyDiscount(q, { ...oq.discount, max: undefined }, b.vatType);
+  return { quote: q };
+}
+
+/** POST /api/admin/bookings/:id/vehicle  { vehicleId, total?, preview? } */
+async function apiAdminChangeVehicle(res, id, body, user) {
+  const b = store.getBooking(id);
+  if (!b) return sendJson(res, 404, { error: 'Order not found' });
+  const vehicleId = String(body.vehicleId || '');
+  const r = await vehicleQuote(b, vehicleId);
+  if (r.error) return sendJson(res, 400, { error: r.error });
+  if (body.preview) {
+    const v = r.quote.vehicle || {};
+    return sendJson(res, 200, { vehicle: { id: v.id, name: v.name }, total: r.quote.total, from: b.quote.total, lines: r.quote.lines });
+  }
+  if (b.status !== 'SEARCHING' && b.status !== 'PENDING') {
+    return sendJson(res, 409, { error: 'The vehicle can only be changed while the order is finding a driver.' });
+  }
+  if (b.carrier && b.carrier.id && carrier.ACTIVE.has(b.carrier.status)) {
+    return sendJson(res, 409, { error: 'This order was already sent to the trucking partner. Cancel it there first.' });
+  }
+  if (vehicleId === (b.quote.vehicle && b.quote.vehicle.id)) return sendJson(res, 400, { error: 'That is already the vehicle on this order.' });
+  let quote = r.quote;
+  const at = new Date().toISOString();
+  const fromName = b.quote.vehicle ? b.quote.vehicle.name : '';
+  const entry = { at, by: user.email, from: b.quote.total, to: quote.total, mode: 'vehicle', reason: `Vehicle changed: ${fromName} → ${quote.vehicle.name}` };
+  let pricing_ = { ...(b.pricing || {}), originalTotal: (b.pricing && b.pricing.originalTotal) || b.quote.total,
+    history: [...((b.pricing && b.pricing.history) || []), entry] };
+  // The admin may also set the amount for the new vehicle.
+  if (body.total != null && body.total !== '') {
+    const t = Math.round(Number(body.total) * 100) / 100;
+    if (!(t > 0)) return sendJson(res, 400, { error: 'Enter a valid amount.' });
+    if (Math.abs(t - quote.total) > 0.009) {
+      const pr = newPrice({ ...b, quote, pricing: pricing_ }, { mode: 'total', total: t, reason: 'Amount set with the vehicle change' }, user);
+      if (pr.error) return sendJson(res, 400, { error: pr.error });
+      quote = pr.quote; pricing_ = pr.pricing;
+    }
+  }
+  const vh = [...(b.vehicleHistory || []), { at, by: user.email, from: b.quote.vehicle && b.quote.vehicle.id, to: vehicleId }];
+  store.updateBooking(id, { quote, pricing: pricing_, priceUpdatedAt: at, vehicleHistory: vh });
+  console.log('[vehicle]', id, fromName, '->', quote.vehicle.name, b.quote.total, '->', quote.total, 'by', user.email);
   sendJson(res, 200, withCustomer(store.getBooking(id)));
 }
 
@@ -1072,7 +1144,7 @@ function apiAdminSetStatus(res, id, body, user) {
  * body.pickup: 'same' | 'asap' | ISO date-time.
  */
 function apiAdminRebook(res, id, body, user) {
-  return withLock('rebook:' + id, () => {
+  return withLock('rebook:' + id, async () => {
     const orig = store.getBooking(id);
     if (!orig) return sendJson(res, 404, { error: 'Order not found' });
     if (orig.status !== 'CANCELLED') return sendJson(res, 409, { error: 'Only a cancelled order can be rebooked.' });
@@ -1122,11 +1194,22 @@ function apiAdminRebook(res, id, body, user) {
       ...(orig.paidAt ? { paidAt: orig.paidAt, paidBy: orig.paidBy, paidRef: [orig.paidRef, 'carried from ' + orig.id].filter(Boolean).join(' · ') } : {})
     };
     Object.keys(record).forEach((k) => record[k] === undefined && delete record[k]);
-    // The admin may set a different amount for the new order.
+    // The admin may switch the vehicle (priced for the new size)…
+    if (body.vehicleId && body.vehicleId !== (quote.vehicle && quote.vehicle.id)) {
+      const vq = await vehicleQuote(record, String(body.vehicleId));
+      if (vq.error) return sendJson(res, 400, { error: vq.error });
+      const at2 = new Date().toISOString();
+      record.pricing = { ...(record.pricing || {}), originalTotal: (record.pricing && record.pricing.originalTotal) || quote.total,
+        history: [...((record.pricing && record.pricing.history) || []), { at: at2, by: user.email, from: quote.total, to: vq.quote.total, mode: 'vehicle',
+          reason: `Vehicle changed on rebooking: ${quote.vehicle ? quote.vehicle.name : ''} → ${vq.quote.vehicle.name}` }] };
+      record.vehicleHistory = [{ at: at2, by: user.email, from: quote.vehicle && quote.vehicle.id, to: body.vehicleId }];
+      record.quote = vq.quote;
+    }
+    // …and set a different amount for the new order.
     if (body.total != null && body.total !== '') {
       const t = Math.round(Number(body.total) * 100) / 100;
       if (!(t > 0)) return sendJson(res, 400, { error: 'Enter a valid amount.' });
-      if (Math.abs(t - quote.total) > 0.009) {
+      if (Math.abs(t - record.quote.total) > 0.009) {
         const r = newPrice(record, { mode: 'total', total: t, reason: 'Rebooking of ' + orig.id }, user);
         if (r.error) return sendJson(res, 400, { error: r.error });
         record.quote = r.quote; record.pricing = r.pricing; record.priceUpdatedAt = r.entry.at;
@@ -2013,6 +2096,11 @@ const server = http.createServer(async (req, res) => {
         if (statusMatch) {
           if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
           return apiAdminSetStatus(res, statusMatch[1], body, user);
+        }
+        const vehMatch = pathname.match(/^\/api\/admin\/bookings\/([A-Za-z0-9-]+)\/vehicle$/);
+        if (vehMatch) {
+          if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
+          return apiAdminChangeVehicle(res, vehMatch[1], body, user);
         }
         const rebookMatch = pathname.match(/^\/api\/admin\/bookings\/([A-Za-z0-9-]+)\/rebook$/);
         if (rebookMatch) {

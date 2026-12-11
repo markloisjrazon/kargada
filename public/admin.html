@@ -403,6 +403,31 @@
 </div>
 
 <!-- cancel prompt -->
+<div class="modal-backdrop" id="vehSheet">
+  <div class="modal small" role="dialog" aria-modal="true" aria-labelledby="vehTitle">
+    <div class="modal-head">
+      <h3 id="vehTitle">Change vehicle · <span id="vehRef"></span></h3>
+      <button class="close" data-close aria-label="Close">✕</button>
+    </div>
+    <div class="modal-body">
+      <p class="veh-now" id="vehNow"></p>
+      <label class="rebook-q" for="vehSelect">New vehicle</label>
+      <select class="input" id="vehSelect"></select>
+      <p class="vc-price" id="vehPrice"></p>
+      <p class="rebook-warn" id="vehDriverWarn" hidden>A driver is already on this order. Check that their truck fits the new vehicle.</p>
+      <label class="rebook-q" for="vehTotal">Amount</label>
+      <div class="rebook-amt"><span>₱</span><input type="text" inputmode="decimal" class="input" id="vehTotal" autocomplete="off" aria-describedby="vehTotalNote"></div>
+      <p class="rebook-note" id="vehTotalNote"></p>
+      <p class="muted small">Same route, stops, extras and pick-up time. The customer sees the new vehicle and price on their order.</p>
+      <p class="auth-error" id="vehError" role="alert"></p>
+    </div>
+    <div class="modal-foot">
+      <button class="btn secondary" data-close>Keep vehicle</button>
+      <button class="btn primary" id="vehGo" disabled>Change vehicle</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal-backdrop" id="rebookSheet">
   <div class="modal small" role="dialog" aria-modal="true" aria-labelledby="rebookTitle">
     <div class="modal-head">
@@ -412,6 +437,11 @@
     <div class="modal-body">
       <p class="muted">Creates a new order with a new reference, ready for a driver. The cancelled order stays in your records, linked to the new one.</p>
       <div class="rebook-info" id="rebookInfo"></div>
+      <div id="rebookVehRow">
+        <label class="rebook-q" for="rebookVeh">Vehicle</label>
+        <select class="input" id="rebookVeh"></select>
+        <p class="rebook-note">Switching the vehicle reprices the order for its size.</p>
+      </div>
       <label class="rebook-q" for="rebookTotal">Amount</label>
       <div class="rebook-amt"><span>₱</span><input type="text" inputmode="decimal" class="input" id="rebookTotal" autocomplete="off" aria-describedby="rebookTotalNote"></div>
       <p class="rebook-note" id="rebookTotalNote"></p>

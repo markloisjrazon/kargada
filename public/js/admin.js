@@ -111,6 +111,7 @@
     if (b.status === 'SEARCHING' || b.status === 'PENDING') out.push(`<button class="btn primary${sz}" data-act="DRIVER" data-id="${esc(b.id)}">${b.driver ? 'Review &amp; approve' : 'Assign driver'}</button>`);
     if (b.status === 'CONFIRMED') out.push(`<button class="btn primary${sz}" data-act="COMPLETED" data-id="${esc(b.id)}">Mark completed</button>`);
     if (b.status === 'CONFIRMED' || b.status === 'COMPLETED') out.push(`<button class="btn secondary${sz}" data-act="DRIVER" data-id="${esc(b.id)}">Edit driver</button>`);
+    if ((b.status === 'SEARCHING' || b.status === 'PENDING') && !b.interisland) out.push(`<button class="btn secondary${sz}" data-act="VEHICLE" data-id="${esc(b.id)}" title="Switch to another vehicle; the price follows the size">Change vehicle</button>`);
     if (b.status === 'SEARCHING' || b.status === 'PENDING' || b.status === 'CONFIRMED') out.push(`<button class="btn ghost-danger${sz}" data-act="CANCEL" data-id="${esc(b.id)}">Cancel</button>`);
     if (b.status === 'CANCELLED' && !b.rebookedAs) out.push(`<button class="btn primary${sz}" data-act="REBOOK" data-id="${esc(b.id)}" title="Create a new order with the same details">Rebooking</button>`);
     if (b.rebookedAs) out.push(`<button class="btn ghost${sz} rebook-link" data-act="GOTO" data-id="${esc(b.rebookedAs)}" title="Open the new order">Rebooked → ${esc(b.rebookedAs)}</button>`);
@@ -1407,6 +1408,71 @@
     openModal($('#cancelSheet'));
   }
 
+  // ------------------------------------------------------ change vehicle --
+  const fleetOptions = (current) => (state.fleet || []).map((v) =>
+    `<option value="${esc(v.id)}"${v.id === current ? ' selected' : ''}>${esc(v.name)}${v.capacityKg ? ' · up to ' + Number(v.capacityKg).toLocaleString('en-PH') + ' kg' : ''}${v.id === current ? ' (booked)' : ''}</option>`).join('');
+  /** Ask the server what the order costs with another vehicle. */
+  const previewVehicle = (id, vehicleId) => api('/api/admin/bookings/' + encodeURIComponent(id) + '/vehicle',
+    { method: 'POST', body: JSON.stringify({ vehicleId, preview: true }) });
+  const amountNote = (t, ref, label) => {
+    if (!(t > 0)) return ['Enter the amount the customer will pay.', 'bad'];
+    if (Math.abs(t - ref) < 0.005) return [label, ''];
+    return [`${label.replace(/\.$/, '')} — you changed it ${t > ref ? '+' : '−'}${peso(Math.abs(t - ref))}.`, 'changed'];
+  };
+  const numIn = (el) => Number(String(el.value).trim().replace(/,/g, ''));
+
+  function askVehicle(id) {
+    const b = state.bookings.find((x) => x.id === id); if (!b) return;
+    const cur = b.quote.vehicle ? b.quote.vehicle.id : '';
+    state.veh = { id, cur, from: b.quote.total, price: b.quote.total, seq: 0 };
+    $('#vehRef').textContent = b.id;
+    $('#vehNow').innerHTML = `Booked: <b>${esc(b.quote.vehicle ? b.quote.vehicle.name : '')}</b> · ${peso(b.quote.total)}${b.fullDay ? ' · Full Day' : ''}`;
+    $('#vehSelect').innerHTML = fleetOptions(cur);
+    $('#vehDriverWarn').hidden = !(b.driver && b.driver.name);
+    $('#vehTotal').value = b.quote.total.toFixed(2);
+    $('#vehPrice').textContent = 'Choose another vehicle to see its price.';
+    $('#vehError').textContent = '';
+    $('#vehGo').disabled = true;
+    syncVehTotal();
+    openModal($('#vehSheet'));
+  }
+  async function onVehChange() {
+    const v = state.veh; if (!v) return;
+    const vid = $('#vehSelect').value;
+    $('#vehError').textContent = '';
+    if (vid === v.cur) { v.price = v.from; $('#vehTotal').value = v.from.toFixed(2); $('#vehPrice').textContent = 'Choose another vehicle to see its price.'; $('#vehGo').disabled = true; return syncVehTotal(); }
+    const seq = ++v.seq;
+    $('#vehPrice').textContent = 'Working out the price…'; $('#vehGo').disabled = true;
+    try {
+      const p = await previewVehicle(v.id, vid);
+      if (seq !== v.seq) return;
+      v.price = p.total;
+      $('#vehTotal').value = p.total.toFixed(2);
+      $('#vehPrice').innerHTML = `New price for <b>${esc(p.vehicle.name)}</b>: <b>${peso(p.total)}</b> <span class="${p.total >= v.from ? 'up' : 'down'}">(${p.total >= v.from ? '+' : '−'}${peso(Math.abs(p.total - v.from))} vs booked)</span>`;
+      $('#vehGo').disabled = false;
+    } catch (e) { if (seq === v.seq) { $('#vehPrice').textContent = ''; $('#vehError').textContent = e.message; } }
+    syncVehTotal();
+  }
+  function syncVehTotal() {
+    const v = state.veh; if (!v) return;
+    const [text, cls] = amountNote(numIn($('#vehTotal')), v.price, $('#vehSelect').value === v.cur ? 'Current price.' : 'Price for this vehicle.');
+    $('#vehTotalNote').textContent = text; $('#vehTotalNote').className = 'rebook-note' + (cls ? ' ' + cls : '');
+  }
+  async function submitVehicle() {
+    const v = state.veh; if (!v) return;
+    const vehicleId = $('#vehSelect').value; const total = numIn($('#vehTotal'));
+    if (vehicleId === v.cur) { $('#vehError').textContent = 'Choose a different vehicle.'; return; }
+    if (!(total > 0)) { $('#vehError').textContent = 'Enter a valid amount.'; return; }
+    const btn = $('#vehGo'); btn.disabled = true;
+    try {
+      const u = await api('/api/admin/bookings/' + encodeURIComponent(v.id) + '/vehicle', { method: 'POST', body: JSON.stringify({ vehicleId, total }) });
+      const i = state.bookings.findIndex((x) => x.id === u.id); if (i >= 0) state.bookings[i] = u;
+      state.veh = null; closeModal($('#vehSheet')); render();
+      if ($('#detailSheet').classList.contains('open')) openDetail(u.id);
+      toast(`${u.id}: now ${u.quote.vehicle.name} at ${peso(u.quote.total)}.`);
+    } catch (e) { $('#vehError').textContent = e.message; btn.disabled = false; }
+  }
+
   // ---------------------------------------------------------- rebooking --
   /** Manila wall-clock "YYYY-MM-DDTHH:MM" for a time (for the datetime input). */
   const phLocal = (ms) => new Date(ms + 8 * 3600000).toISOString().slice(0, 16);
@@ -1431,6 +1497,11 @@
     dt.min = phLocal(Date.now()); dt.value = phLocal(Math.ceil(base / 1800000) * 1800000);
     syncRebookWhen();
     state.rebookTotal = b.quote.total;
+    state.rebookFrom = b.quote.total;
+    state.rebookVeh = b.quote.vehicle ? b.quote.vehicle.id : '';
+    state.rebookSeq = 0;
+    $('#rebookVehRow').hidden = Boolean(b.interisland);
+    $('#rebookVeh').innerHTML = fleetOptions(state.rebookVeh);
     $('#rebookTotal').value = b.quote.total.toFixed(2);
     syncRebookTotal();
     $('#rebookError').textContent = '';
@@ -1439,13 +1510,30 @@
   }
   function syncRebookTotal() {
     $('#rebookError').textContent = '';
-    const raw = $('#rebookTotal').value.trim();
-    const t = Number(raw.replace(/,/g, ''));
+    const t = numIn($('#rebookTotal'));
     const note = $('#rebookTotalNote');
-    if (!raw || !(t > 0)) { note.textContent = 'Enter the amount the customer will pay.'; note.className = 'rebook-note bad'; return; }
-    const same = Math.abs(t - state.rebookTotal) < 0.005;
-    note.textContent = same ? 'Same as the cancelled order.' : `Changed from ${peso(state.rebookTotal)} (${t > state.rebookTotal ? '+' : '−'}${peso(Math.abs(t - state.rebookTotal))}).`;
-    note.className = 'rebook-note' + (same ? '' : ' changed');
+    const vehChanged = $('#rebookVeh').value && $('#rebookVeh').value !== state.rebookVeh;
+    if (!(t > 0)) { note.textContent = 'Enter the amount the customer will pay.'; note.className = 'rebook-note bad'; return; }
+    if (!vehChanged) {
+      const same = Math.abs(t - state.rebookFrom) < 0.005;
+      note.textContent = same ? 'Same as the cancelled order.' : `Changed from ${peso(state.rebookFrom)} (${t > state.rebookFrom ? '+' : '−'}${peso(Math.abs(t - state.rebookFrom))}).`;
+      note.className = 'rebook-note' + (same ? '' : ' changed');
+      return;
+    }
+    const [text, cls] = amountNote(t, state.rebookTotal, `Price for this vehicle (cancelled order was ${peso(state.rebookFrom)}).`);
+    note.textContent = text; note.className = 'rebook-note' + (cls ? ' ' + cls : '');
+  }
+  async function onRebookVeh() {
+    const id = state.rebookId; const vid = $('#rebookVeh').value;
+    const seq = ++state.rebookSeq;
+    if (vid === state.rebookVeh) { state.rebookTotal = state.rebookFrom; $('#rebookTotal').value = state.rebookFrom.toFixed(2); $('#rebookGo').disabled = false; return syncRebookTotal(); }
+    $('#rebookTotalNote').textContent = 'Working out the price…'; $('#rebookGo').disabled = true;
+    try {
+      const p = await previewVehicle(id, vid);
+      if (seq !== state.rebookSeq) return;
+      state.rebookTotal = p.total; $('#rebookTotal').value = p.total.toFixed(2);
+      $('#rebookGo').disabled = false; syncRebookTotal();
+    } catch (e) { if (seq === state.rebookSeq) { $('#rebookError').textContent = e.message; } }
   }
   function syncRebookWhen() {
     const v = ($('input[name=rebookWhen]:checked') || {}).value;
@@ -1464,7 +1552,7 @@
     if (!(total > 0)) { $('#rebookError').textContent = 'Enter a valid amount.'; $('#rebookTotal').focus(); return; }
     const btn = $('#rebookGo'); btn.disabled = true;
     try {
-      const r = await api('/api/admin/bookings/' + encodeURIComponent(id) + '/rebook', { method: 'POST', body: JSON.stringify({ pickup, total }) });
+      const r = await api('/api/admin/bookings/' + encodeURIComponent(id) + '/rebook', { method: 'POST', body: JSON.stringify({ pickup, total, vehicleId: $('#rebookVeh').value || undefined }) });
       const i = state.bookings.findIndex((b) => b.id === id);
       if (i >= 0) state.bookings[i] = r.original;
       state.bookings.unshift(r.booking);
@@ -1499,6 +1587,7 @@
       else if (btn.dataset.act === 'DRIVER') openDriver(btn.dataset.id);
       else if (btn.dataset.act === 'DELETE') askDelete(btn.dataset.id);
       else if (btn.dataset.act === 'REBOOK') askRebook(btn.dataset.id);
+      else if (btn.dataset.act === 'VEHICLE') askVehicle(btn.dataset.id);
       else if (btn.dataset.act === 'GOTO') goToOrder(btn.dataset.id);
       else setStatus(btn.dataset.id, btn.dataset.act);
       return true;
@@ -1603,6 +1692,10 @@
     $('#rebookGo').addEventListener('click', submitRebook);
     $$('input[name=rebookWhen]').forEach((r) => r.addEventListener('change', syncRebookWhen));
     $('#rebookTotal').addEventListener('input', syncRebookTotal);
+    $('#rebookVeh').addEventListener('change', onRebookVeh);
+    $('#vehSelect').addEventListener('change', onVehChange);
+    $('#vehTotal').addEventListener('input', () => { $('#vehError').textContent = ''; syncVehTotal(); });
+    $('#vehGo').addEventListener('click', submitVehicle);
 
     $$('.modal-backdrop').forEach((bd) => bd.addEventListener('click', (e) => {
       if (e.target === bd || e.target.closest('[data-close]')) closeModal(bd);
