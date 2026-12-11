@@ -22,6 +22,7 @@ const dispatch = require('./lib/dispatch');
 const dispatchProviders = require('./lib/dispatch-providers');
 const notifications = require('./lib/notifications');
 const demo = require('./lib/demo');
+const seo = require('./lib/seo');
 const store = require('./lib/store');
 const { renderInvoice, renderQuotation } = require('./lib/invoice');
 const transportify = require('./lib/transportify');
@@ -2829,6 +2830,19 @@ const server = http.createServer(async (req, res) => {
 
     // ------------------------------------------------------------- pages
     const nextParam = (p) => '/login?next=' + encodeURIComponent(p);
+
+    // ------------------------------------------- search engines + public pages
+    if (req.method === 'GET' || req.method === 'HEAD') {
+      if (pathname === '/robots.txt') { res.setHeader('Cache-Control', 'public, max-age=3600'); return sendText(res, 200, seo.robots(), 'text/plain; charset=utf-8'); }
+      if (pathname === '/sitemap.xml') { res.setHeader('Cache-Control', 'public, max-age=3600'); return sendText(res, 200, seo.sitemap(), 'application/xml; charset=utf-8'); }
+      if (pathname === '/favicon.ico') return serveStatic(req, res, '/brand/favicon.ico');
+      // Logged-out visitors (and Google) get the public homepage; logged-in customers get the app as before.
+      if (seo.PATHS.includes(pathname) && (pathname !== '/' || !user)) {
+        res.setHeader('Cache-Control', 'no-cache');
+        res.setHeader('Vary', 'Cookie');
+        return sendText(res, 200, seo.render(pathname), 'text/html; charset=utf-8');
+      }
+    }
 
     const LEGAL_PAGES = { '/privacy': legal.privacy, '/terms': legal.terms,
       '/terms-of-carriage': legal.carriage, '/bir-registration': legal.birRegistration };
