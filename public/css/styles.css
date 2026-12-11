@@ -2579,3 +2579,13 @@ body.tab-dispatch .admin-head { display: none; }
 @media (max-width: 960px) { .as-stage { height: 140px; min-height: 0; } .as-veh { width: min(62%, 300px); top: 50%; } }
 .auth-v2.auth-body { align-items: start; justify-content: stretch; }
 @media (min-width: 961px) and (max-height: 780px) { .as-lead { display: none; } .as-in { gap: 14px; } .as-copy h2 { font-size: clamp(28px, 3vw, 40px); } }
+/* Showcase vehicles: always fit inside the stage (sized by height), so they never cover the caption below */
+.as-stage { overflow: visible; }
+.as-veh { left: 0; right: 0; top: 0; bottom: 8px; width: auto; display: flex; align-items: center; justify-content: center;
+  transform: translateX(38%) scale(.92); }
+.as-veh.on { transform: translateX(0) scale(1); }
+.as-veh.out { transform: translateX(-42%) scale(.92); }
+.as-veh img { width: auto; height: auto; max-width: min(82%, 560px); max-height: 100%; object-fit: contain; }
+.as-glow { top: 55%; }
+.as-road { top: auto; bottom: 14%; }
+@media (max-width: 960px) { .as-veh { top: 0; bottom: 0; } .as-veh img { max-width: min(70%, 320px); } }
