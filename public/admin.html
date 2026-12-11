@@ -36,7 +36,7 @@
   </div>
 </header>
 
-<main class="admin-page">
+<main class="admin-page" id="adminPage">
   <div class="admin-head">
     <div>
       <h1 class="page-title" id="pageTitle">Orders</h1>
@@ -49,6 +49,7 @@
 
   <nav class="admin-tabs" aria-label="Admin sections">
     <button class="admin-tab active" data-tab="orders">Orders</button>
+    <button class="admin-tab" data-tab="dispatch" id="dspTab">Dispatch Center</button>
     <button class="admin-tab" data-tab="customers" id="custTab">Customers</button>
     <button class="admin-tab" data-tab="drivers" id="drvTab">Drivers</button>
     <button class="admin-tab" data-tab="partners" id="ptTab">Trucking partners</button>
@@ -76,6 +77,93 @@
       </div>
     </div>
     <div id="finBody"><p class="muted">Loading finance…</p></div>
+  </section>
+
+  <section id="dispatchSection" class="dsp" hidden>
+    <header class="dsp-hero">
+      <span class="dsp-hero-ic" aria-hidden="true" data-ic="truck"></span>
+      <div>
+        <h1>Dispatch Center</h1>
+        <p>Manage and coordinate deliveries, driver assignments and provider bookings</p>
+      </div>
+      <div class="dsp-hero-right">
+        <span class="dsp-mode" id="dspMode"></span>
+        <button class="btn ghost sm" id="dspSettingsBtn" type="button" hidden>Warning settings</button>
+      </div>
+    </header>
+
+    <div class="dsp-cards" id="dspCards" role="group" aria-label="Dispatch summary — click a card to filter the queue"></div>
+    <div class="dsp-error" id="dspError" role="alert" hidden></div>
+
+    <div class="dsp-layout" id="dspLayout">
+      <!-- Left: manage one order -->
+      <section class="dsp-panel dsp-manage" id="dspManage" aria-labelledby="dspManageTitle">
+        <div class="dsp-panel-head">
+          <h2 id="dspManageTitle">Dispatch Management</h2>
+          <span class="dsp-dirty" id="dspDirty" hidden>● Unsaved changes</span>
+        </div>
+        <label for="dspCombo" class="dsp-label">Order Reference</label>
+        <div class="combo" id="dspComboWrap">
+          <span class="combo-ic" aria-hidden="true" data-ic="search"></span>
+          <input id="dspCombo" class="input" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false"
+            aria-controls="dspList" autocomplete="off" placeholder="Search order reference, customer, company, phone or booking ref…">
+          <button class="combo-clear" id="dspComboClear" type="button" aria-label="Clear selected order" hidden>✕</button>
+          <span class="combo-caret" aria-hidden="true">⌄</span>
+          <ul class="combo-list" id="dspList" role="listbox" aria-label="Orders" hidden></ul>
+        </div>
+        <label class="dsp-check dsp-hist"><input type="checkbox" id="dspHist"> Include completed &amp; cancelled orders</label>
+        <div id="dspBody"><div class="dsp-empty-pick"><span data-ic="package" aria-hidden="true"></span><p>Choose an order above, or click one in the Dispatch Queue, to manage its dispatch.</p></div></div>
+        <div class="dsp-foot" id="dspFoot" hidden>
+          <button class="btn ghost sm" id="dspDiscard" type="button" hidden>Discard changes</button>
+          <span class="grow"></span>
+          <button class="btn ghost-danger" id="dspCancelOrderBtn" type="button">Cancel order</button>
+          <button class="btn primary" id="dspSave" type="button"><span data-ic="check" aria-hidden="true"></span> Update Dispatch</button>
+        </div>
+      </section>
+
+      <!-- Right: the queue -->
+      <section class="dsp-panel dsp-queue" aria-labelledby="dspQueueTitle">
+        <div class="dsp-panel-head">
+          <h2 id="dspQueueTitle">Dispatch Queue</h2>
+          <div class="dsp-view" role="group" aria-label="Queue view">
+            <button type="button" class="seg active" data-view="compact">Compact</button>
+            <button type="button" class="seg" data-view="detailed">Detailed</button>
+          </div>
+          <button class="btn secondary sm" id="dspRefresh" type="button"><span data-ic="refresh" aria-hidden="true"></span> Refresh</button>
+        </div>
+        <div class="dsp-tools">
+          <label class="dsp-search"><span data-ic="search" aria-hidden="true"></span><input type="search" id="dspQ" class="input" placeholder="Search orders…" aria-label="Search the dispatch queue"></label>
+          <select id="dspFStatus" class="input" aria-label="Dispatch status"><option value="">All Status</option></select>
+          <select id="dspFDate" class="input" aria-label="Pick-up date">
+            <option value="">Pickup Date</option><option value="today">Today</option><option value="tomorrow">Tomorrow</option>
+            <option value="week">Next 7 days</option><option value="custom">Custom range…</option>
+          </select>
+          <button class="btn ghost sm" id="dspMoreF" type="button" aria-expanded="false">More filters</button>
+        </div>
+        <div class="dsp-tools dsp-more-f" id="dspMoreFilters" hidden>
+          <span class="dsp-range" id="dspRange" hidden>
+            <label>From <input type="date" id="dspFFrom" class="input"></label>
+            <label>To <input type="date" id="dspFTo" class="input"></label>
+          </span>
+          <select id="dspFProvider" class="input" aria-label="Logistics provider"><option value="">All providers</option></select>
+          <select id="dspFVehicle" class="input" aria-label="Vehicle type"><option value="">All vehicles</option></select>
+          <select id="dspFPay" class="input" aria-label="Payment status"><option value="">All payments</option></select>
+          <label class="dsp-check"><input type="checkbox" id="dspFAll"> Show older finished orders</label>
+          <button class="btn ghost sm" id="dspClear" type="button">Clear filters</button>
+        </div>
+        <div class="dsp-table-wrap">
+          <table class="dsp-table" id="dspTable">
+            <thead id="dspHead"></thead>
+            <tbody id="dspRows"></tbody>
+          </table>
+          <div class="dsp-empty" id="dspEmpty" hidden></div>
+        </div>
+        <div class="dsp-pager">
+          <span id="dspShowing"></span>
+          <span class="dsp-pages" id="dspPages"></span>
+        </div>
+      </section>
+    </div>
   </section>
 
   <div id="ordersSection">
@@ -198,6 +286,31 @@
 </main>
 
 <!-- order details -->
+<div class="modal-backdrop dsp-ask no-auto-close" id="dspAsk">
+  <div class="modal small" role="alertdialog" aria-modal="true" aria-labelledby="dspAskTitle">
+    <div class="modal-head"><h3 id="dspAskTitle">Are you sure?</h3></div>
+    <div class="modal-body"><p id="dspAskText"></p><div id="dspAskExtra"></div></div>
+    <div class="modal-foot">
+      <button class="btn secondary" id="dspAskNo" type="button">Go back</button>
+      <button class="btn primary" id="dspAskYes" type="button">Continue</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="dspSettings">
+  <div class="modal small" role="dialog" aria-modal="true" aria-labelledby="dspSetTitle">
+    <div class="modal-head"><h3 id="dspSetTitle">Dispatch warning settings</h3><button class="close" data-close aria-label="Close">✕</button></div>
+    <div class="modal-body dsp-set">
+      <label>Warn about pick-ups without a driver within <input type="number" class="input" id="thUpcoming" min="1" max="168"> hours</label>
+      <label>Pick-up counts as overdue after <input type="number" class="input" id="thOverdue" min="5" max="1440"> minutes</label>
+      <label>A moving order is stale with no update for <input type="number" class="input" id="thStale" min="1" max="72"> hours</label>
+      <label>Warn about unpaid orders picking up within <input type="number" class="input" id="thUnpaid" min="1" max="168"> hours</label>
+      <p class="auth-error" id="thError" role="alert"></p>
+    </div>
+    <div class="modal-foot"><button class="btn secondary" data-close>Cancel</button><button class="btn primary" id="thSave">Save</button></div>
+  </div>
+</div>
+
 <div class="modal-backdrop" id="detailSheet">
   <div class="modal wide detail-modal" role="dialog" aria-modal="true" aria-labelledby="detailTitle">
     <div class="modal-head">
@@ -480,5 +593,6 @@
 
 <script src="/js/finance.js"></script>
 <script src="/js/admin.js"></script>
+<script src="/js/dispatch.js"></script>
 </body>
 </html>

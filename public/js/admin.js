@@ -67,6 +67,7 @@
       const i = state.bookings.findIndex((b) => b.id === id);
       if (i >= 0) state.bookings[i] = updated;
       render();
+      document.dispatchEvent(new CustomEvent('kargada:order-updated', { detail: { id } }));
       toast('Order ' + id + ' ' + LABEL[status].toLowerCase() + '.');
       if ($('#detailSheet').classList.contains('open')) openDetail(id);
     } catch (err) {
@@ -288,8 +289,11 @@
     $('#driversSection').hidden = tab !== 'drivers';
     $('#partnersSection').hidden = tab !== 'partners';
     $('#financeSection').hidden = tab !== 'finance';
-    $('#stats').hidden = tab === 'finance';
-    $('#pageTitle').textContent = { orders: 'Orders', customers: 'Customers', rates: 'Rates', drivers: 'Drivers', partners: 'Trucking partners', finance: 'Finance' }[tab];
+    $('#dispatchSection').hidden = tab !== 'dispatch';
+    document.body.classList.toggle('tab-dispatch', tab === 'dispatch');
+    $('#stats').hidden = tab === 'finance' || tab === 'dispatch';
+    $('#pageTitle').textContent = { orders: 'Orders', dispatch: 'Dispatch Center', customers: 'Customers', rates: 'Rates', drivers: 'Drivers', partners: 'Trucking partners', finance: 'Finance' }[tab];
+    if (tab === 'dispatch') window.KargadaDispatch.load();
     if (tab === 'drivers') loadDrivers();
     if (tab === 'partners') loadPartners();
     if (tab === 'customers') loadCustomers();
@@ -1470,6 +1474,7 @@
       const u = await api('/api/admin/bookings/' + encodeURIComponent(v.id) + '/vehicle', { method: 'POST', body: JSON.stringify({ vehicleId, total }) });
       const i = state.bookings.findIndex((x) => x.id === u.id); if (i >= 0) state.bookings[i] = u;
       state.veh = null; closeModal($('#vehSheet')); render();
+      document.dispatchEvent(new CustomEvent('kargada:order-updated', { detail: { id: u.id } }));
       if ($('#detailSheet').classList.contains('open')) openDetail(u.id);
       toast(`${u.id}: now ${u.quote.vehicle.name} at ${peso(u.quote.total)}.`);
     } catch (e) { $('#vehError').textContent = e.message; btn.disabled = false; }
@@ -1616,7 +1621,7 @@
       await fetch('/api/auth/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
       location.href = '/login';
     });
-    $('#refreshBtn').addEventListener('click', () => (state.tab === 'customers' ? loadCustomers() : state.tab === 'rates' ? loadRates()
+    $('#refreshBtn').addEventListener('click', () => (state.tab === 'dispatch' ? window.KargadaDispatch.load() : state.tab === 'customers' ? loadCustomers() : state.tab === 'rates' ? loadRates()
       : state.tab === 'finance' ? window.KargadaFinance.load() : load()));
     $$('.admin-tab').forEach((t) => t.addEventListener('click', () => showTab(t.dataset.tab)));
     wireUsers();
@@ -1699,11 +1704,14 @@
     $('#vehTotal').addEventListener('input', () => { $('#vehError').textContent = ''; syncVehTotal(); });
     $('#vehGo').addEventListener('click', submitVehicle);
 
-    $$('.modal-backdrop').forEach((bd) => bd.addEventListener('click', (e) => {
+    $$('.modal-backdrop:not(.no-auto-close)').forEach((bd) => bd.addEventListener('click', (e) => {
       if (e.target === bd || e.target.closest('[data-close]')) closeModal(bd);
     }));
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') $$('.modal-backdrop.open').forEach(closeModal);
+      if (e.key !== 'Escape') return;
+      // Close only the top-most dialog; the Dispatch Center guards its own unsaved changes.
+      const open = $$('.modal-backdrop.open'); const top = open[open.length - 1];
+      if (top && !top.classList.contains('no-auto-close')) closeModal(top);
     });
 
     await load();
@@ -1714,8 +1722,20 @@
       if (document.hidden) return;
       load(true);
       if (state.tab === 'customers') loadCustomers(true);
+      if (state.tab === 'dispatch') window.KargadaDispatch.load(true);
     }, 20000);
   }
+
+  // Shared with the Dispatch Center (dispatch.js): reuse these dialogs rather than copying them.
+  window.KargadaAdmin = {
+    askVehicle: (id) => askVehicle(id),
+    askCancel: (id) => askCancel(id),
+    view: (id) => openDetail(id),
+    toast: (m, e) => toast(m, e),
+    reload: () => load(true),
+    booking: (id) => state.bookings.find((b) => b.id === id) || null,
+    isOwner: () => !!state.isOwner
+  };
 
   document.addEventListener('DOMContentLoaded', boot);
 })();

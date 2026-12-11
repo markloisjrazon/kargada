@@ -18,6 +18,8 @@ const promo = require('./lib/promo');
 const news = require('./lib/news');
 const tracking = require('./lib/tracking');
 const carrier = require('./lib/carrier');
+const dispatch = require('./lib/dispatch');
+const dispatchProviders = require('./lib/dispatch-providers');
 const store = require('./lib/store');
 const { renderInvoice, renderQuotation } = require('./lib/invoice');
 const transportify = require('./lib/transportify');
@@ -487,6 +489,7 @@ function apiCancelBooking(res, id, body, user) {
     cancelReason: String((body && body.reason) || '').slice(0, 300)
   });
   notify.cancelled(updated);
+  dispatchOnCancel(updated, isTeam(user) ? user.email : 'customer', updated.cancelReason);
   if (updated.carrier && updated.carrier.id) carrier.cancel(id).catch(() => {});
   sendJson(res, 200, forCustomer(updated, user));
 }
@@ -1086,11 +1089,18 @@ function apiAdminSaveProfile(res, body, user) {
 }
 
 function apiAdminSetDriver(res, id, body, user) {
+  const r = setDriver(id, body, user);
+  if (r.error) return sendJson(res, r.status, { error: r.error });
+  sendJson(res, 200, withCustomer(r.booking));
+}
+
+/** Save (and optionally approve) an order's driver. Shared by Orders and the Dispatch Center. */
+function setDriver(id, body, user) {
   const booking = store.getBooking(id);
-  if (!booking) return sendJson(res, 404, { error: 'Order not found' });
-  if (booking.status === 'CANCELLED') return sendJson(res, 409, { error: 'This order is cancelled.' });
+  if (!booking) return { status: 404, error: 'Order not found' };
+  if (booking.status === 'CANCELLED') return { status: 409, error: 'This order is cancelled.' };
   const { d, errors } = cleanDriver(body, booking.quote && booking.quote.vehicle && booking.quote.vehicle.name);
-  if (errors.length) return sendJson(res, 400, { error: 'Please enter ' + errors.join(', ') + '.' });
+  if (errors.length) return { status: 400, error: 'Please enter ' + errors.join(', ') + '.' };
   const now = new Date().toISOString();
   const prev = booking.driver || {};
   const driver = { ...d, addedAt: prev.addedAt || now, addedBy: prev.addedBy || user.email,
@@ -1099,7 +1109,7 @@ function apiAdminSetDriver(res, id, body, user) {
   const approving = body.approve === true && (booking.status === 'SEARCHING' || booking.status === 'PENDING');
   const comp = compliance(d);
   if (approving && comp.blocking.length) {
-    return sendJson(res, 400, { error: 'Cannot approve: ' + comp.blocking.join('; ') + '. Update the documents or choose another driver.' });
+    return { status: 400, error: 'Cannot approve: ' + comp.blocking.join('; ') + '. Update the documents or choose another driver.' };
   }
   if (approving) Object.assign(patch, { status: 'CONFIRMED', confirmedAt: now, confirmedBy: user.email });
   const updated = store.updateBooking(id, patch);
@@ -1110,7 +1120,7 @@ function apiAdminSetDriver(res, id, body, user) {
     store.listDrivers().find((x) => x.name.toLowerCase() === d.name.toLowerCase() && x.plateNumber === d.plateNumber);
   const saved = store.saveDriver({ ...(match || {}), ...profile, id: match ? match.id : undefined, lastOrder: id, updatedBy: user.email });
   if (!match) store.updateBooking(id, { driver: { ...updated.driver, savedDriverId: saved.id } });
-  sendJson(res, 200, withCustomer(store.getBooking(id)));
+  return { booking: store.getBooking(id), approved: approving, prev };
 }
 
 function apiAdminSetStatus(res, id, body, user) {
@@ -1118,6 +1128,7 @@ function apiAdminSetStatus(res, id, body, user) {
   if (!booking) return sendJson(res, 404, { error: 'Order not found' });
   const status = String(body.status || '').toUpperCase();
   if (!ADMIN_STATUSES.has(status)) return sendJson(res, 400, { error: 'Unknown status.' });
+  const wasStatus = booking.status;
   const now = new Date().toISOString();
   const patch = { status };
   if (status === 'CONFIRMED') {
@@ -1132,6 +1143,7 @@ function apiAdminSetStatus(res, id, body, user) {
   if (status === 'CANCELLED') Object.assign(patch, { cancelledAt: now, cancelledBy: 'admin', cancelReason: String(body.reason || '').slice(0, 300) });
   const updated = store.updateBooking(id, patch);
   if (status === 'CONFIRMED') greet(updated, booking.driver);
+  if (status === 'CANCELLED' && wasStatus !== 'CANCELLED') dispatchOnCancel(updated, user.email, patch.cancelReason);
   if (status === 'CANCELLED' && updated.carrier && updated.carrier.id) carrier.cancel(id).catch(() => {});
   sendJson(res, 200, withCustomer(store.getBooking(id)));
 }
@@ -1219,6 +1231,368 @@ function apiAdminRebook(res, id, body, user) {
     store.updateBooking(orig.id, { rebookedAs: nb.id, rebookedAt: at, rebookedBy: user.email });
     sendJson(res, 201, { booking: withCustomer(nb), original: withCustomer(store.getBooking(orig.id)) });
   });
+}
+
+
+// ============================================================ Dispatch Center --
+/*
+ * Admin/staff only. Owners (role admin) also see provider costs and margins;
+ * staff never do, and customers never see any of it.
+ */
+const TRANSPORTIFY_WEB = () => process.env.TRANSPORTIFY_WEB_URL || 'https://webapp.transportify.com.ph/';
+const PAY_STATUS_LABEL = { paid: 'Paid', pay_after_trip: 'Pay after trip', checking: 'Payment to verify', awaiting_cash: 'Awaiting cash',
+  awaiting_transfer: 'Awaiting transfer', cancelled: 'Cancelled' };
+const dctx = (user) => ({ owner: user.role === 'admin', paymentStatus });
+
+function dispatchConfig(user) {
+  return {
+    statuses: dispatch.STATUS, flow: dispatch.FLOW, providerTypes: dispatch.PROVIDER_TYPES, providerStatuses: dispatch.PROVIDER_STATUS,
+    partners: store.listPartners().map((p) => ({ id: p.id, name: p.name })),
+    vehicles: fleet.FLEET.map((v) => ({ id: v.id, name: v.name })),
+    payStatuses: PAY_STATUS_LABEL, thresholds: dispatch.thresholds(), owner: user.role === 'admin',
+    transportifyUrl: TRANSPORTIFY_WEB(), modes: dispatchProviders.modes()
+  };
+}
+
+/** Everything the dispatcher needs about an order, read-only. */
+function dispatchOrder(b, owner) {
+  const c = b.contact || {};
+  const stop = (p, i) => ({ seq: i, label: p.label, details: p.details || '', contactName: p.contactName || '', contactPhone: p.contactPhone || '' });
+  const services = (b.quote.services || []).filter((x) => x.id !== 'std_service');
+  const first = (b.vehicleHistory && b.vehicleHistory[0] && b.vehicleHistory[0].from) || (b.quote.vehicle && b.quote.vehicle.id);
+  const o = {
+    id: b.id, invoiceNo: b.invoiceNo, status: b.status, createdAt: b.createdAt,
+    customer: { name: c.name || '', company: c.company || '', phone: c.phone || '', email: c.email || '', address: c.address || '' },
+    pickup: stop(b.pickup || {}, 0), destinations: (b.destinations || []).map((d, i) => stop(d, i + 1)), payer: b.payer || 0,
+    pickupAt: b.pickupAt, schedulingMode: b.schedulingMode, fullDay: b.fullDay || null,
+    requestedVehicle: dispatch.vehicleName(first), bookedVehicle: b.quote.vehicle ? b.quote.vehicle.name : '',
+    bookedVehicleId: b.quote.vehicle ? b.quote.vehicle.id : '',
+    vehicleHistory: (b.vehicleHistory || []).map((h) => ({ at: h.at, by: h.by, from: dispatch.vehicleName(h.from), to: dispatch.vehicleName(h.to) })),
+    services: services.map((x) => ({ name: x.name, price: x.price })),
+    helpers: services.filter((x) => /helper/i.test(x.id)).length,
+    notes: b.notes || '', cargo: { description: b.cargo || '', weight: b.cargoWeight || '', dimensions: b.cargoDimensions || '' },
+    distanceKm: b.quote.distanceKm, durationMin: b.quote.durationMin, interisland: Boolean(b.interisland),
+    total: b.quote.total, lines: b.quote.lines, paymentMethod: PAY_LABEL[b.paymentMethod] || b.paymentMethod,
+    paymentStatus: paymentStatus(b), paymentStatusLabel: PAY_STATUS_LABEL[paymentStatus(b)] || '', paidAt: b.paidAt || null,
+    paymentNotice: b.paymentNotice || null,
+    requireSignatures: b.requireSignatures !== false,
+    driver: b.driver || null, confirmedAt: b.confirmedAt || null,
+    rebookedFrom: b.rebookedFrom || null, rebookedAs: b.rebookedAs || null,
+    trackUrl: b.trackToken ? '/track/' + b.trackToken : null,
+    live: Boolean(b.position && Date.now() - Date.parse(b.position.at) < 10 * 60 * 1000)
+  };
+  if (!owner) { delete o.lines; }
+  return o;
+}
+
+function dispatchRecordView(rec, owner) {
+  const r = JSON.parse(JSON.stringify(rec));
+  if (!owner) {
+    delete r.expenses; if (r.external) delete r.external.cost; if (r.cancel) delete r.cancel.charge; delete r.providerPayment;
+  }
+  return r;
+}
+
+function dispatchDetail(b, user) {
+  const owner = user.role === 'admin';
+  const rec = dispatch.recordFor(b);
+  const st = dispatch.effectiveStatus(b, rec);
+  const out = {
+    order: dispatchOrder(b, owner), dispatch: dispatchRecordView(rec, owner), saved: Boolean(rec.id),
+    status: st, statusLabel: dispatch.STATUS[st], next: dispatch.nextStatuses(b, rec).map((s) => ({ id: s, label: dispatch.STATUS[s] })),
+    exceptions: dispatch.exceptions(b, rec, { refCounts: dispatch.refCounts() }),
+    dispatchable: dispatch.ACTIVE_ORDER(b)
+  };
+  if (owner) {
+    const cost = rec.external.cost == null ? null : Number(rec.external.cost);
+    const extra = (rec.expenses || []).reduce((t, e) => t + (Number(e.amount) || 0), 0) + (Number(rec.cancel.charge) || 0);
+    const price = b.status === 'CANCELLED' ? 0 : b.quote.total;
+    const profit = cost == null ? null : r2(price - cost - extra);
+    out.finance = { price, providerCost: cost, expenses: r2(extra), profit, margin: profit == null || !price ? null : r2(profit / price * 100),
+      paymentStatus: paymentStatus(b), providerPayment: rec.providerPayment || 'unpaid' };
+  }
+  // A rebooked order: the original's provider booking may be moved here (never automatically).
+  if (b.rebookedFrom) {
+    const ob = store.getBooking(b.rebookedFrom); const orec = ob && store.getDispatch(ob.id);
+    if (orec && orec.external && orec.external.ref) {
+      out.transferOffer = { from: ob.id, provider: dispatch.providerLabel(orec), ref: orec.external.ref, version: orec.version,
+        cancelStatus: orec.cancel.status };
+    }
+  }
+  return out;
+}
+
+const vconflict = (res, rec, b, user) => sendJson(res, 409, { error: 'Someone else updated this dispatch' + (rec.updatedBy ? ' (' + rec.updatedBy + ')' : '') + '. Reload to see their changes before saving yours.',
+  conflict: true, current: dispatchDetail(b, user) });
+
+const s_ = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
+function money(v) {
+  if (v === '' || v == null) return null;
+  const n = Number(String(v).replace(/[₱,\s]/g, ''));
+  return Number.isFinite(n) && n >= 0 && n < 10000000 ? r2(n) : NaN;
+}
+
+/** POST /api/admin/dispatch/:id — save provider, booking reference, costs and notes. */
+function dispatchSave(res, b, body, user) {
+  const owner = user.role === 'admin';
+  const existing = store.getDispatch(b.id);
+  const rec = existing ? JSON.parse(JSON.stringify(existing)) : dispatch.blank(b);
+  if (Number(body.version || 0) !== (rec.version || 0)) return vconflict(res, rec, b, user);
+  const active = dispatch.ACTIVE_ORDER(b);
+  if (!existing && !active) return sendJson(res, 409, { error: `${b.id} is ${b.status === 'CANCELLED' ? 'cancelled' : 'completed'} — it can't get a new dispatch.` });
+  const changes = [];
+  const set = (obj, key, val, label) => { if (val !== undefined && JSON.stringify(obj[key]) !== JSON.stringify(val)) { changes.push(`${label}: ${obj[key] == null || obj[key] === '' ? '—' : obj[key]} → ${val == null || val === '' ? '—' : val}`); obj[key] = val; } };
+
+  if (body.provider) {
+    const type = s_(body.provider.type, 20);
+    if (type && !dispatch.PROVIDER_TYPES[type]) return sendJson(res, 400, { error: 'Choose a logistics provider from the list.' });
+    let partnerId = '', name = '';
+    if (type === 'partner') {
+      const p = store.listPartners().find((x) => x.id === s_(body.provider.partnerId, 40));
+      if (!p) return sendJson(res, 400, { error: 'Choose one of your saved trucking partners.' });
+      partnerId = p.id; name = p.name;
+    } else if (type === 'other') {
+      name = s_(body.provider.name, 80);
+      if (!name) return sendJson(res, 400, { error: 'Enter the provider\'s name.' });
+    } else if (type) name = dispatch.PROVIDER_TYPES[type];
+    const np = { type, partnerId, name };
+    if (JSON.stringify(np) !== JSON.stringify(rec.provider)) {
+      if (!active && existing) return sendJson(res, 409, { error: 'This order is closed — the provider can\'t be changed.' });
+      changes.push(`Provider: ${dispatch.providerLabel(rec) || '—'} → ${dispatch.providerLabel({ provider: np }) || '—'}`);
+      rec.provider = np;
+    }
+  }
+  if (body.external) {
+    const e = body.external;
+    const ref = e.ref === undefined ? rec.external.ref : s_(e.ref, 60);
+    if (ref && !/^[A-Za-z0-9][A-Za-z0-9 #._\/-]*$/.test(ref)) return sendJson(res, 400, { error: 'The booking reference can only use letters, numbers, spaces and - _ . / #', field: 'ref' });
+    if (ref !== rec.external.ref && !active) return sendJson(res, 409, { error: 'This order is closed — the booking reference can\'t be changed.' });
+    if (ref && !rec.provider.type) return sendJson(res, 400, { error: 'Choose the logistics provider for this booking reference.', field: 'provider' });
+    const taken = dispatch.refTaken(rec.provider, ref, b.id);
+    if (taken) return sendJson(res, 409, { error: `Booking reference ${ref} is already used on ${taken} for this provider.`, field: 'ref', duplicateOf: taken });
+    set(rec.external, 'ref', ref, 'Booking reference');
+    if (e.url !== undefined) {
+      const url = s_(e.url, 500);
+      if (url && !/^https?:\/\/[^\s]+$/i.test(url)) return sendJson(res, 400, { error: 'The booking link must start with https://', field: 'url' });
+      set(rec.external, 'url', url, 'Booking link');
+    }
+    if (e.status !== undefined) set(rec.external, 'status', s_(e.status, 40), 'Provider status (entered by admin)');
+    if (e.confirmedAt !== undefined) {
+      const d = s_(e.confirmedAt, 40);
+      if (d && Number.isNaN(Date.parse(d))) return sendJson(res, 400, { error: 'Enter a valid confirmation date.', field: 'confirmedAt' });
+      set(rec.external, 'confirmedAt', d ? new Date(d).toISOString() : '', 'Confirmed on');
+    }
+    if (e.notes !== undefined) set(rec.external, 'notes', s_(e.notes, 1000), 'Provider notes');
+    if (owner && e.cost !== undefined) {
+      const m = money(e.cost); if (Number.isNaN(m)) return sendJson(res, 400, { error: 'Enter the provider cost as a number.', field: 'cost' });
+      set(rec.external, 'cost', m, 'Provider cost');
+    }
+  }
+  if (owner && Array.isArray(body.expenses)) {
+    const ex = [];
+    for (const x of body.expenses.slice(0, 20)) {
+      const label = s_(x.label, 80); const amount = money(x.amount);
+      if (!label && (amount == null)) continue;
+      if (!label || Number.isNaN(amount) || amount == null) return sendJson(res, 400, { error: 'Each expense needs a description and an amount.', field: 'expenses' });
+      ex.push({ label, amount });
+    }
+    set(rec, 'expenses', ex, 'Other expenses');
+  }
+  if (owner && body.providerPayment !== undefined) {
+    if (!['unpaid', 'paid'].includes(body.providerPayment)) return sendJson(res, 400, { error: 'Provider payment must be unpaid or paid.' });
+    set(rec, 'providerPayment', body.providerPayment, 'Provider payment');
+  }
+  if (body.pod) {
+    const rec_ = !!body.pod.received;
+    if (rec_ !== !!rec.pod.received) { changes.push(`Proof of delivery: ${rec_ ? 'received' : 'not received'}`); rec.pod = { ...rec.pod, received: rec_, at: rec_ ? new Date().toISOString() : '' }; }
+    if (body.pod.note !== undefined) set(rec.pod, 'note', s_(body.pod.note, 300), 'POD note');
+  }
+  if (body.notes !== undefined) set(rec, 'notes', s_(body.notes, 2000), 'Dispatch notes');
+  if (typeof body.driverPhoto === 'string') {
+    const ph = body.driverPhoto;
+    if (ph && !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(ph)) return sendJson(res, 400, { error: 'The driver photo must be a JPEG, PNG or WebP image.' });
+    if (ph.length > 200000) return sendJson(res, 400, { error: 'The driver photo is too large (max about 150 KB).' });
+    if (ph !== (rec.driverPhoto || '')) { changes.push(ph ? 'Driver photo added' : 'Driver photo removed'); rec.driverPhoto = ph; }
+  }
+  if (!changes.length) return sendJson(res, 200, { ...dispatchDetail(b, user), unchanged: true });
+  // A booking reference on a still-pending dispatch means the booking was submitted.
+  if (rec.external.ref && (!rec.status || rec.status === 'pending')) { rec.status = 'submitted'; changes.push('Status: Pending Dispatch → Booking Submitted'); }
+  dispatch.ensureId(rec);
+  dispatch.audit(rec, user.email, 'update', changes.join('; '));
+  store.saveDispatch(rec);
+  console.log('[dispatch]', b.id, 'saved by', user.email);
+  sendJson(res, 200, dispatchDetail(store.getBooking(b.id), user));
+}
+
+/** POST /api/admin/dispatch/:id/status — move the dispatch along; keeps the order and tracking in step. */
+function dispatchStatus(res, b, body, user) {
+  const existing = store.getDispatch(b.id);
+  const rec = existing ? JSON.parse(JSON.stringify(existing)) : dispatch.blank(b);
+  if (Number(body.version || 0) !== (rec.version || 0)) return vconflict(res, rec, b, user);
+  const to = String(body.status || '');
+  const from = dispatch.effectiveStatus(b, rec);
+  if (!dispatch.STATUS[to]) return sendJson(res, 400, { error: 'Unknown dispatch status.' });
+  if (!dispatch.nextStatuses(b, rec).includes(to)) {
+    return sendJson(res, 400, { error: `Can't move from ${dispatch.STATUS[from]} to ${dispatch.STATUS[to]}.` });
+  }
+  const needsDriver = ['driver_assigned', 'en_route', 'at_pickup', 'picked_up', 'in_transit', 'partially_delivered', 'delivered', 'completed'];
+  if (needsDriver.includes(to) && b.status !== 'CONFIRMED') {
+    return sendJson(res, 400, { error: 'Assign and approve the driver first (Driver & vehicle).' });
+  }
+  const note = s_(body.note, 300);
+  if (to === 'exception' && !note) return sendJson(res, 400, { error: 'Describe the problem for the exception.' });
+  const by = user.email;
+  // Customer-facing milestone (once each; partial deliveries name the drop-off).
+  const tt = dispatch.TRACK_FOR[to];
+  let tracked = false;
+  if (tt) {
+    let text = note;
+    if (to === 'partially_delivered') {
+      const done = (b.trackEvents || []).filter((e) => e.type === 'ARRIVED' && /^Drop-off \d+ of/.test(e.text || '')).length;
+      const k = Math.min(Number(body.dropIndex) || done + 1, b.destinations.length - 1);
+      text = `Drop-off ${k} of ${b.destinations.length} delivered`;
+    }
+    tracked = dispatch.trackOnce(b, tt, text, by);
+  }
+  if (to === 'completed') store.updateBooking(b.id, { status: 'COMPLETED', completedAt: new Date().toISOString() });
+  rec.status = to;
+  rec.statusNote = to === 'exception' ? note : '';
+  dispatch.ensureId(rec);
+  dispatch.audit(rec, by, 'status', `${dispatch.STATUS[from]} → ${dispatch.STATUS[to]}${note ? ' · ' + note : ''}${tracked ? ' · customer tracking updated' : ''}`);
+  store.saveDispatch(rec);
+  sendJson(res, 200, dispatchDetail(store.getBooking(b.id), user));
+}
+
+/** POST /api/admin/dispatch/:id/driver — save/approve the driver (same rules as Orders). */
+function dispatchDriver(res, b, body, user) {
+  const existing = store.getDispatch(b.id);
+  const rec = existing ? JSON.parse(JSON.stringify(existing)) : dispatch.blank(b);
+  if (Number(body.version || 0) !== (rec.version || 0)) return vconflict(res, rec, b, user);
+  if (!existing && !dispatch.ACTIVE_ORDER(b)) return sendJson(res, 409, { error: `${b.id} is closed — it can't get a new dispatch.` });
+  const before = b.driver ? { name: b.driver.name, plate: b.driver.plateNumber } : null;
+  const wasConfirmed = b.status === 'CONFIRMED';
+  const r = setDriver(b.id, body.driver || {}, user);
+  if (r.error) return sendJson(res, r.status, { error: r.error });
+  const d = r.booking.driver;
+  let detail = `${r.approved ? 'Driver assigned' : 'Driver details saved'}: ${d.name}${d.phone ? ' · +63 ' + d.phone : ''} · ${d.vehicleType}${d.plateNumber ? ' · ' + d.plateNumber : ''}`;
+  if (r.approved && (!rec.status || dispatch.FLOW.indexOf(rec.status) < dispatch.FLOW.indexOf('driver_assigned'))) rec.status = 'driver_assigned';
+  // Changing the driver after confirmation: tell the customer (once per change).
+  if (wasConfirmed && before && (before.name !== d.name || before.plate !== d.plateNumber)) {
+    if (dispatch.trackOnce(r.booking, 'NOTE', `Driver updated: ${d.name.split(' ')[0]}${d.plateNumber ? ' · ' + d.plateNumber : ''}`, user.email)) detail += ' · customer tracking updated';
+  }
+  dispatch.ensureId(rec);
+  dispatch.audit(rec, user.email, 'driver', detail);
+  store.saveDispatch(rec);
+  sendJson(res, 200, dispatchDetail(store.getBooking(b.id), user));
+}
+
+/** POST /api/admin/dispatch/:id/cancel-confirm — the provider booking is cancelled too. */
+function dispatchCancelConfirm(res, b, body, user) {
+  const existing = store.getDispatch(b.id);
+  if (!existing) return sendJson(res, 404, { error: 'No dispatch record for this order.' });
+  const rec = JSON.parse(JSON.stringify(existing));
+  if (Number(body.version || 0) !== (rec.version || 0)) return vconflict(res, rec, b, user);
+  if (b.status !== 'CANCELLED' || rec.cancel.status !== 'pending') return sendJson(res, 409, { error: 'There is no provider cancellation waiting to be confirmed.' });
+  const charge = user.role === 'admin' ? money(body.charge) : null;
+  if (Number.isNaN(charge)) return sendJson(res, 400, { error: 'Enter the cancellation charge as a number (0 if none).' });
+  rec.cancel = { ...rec.cancel, status: 'confirmed', ref: s_(body.ref, 60), charge: charge == null ? rec.cancel.charge : charge, confirmedAt: new Date().toISOString(), confirmedBy: user.email };
+  rec.external.status = 'Cancelled';
+  rec.status = 'cancelled';
+  dispatch.audit(rec, user.email, 'cancel', `Provider cancellation confirmed${rec.cancel.ref ? ' · ref ' + rec.cancel.ref : ''}${charge != null ? ' · charge ₱' + charge.toFixed(2) : ''}`);
+  store.saveDispatch(rec);
+  sendJson(res, 200, dispatchDetail(store.getBooking(b.id), user));
+}
+
+/**
+ * POST /api/admin/dispatch/:id/transfer — move this order's provider booking to another
+ * order (e.g. its rebooking). Needs confirm:true; never moves the driver.
+ */
+function dispatchTransfer(res, b, body, user) {
+  const src = store.getDispatch(b.id);
+  if (!src || !src.external.ref) return sendJson(res, 400, { error: 'This order has no provider booking to move.' });
+  if (Number(body.version || 0) !== (src.version || 0)) return vconflict(res, src, b, user);
+  const tb = store.getBooking(s_(body.toBookingId, 40));
+  if (!tb || tb.id === b.id) return sendJson(res, 404, { error: 'Choose the order to move it to.' });
+  if (!dispatch.ACTIVE_ORDER(tb)) return sendJson(res, 409, { error: `${tb.id} is ${tb.status.toLowerCase()} — it can't take a provider booking.` });
+  const tex = store.getDispatch(tb.id);
+  const trec = tex ? JSON.parse(JSON.stringify(tex)) : dispatch.blank(tb);
+  if (Number(body.targetVersion || 0) !== (trec.version || 0)) return vconflict(res, trec, tb, user);
+  if (trec.external.ref) return sendJson(res, 409, { error: `${tb.id} already has provider booking ${trec.external.ref}.` });
+  if (body.confirm !== true) return sendJson(res, 400, { error: 'Confirm moving the provider booking.', needsConfirm: true });
+  const s = JSON.parse(JSON.stringify(src));
+  trec.provider = { ...s.provider }; trec.external = { ...s.external };
+  if (!trec.status || trec.status === 'pending') trec.status = 'submitted';
+  trec.linkedFrom = b.id;
+  dispatch.ensureId(trec);
+  dispatch.audit(trec, user.email, 'link', `Provider booking ${s.external.ref} (${dispatch.providerLabel(s)}) moved here from ${b.id}. Driver not transferred.`);
+  s.external = { ...dispatch.blank(b).external, notes: s.external.notes };
+  s.cancel = { ...s.cancel, status: 'transferred' };
+  s.linkedTo = tb.id;
+  if (b.status === 'CANCELLED') s.status = 'cancelled';
+  dispatch.audit(s, user.email, 'link', `Provider booking ${src.external.ref} moved to ${tb.id}.`);
+  store.saveDispatch(trec); store.saveDispatch(s);
+  console.log('[dispatch] transfer', src.external.ref, b.id, '->', tb.id, 'by', user.email);
+  sendJson(res, 200, { from: dispatchDetail(store.getBooking(b.id), user), to: dispatchDetail(store.getBooking(tb.id), user) });
+}
+
+/** Cancelling an order keeps its dispatch history and flags an open provider booking. */
+function dispatchOnCancel(b, by, reason) {
+  const ex = store.getDispatch(b.id);
+  if (!ex) return;
+  const rec = JSON.parse(JSON.stringify(ex));
+  if (rec.external.ref && rec.cancel.status !== 'confirmed' && rec.cancel.status !== 'transferred') {
+    rec.cancel = { ...rec.cancel, status: 'pending', reason: String(reason || '').slice(0, 300), at: new Date().toISOString() };
+    dispatch.audit(rec, by, 'cancel', `Order cancelled${reason ? ' (' + reason + ')' : ''} — provider booking ${rec.external.ref} must be cancelled with ${dispatch.providerLabel(rec)}.`);
+  } else {
+    rec.status = 'cancelled';
+    dispatch.audit(rec, by, 'cancel', `Order cancelled${reason ? ' (' + reason + ')' : ''}.`);
+  }
+  store.saveDispatch(rec);
+}
+
+async function handleDispatch(req, res, url, pathname, user) {
+  const isOwner = user.role === 'admin';
+  if (req.method === 'GET') {
+    if (pathname === '/api/admin/dispatch/config') return sendJson(res, 200, dispatchConfig(user));
+    if (pathname === '/api/admin/dispatch/search') {
+      const q = url.searchParams;
+      return sendJson(res, 200, dispatch.search(q.get('q'), { history: q.get('history') === '1', offset: Math.max(0, Number(q.get('offset')) || 0), limit: Math.min(50, Number(q.get('limit')) || 20) }));
+    }
+    if (pathname === '/api/admin/dispatch') {
+      const p = Object.fromEntries(url.searchParams.entries());
+      return sendJson(res, 200, dispatch.queue(p, dctx(user)));
+    }
+    const m = pathname.match(/^\/api\/admin\/dispatch\/([A-Za-z0-9-]+)$/);
+    if (m) {
+      const b = store.getBooking(m[1]);
+      if (!b) return sendJson(res, 404, { error: 'Order not found' });
+      return sendJson(res, 200, dispatchDetail(b, user));
+    }
+    return sendJson(res, 404, { error: 'Not found' });
+  }
+  if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
+  if (!/application\/json/.test(String(req.headers['content-type'] || ''))) return sendJson(res, 415, { error: 'JSON required' });
+  const body = await readBody(req, 400 * 1024);
+  if (pathname === '/api/admin/dispatch/config') {
+    if (!isOwner) return sendJson(res, 403, { error: 'Only an Admin can change the warning thresholds.' });
+    try { return sendJson(res, 200, { thresholds: dispatch.setThresholds(body.thresholds || {}) }); }
+    catch (e) { return sendJson(res, e.status || 400, { error: e.message }); }
+  }
+  const m = pathname.match(/^\/api\/admin\/dispatch\/([A-Za-z0-9-]+)(?:\/(status|driver|cancel-confirm|transfer))?$/);
+  if (!m) return sendJson(res, 404, { error: 'Not found' });
+  const id = m[1], action = m[2] || 'save';
+  const keys = action === 'transfer' ? [id, s_(body.toBookingId, 40)].sort() : [id];
+  // One change at a time per order (and both orders for a transfer).
+  const run = () => {
+    const b = store.getBooking(id);
+    if (!b) return sendJson(res, 404, { error: 'Order not found' });
+    if (action === 'save') return dispatchSave(res, b, body, user);
+    if (action === 'status') return dispatchStatus(res, b, body, user);
+    if (action === 'driver') return dispatchDriver(res, b, body, user);
+    if (action === 'cancel-confirm') return dispatchCancelConfirm(res, b, body, user);
+    return dispatchTransfer(res, b, body, user);
+  };
+  return withLock('dispatch:' + keys[0], () => (keys[1] ? withLock('dispatch:' + keys[1], run) : run()));
 }
 
 // ---------------------------------------------------------- order messages --
@@ -1886,6 +2260,10 @@ const server = http.createServer(async (req, res) => {
       const isAdmin = isTeam(user);           // dashboard access (admin or staff)
       const isOwner = user.role === 'admin';  // full admin
 
+      if (pathname === '/api/admin/dispatch' || pathname.startsWith('/api/admin/dispatch/')) {
+        if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
+        return await handleDispatch(req, res, url, pathname, user);
+      }
       if (req.method === 'GET' && pathname === '/api/config') return apiConfig(res);
       if (req.method === 'GET' && pathname === '/api/promo') return sendJson(res, 200, promo.status(user));
       if (req.method === 'GET' && pathname === '/api/vouchers') return sendJson(res, 200, promo.vouchers(user));
