@@ -1684,9 +1684,11 @@ async function handleNotify(req, res, url, pathname, user) {
     if (r.error) return sendJson(res, r.status || 400, { error: r.error });
     testEmailLog.push(t);
     try {
-      const sent = await notifications.ADAPTERS.email.send({ id: 'test-' + crypto.randomBytes(8).toString('hex'), event: r.event, subject: '[Test] ' + r.subject, body: r.body,
-        recipient: { email: to }, bookingId: null, sampleBooking: r.booking, test: true });
-      notifications.audit(user.email, 'test email', `${r.event} → ${to}${r.sample ? ' (sample order)' : ' (' + r.booking.id + ')'}`);
+      // "Exact copy": a real order, sent to the admin exactly as the customer gets it (no test banner, no [Test] in the subject).
+      const exact = body.exact === true && !r.sample;
+      const sent = await notifications.ADAPTERS.email.send({ id: 'test-' + crypto.randomBytes(8).toString('hex'), event: r.event, subject: (exact ? '' : '[Test] ') + r.subject, body: r.body,
+        recipient: { email: to }, bookingId: null, sampleBooking: r.booking, test: !exact });
+      notifications.audit(user.email, exact ? 'customer-view copy' : 'test email', `${r.event} → ${to}${r.sample ? ' (sample order)' : ' (' + r.booking.id + ')'}`);
       return sendJson(res, 200, { ok: true, to, providerId: sent && sent.providerId });
     } catch (err) {
       return sendJson(res, 502, { error: 'Resend didn\'t accept it: ' + String(err.message || err).slice(0, 200) });
@@ -1749,7 +1751,7 @@ function customerEmail(body) {
   const v = notifications.varsFor(b, { previous_vehicle: 'L300 Van', drop_number: '1', new_order_ref: 'KG-DEMO-0002', cancel_reason: b.cancelReason || '' });
   const subject = notifications.render(body.subject != null ? String(body.subject).slice(0, 200) : tpl.subject, v);
   const text = notifications.render(body.body != null ? String(body.body).slice(0, 2000) : tpl.body, v);
-  const html = notifications.emailHtml({ event, subject, body: text }, b, true);
+  const html = notifications.emailHtml({ event, subject, body: text }, b, !(body.exact === true && !sample));
   return { event, subject, body: text, html, booking: b, sample };
 }
 /** A made-up order for template previews (never saved). */

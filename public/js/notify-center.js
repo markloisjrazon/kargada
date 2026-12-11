@@ -275,11 +275,12 @@
       ${k !== 'push' ? `<label class="dsp-check"><input type="checkbox" data-ch="${k}" ${x.enabled ? 'checked' : ''} ${owner && x.configured ? '' : 'disabled'}> Send customer ${k === 'email' ? 'emails' : 'text messages'}</label>` : ''}
       ${k === 'email' && owner ? `<div class="ntf-test">
         <b>Test email</b>
-        <p class="muted small">Sends one email to you only, using a demo order (or a real order number). No customer receives anything and no order changes.</p>
+        <p class="muted small">Sends one email to you only, using a demo order (or a real order number). The customer receives nothing and no order changes.</p>
         <div class="ntf-test-row">
           <select class="input" id="testEvent">${c.events.filter((e) => e.customer).map((e) => `<option value="${esc(e.id)}"${e.id === 'in_transit' ? ' selected' : ''}>${esc(e.label)}</option>`).join('')}</select>
           <input class="input" id="testOrder" placeholder="Order KG-… (optional)">
         </div>
+        <label class="dsp-check"><input type="checkbox" id="testExact"> Exactly as the customer sees it — no test banner (needs an order number)</label>
         <div class="ntf-test-row">
           <input class="input" id="testTo" type="email" placeholder="you@example.com" value="${esc(S.testTo || '')}">
           <button class="btn secondary" type="button" id="testPreview">Preview</button>
@@ -319,7 +320,7 @@
       </div>`;
     const tp = $('#testPreview');
     if (tp) {
-      const args = () => ({ event: $('#testEvent').value, bookingId: $('#testOrder').value.trim() || undefined });
+      const args = () => ({ event: $('#testEvent').value, bookingId: $('#testOrder').value.trim() || undefined, exact: $('#testExact').checked });
       tp.onclick = async () => {
         try {
           const h = await api('/api/admin/notify/email-preview', { method: 'POST', body: JSON.stringify(args()) });
