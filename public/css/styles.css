@@ -2026,3 +2026,17 @@ img.v3-img { display: block; width: 100%; height: 100%; object-fit: contain; use
 .pw-match.ok { color: #15803d; }
 .pw-match.bad { color: #dc2626; }
 #suPw2.invalid { border-color: #dc2626; }
+
+/* Admin: Rebooking */
+.rebook-info { display: grid; gap: 6px; background: var(--surface-2, #f5f7fb); border-radius: 12px; padding: 12px 14px; margin: 12px 0 14px; font-size: 13.5px; }
+.rebook-info span { display: inline-block; min-width: 64px; color: var(--muted); font-size: 12px; }
+.rebook-paid { color: #15803d; font-size: 12.5px; }
+.rebook-q { font-weight: 600; margin: 4px 0 6px; }
+.rebook-opt { display: flex; align-items: center; gap: 8px; padding: 6px 0; font-size: 14px; cursor: pointer; }
+.rebook-opt input:disabled + span { color: var(--muted); }
+#rebookAt { margin-top: 6px; }
+#rebookAt:disabled { opacity: .55; }
+.rebook-from { color: var(--brand, #2f5bea) !important; }
+.rebook-link { font-size: 12.5px; }
+tr.flash td { animation: rowflash 2.4s ease; }
+@keyframes rowflash { 0%, 40% { background: #e8efff; } 100% { background: transparent; } }

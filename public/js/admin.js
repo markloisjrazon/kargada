@@ -112,6 +112,8 @@
     if (b.status === 'CONFIRMED') out.push(`<button class="btn primary${sz}" data-act="COMPLETED" data-id="${esc(b.id)}">Mark completed</button>`);
     if (b.status === 'CONFIRMED' || b.status === 'COMPLETED') out.push(`<button class="btn secondary${sz}" data-act="DRIVER" data-id="${esc(b.id)}">Edit driver</button>`);
     if (b.status === 'SEARCHING' || b.status === 'PENDING' || b.status === 'CONFIRMED') out.push(`<button class="btn ghost-danger${sz}" data-act="CANCEL" data-id="${esc(b.id)}">Cancel</button>`);
+    if (b.status === 'CANCELLED' && !b.rebookedAs) out.push(`<button class="btn primary${sz}" data-act="REBOOK" data-id="${esc(b.id)}" title="Create a new order with the same details">Rebooking</button>`);
+    if (b.rebookedAs) out.push(`<button class="btn ghost${sz} rebook-link" data-act="GOTO" data-id="${esc(b.rebookedAs)}" title="Open the new order">Rebooked → ${esc(b.rebookedAs)}</button>`);
     out.push(`<a class="btn secondary${sz}" href="/invoice/${encodeURIComponent(b.id)}" target="_blank" rel="noopener">Invoice</a>`);
     out.push(`<button class="btn icon-danger${sz}" data-act="DELETE" data-id="${esc(b.id)}" title="Delete order" aria-label="Delete order ${esc(b.id)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg>${big ? ' Delete' : ''}</button>`);
     return out.join('');
@@ -126,7 +128,7 @@
       const last = b.destinations[b.destinations.length - 1];
       return `
       <tr data-row="${esc(b.id)}" class="${b.status === 'PENDING' ? 'is-pending' : ''}">
-        <td><b class="ref">${esc(b.id)}</b><small>${when(b.createdAt)}</small></td>
+        <td><b class="ref">${esc(b.id)}</b><small>${when(b.createdAt)}</small>${b.rebookedFrom ? `<small class="rebook-from">Rebooked from ${esc(b.rebookedFrom)}</small>` : ''}</td>
         <td><b>${esc(c.name)}</b><small>+63 ${esc(c.phone)}${c.company ? ' · ' + esc(c.company) : ''}</small></td>
         <td class="route-cell"><span>${esc(short(b.pickup.label))} → ${esc(short(last.label))}</span>
           <small>${b.destinations.length > 1 ? b.destinations.length + ' drop-offs · ' : ''}${b.quote.distanceKm.toFixed(1)} km</small></td>
@@ -378,6 +380,8 @@
       <h4 class="mini-title">History</h4>
       ${kv('Placed', when(b.createdAt))}${kv('Confirmed', b.confirmedAt && when(b.confirmedAt))}
       ${kv('Completed', b.completedAt && when(b.completedAt))}
+      ${kv('Rebooked from', b.rebookedFrom && esc(b.rebookedFrom) + ' · ' + when(b.rebookedAt) + ' by ' + esc(b.rebookedBy || '—'))}
+      ${kv('Rebooked as', b.rebookedAs && esc(b.rebookedAs) + ' · ' + when(b.rebookedAt) + ' by ' + esc(b.rebookedBy || '—'))}
       ${kv('Cancelled', b.cancelledAt && when(b.cancelledAt) + ' by ' + esc(b.cancelledBy || '—') + (b.cancelReason ? ' · ' + esc(b.cancelReason) : ''))}
       <div id="adminChat"></div>`;
     $('#detailFoot').innerHTML = actionButtons(b, true);
@@ -1403,6 +1407,76 @@
     openModal($('#cancelSheet'));
   }
 
+  // ---------------------------------------------------------- rebooking --
+  /** Manila wall-clock "YYYY-MM-DDTHH:MM" for a time (for the datetime input). */
+  const phLocal = (ms) => new Date(ms + 8 * 3600000).toISOString().slice(0, 16);
+  function askRebook(id) {
+    const b = state.bookings.find((x) => x.id === id); if (!b) return;
+    state.rebookId = id;
+    const c = b.contact || {};
+    const last = b.destinations[b.destinations.length - 1] || {};
+    const sameOk = b.pickupAt && new Date(b.pickupAt).getTime() > Date.now() + 60000;
+    $('#rebookRef').textContent = b.id;
+    $('#rebookInfo').innerHTML = `
+      <div><span>Customer</span><b>${esc(c.name)}</b> · +63 ${esc(c.phone)}${c.company ? ' · ' + esc(c.company) : ''}</div>
+      <div><span>Route</span>${esc(short(b.pickup.label))} → ${esc(short(last.label))}${b.destinations.length > 1 ? ` (${b.destinations.length} drop-offs)` : ''}</div>
+      <div><span>Vehicle</span>${esc(b.quote.vehicle ? b.quote.vehicle.name : '')}${b.fullDay ? ' · Full Day' : ''}</div>
+      <div><span>Price</span><b>${peso(b.quote.total)}</b> · same as the cancelled order</div>
+      ${b.paidAt ? '<div class="rebook-paid">Payment received for the cancelled order moves to the new order.</div>' : ''}`;
+    const same = $('#rebookSame');
+    same.disabled = !sameOk;
+    $('#rebookSameText').textContent = sameOk ? 'Same pick-up time — ' + when(b.pickupAt) : 'Same pick-up time (already passed)';
+    $$('input[name=rebookWhen]').forEach((r) => { r.checked = r.value === (sameOk ? 'same' : 'asap'); });
+    const dt = $('#rebookAt');
+    const base = sameOk ? new Date(b.pickupAt).getTime() : Date.now() + 2 * 3600000;
+    dt.min = phLocal(Date.now()); dt.value = phLocal(Math.ceil(base / 1800000) * 1800000);
+    syncRebookWhen();
+    $('#rebookError').textContent = '';
+    $('#rebookGo').disabled = false;
+    openModal($('#rebookSheet'));
+  }
+  function syncRebookWhen() {
+    const v = ($('input[name=rebookWhen]:checked') || {}).value;
+    $('#rebookAt').disabled = v !== 'time';
+  }
+  async function submitRebook() {
+    const id = state.rebookId; if (!id) return;
+    const v = ($('input[name=rebookWhen]:checked') || {}).value || 'asap';
+    let pickup = v;
+    if (v === 'time') {
+      const raw = $('#rebookAt').value;
+      if (!raw) { $('#rebookError').textContent = 'Choose the pick-up date and time.'; return; }
+      pickup = new Date(raw + ':00+08:00').toISOString();     // the input is Manila time
+    }
+    const btn = $('#rebookGo'); btn.disabled = true;
+    try {
+      const r = await api('/api/admin/bookings/' + encodeURIComponent(id) + '/rebook', { method: 'POST', body: JSON.stringify({ pickup }) });
+      const i = state.bookings.findIndex((b) => b.id === id);
+      if (i >= 0) state.bookings[i] = r.original;
+      state.bookings.unshift(r.booking);
+      if (state.seen) state.seen.add(r.booking.id);   // not a "new order" alert on the next refresh
+      state.rebookId = null;
+      closeModal($('#rebookSheet'));
+      if ($('#detailSheet').classList.contains('open')) closeModal($('#detailSheet'));
+      render();
+      toast(`Rebooked as ${r.booking.id} — now Finding driver.`);
+      goToOrder(r.booking.id);
+    } catch (err) {
+      $('#rebookError').textContent = err.message;
+      btn.disabled = false;
+      if (/Already rebooked/.test(err.message)) load();
+    }
+  }
+  /** Show one order: clear filters, search for it, highlight its row. */
+  function goToOrder(id) {
+    state.filter = 'ALL'; state.query = id.toLowerCase();
+    const q = $('#search') || $('input[type=search]'); if (q) q.value = id;
+    $$('[data-filter]').forEach((f) => f.classList.toggle('active', f.dataset.filter === 'ALL'));
+    render();
+    const row = $(`tr[data-row="${CSS.escape(id)}"]`);
+    if (row) { row.classList.add('flash'); row.scrollIntoView({ block: 'center', behavior: 'smooth' }); setTimeout(() => row.classList.remove('flash'), 2400); }
+  }
+
   function onAction(e) {
     const btn = e.target.closest('[data-act]');
     if (btn) {
@@ -1410,6 +1484,8 @@
       if (btn.dataset.act === 'CANCEL') askCancel(btn.dataset.id);
       else if (btn.dataset.act === 'DRIVER') openDriver(btn.dataset.id);
       else if (btn.dataset.act === 'DELETE') askDelete(btn.dataset.id);
+      else if (btn.dataset.act === 'REBOOK') askRebook(btn.dataset.id);
+      else if (btn.dataset.act === 'GOTO') goToOrder(btn.dataset.id);
       else setStatus(btn.dataset.id, btn.dataset.act);
       return true;
     }
@@ -1509,6 +1585,9 @@
       await setStatus(state.cancelId, 'CANCELLED', $('#cancelReason').value.trim());
       state.cancelId = null;
     });
+
+    $('#rebookGo').addEventListener('click', submitRebook);
+    $$('input[name=rebookWhen]').forEach((r) => r.addEventListener('change', syncRebookWhen));
 
     $$('.modal-backdrop').forEach((bd) => bd.addEventListener('click', (e) => {
       if (e.target === bd || e.target.closest('[data-close]')) closeModal(bd);

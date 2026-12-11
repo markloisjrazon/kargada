@@ -1054,6 +1054,68 @@ function apiAdminSetStatus(res, id, body, user) {
   sendJson(res, 200, withCustomer(store.getBooking(id)));
 }
 
+// ---------------------------------------------------------------- rebooking --
+/*
+ * Admin "Rebooking": the customer wants a cancelled order again. We create a NEW
+ * order (new reference and invoice number) with the same customer, route, vehicle,
+ * extras, contacts and price; the cancelled one stays cancelled, linked both ways.
+ * body.pickup: 'same' | 'asap' | ISO date-time.
+ */
+function apiAdminRebook(res, id, body, user) {
+  return withLock('rebook:' + id, () => {
+    const orig = store.getBooking(id);
+    if (!orig) return sendJson(res, 404, { error: 'Order not found' });
+    if (orig.status !== 'CANCELLED') return sendJson(res, 409, { error: 'Only a cancelled order can be rebooked.' });
+    if (orig.rebookedAs && store.getBooking(orig.rebookedAs)) {
+      return sendJson(res, 409, { error: `Already rebooked as ${orig.rebookedAs}.`, rebookedAs: orig.rebookedAs });
+    }
+    const now = Date.now();
+    const choice = String(body.pickup || 'same');
+    let pickupAt, mode;
+    if (choice === 'asap') { pickupAt = new Date(now).toISOString(); mode = 'quick'; }
+    else {
+      const t = choice === 'same' ? new Date(orig.pickupAt).getTime() : new Date(choice).getTime();
+      if (!Number.isFinite(t)) return sendJson(res, 400, { error: 'Choose a valid pick-up date and time.' });
+      if (t < now - 60 * 1000) return sendJson(res, 400, { error: choice === 'same' ? 'The original pick-up time has passed. Choose ASAP or a new time.' : 'That pick-up time has already passed.' });
+      if (t > now + 60 * 86400000) return sendJson(res, 400, { error: 'Choose a pick-up time within the next 60 days.' });
+      pickupAt = new Date(t).toISOString(); mode = 'schedule';
+    }
+    const copy = (x) => (x == null ? x : JSON.parse(JSON.stringify(x)));
+    const fullDay = orig.fullDay ? { ...copy(orig.fullDay), endsAt: new Date(new Date(pickupAt).getTime() + (Number(orig.fullDay.hours) || 10) * 3600000).toISOString() } : null;
+    const quote = copy(orig.quote) || {};
+    quote.pickupAt = pickupAt;
+    if (!orig.interisland) quote.schedulingMode = fullDay ? 'fullday' : mode;
+    if (fullDay && quote.fullDay) quote.fullDay = { ...quote.fullDay, endsAt: fullDay.endsAt };
+    const at = new Date().toISOString();
+    const record = {
+      userId: orig.userId,
+      pickup: copy(orig.pickup),
+      destinations: copy(orig.destinations),
+      pickupAt,
+      schedulingMode: orig.interisland ? 'schedule' : (fullDay ? 'fullday' : mode),
+      quickOption: mode === 'quick' && !fullDay ? 0 : undefined,
+      fullDay,
+      contact: copy(orig.contact),
+      quotationId: orig.quotationId || null,
+      recipient: copy(orig.recipient) || null,
+      assignedDriver: null,
+      paymentMethod: orig.paymentMethod,
+      payer: orig.payer,
+      requireSignatures: orig.requireSignatures,
+      notes: orig.notes || '',
+      quote,
+      ...(orig.interisland ? { interisland: copy(orig.interisland) } : {}),
+      rebookedFrom: orig.id, rebookedAt: at, rebookedBy: user.email,
+      // Money already received for the cancelled order moves with the customer.
+      ...(orig.paidAt ? { paidAt: orig.paidAt, paidBy: orig.paidBy, paidRef: [orig.paidRef, 'carried from ' + orig.id].filter(Boolean).join(' · ') } : {})
+    };
+    Object.keys(record).forEach((k) => record[k] === undefined && delete record[k]);
+    const nb = store.createBooking(record);
+    store.updateBooking(orig.id, { rebookedAs: nb.id, rebookedAt: at, rebookedBy: user.email });
+    sendJson(res, 201, { booking: withCustomer(nb), original: withCustomer(store.getBooking(orig.id)) });
+  });
+}
+
 // ---------------------------------------------------------- order messages --
 const chatEnabled = (b) => b && (b.status === 'CONFIRMED' || b.status === 'COMPLETED');
 
@@ -1929,6 +1991,11 @@ const server = http.createServer(async (req, res) => {
         if (statusMatch) {
           if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
           return apiAdminSetStatus(res, statusMatch[1], body, user);
+        }
+        const rebookMatch = pathname.match(/^\/api\/admin\/bookings\/([A-Za-z0-9-]+)\/rebook$/);
+        if (rebookMatch) {
+          if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
+          return apiAdminRebook(res, rebookMatch[1], body, user);
         }
         const paidMatch = pathname.match(/^\/api\/admin\/bookings\/([A-Za-z0-9-]+)\/paid$/);
         const expDel = pathname.match(/^\/api\/admin\/expenses\/([A-Za-z0-9]+)\/delete$/);
