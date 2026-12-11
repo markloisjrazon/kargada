@@ -257,8 +257,8 @@
   function renderSettings() {
     const c = S.cfg, owner = c.owner, r = c.reminders;
     const chCard = (k) => { const x = c.channels[k]; return `<div class="ntf-ch">
-      <div class="ntf-ch-head"><b>${esc(x.name)}</b><span class="dsp-mode ${x.on ? 'on' : ''}"><i></i>${x.on ? 'On' : x.configured ? 'Off' : 'Not set up'}</span></div>
-      <p class="muted small">${x.configured ? 'Credentials found in Railway.' : 'Add ' + esc(x.needs) + ' in Railway → Variables. Keys are never shown here.'}</p>
+      <div class="ntf-ch-head"><b>${esc(x.name)}</b><span class="dsp-mode ${x.on ? 'on' : ''}"><i></i>${x.on ? 'On' : k === 'push' ? 'Coming later' : x.configured ? 'Off' : 'Not set up'}</span></div>
+      <p class="muted small">${k === 'push' ? 'App push notifications will be added with the mobile app.' : x.configured ? 'Credentials found in Railway.' : 'Add ' + esc(x.needs) + ' in Railway → Variables. Keys are never shown here.'}</p>
       ${k !== 'push' ? `<label class="dsp-check"><input type="checkbox" data-ch="${k}" ${x.enabled ? 'checked' : ''} ${owner && x.configured ? '' : 'disabled'}> Send customer ${k === 'email' ? 'emails' : 'text messages'}</label>` : ''}
     </div>`; };
     const num = (k, label, unit, min, max) => `<label class="ntf-num">${label} <input type="number" class="input" data-rem="${k}" min="${min}" max="${max}" value="${r[k]}" ${owner ? '' : 'disabled'}> ${unit}</label>`;
