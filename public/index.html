@@ -5,12 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>KARGADA — Fast, simple deliveries</title>
 <meta name="description" content="Book a vehicle in seconds. Set your pickup and drop-off, choose a vehicle and get an instant, VAT-inclusive price.">
-<meta name="theme-color" content="#ffffff">
+<meta name="theme-color" content="#0b1435">
 <link rel="icon" href="/brand/kargada-icon.svg" type="image/svg+xml">
 <link rel="icon" href="/brand/favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="/brand/apple-touch-icon.png">
 <link rel="stylesheet" href="/vendor/maplibre/maplibre-gl.css">
 <link rel="stylesheet" href="/css/styles.css">
+<link rel="stylesheet" href="/css/premium.css">
 </head>
 <body>
 
@@ -90,6 +91,11 @@
       <button class="step" type="button" data-step="3"><span class="step-num">3</span><span class="step-label">Details &amp; payment</span></button>
     </nav>
     <div class="panel-scroll">
+      <div class="book-hello" aria-hidden="false">
+        <p class="bh-kicker"><span class="bh-live"></span>Book in under a minute</p>
+        <h1 class="bh-title" id="bookHello">Where are we moving today?</h1>
+        <p class="bh-sub">Instant all-in price · VAT included · live tracking</p>
+      </div>
       <div class="mode-wrap">
         <div class="mode-switch" role="tablist" aria-label="Service">
           <button class="mode active" type="button" role="tab" aria-selected="true" data-mode-svc="delivery">
@@ -262,6 +268,11 @@
   </section>
 
   <section class="map-wrap">
+    <div class="map-chips" aria-hidden="true">
+      <span class="mc"><i class="mc-dot ok"></i>Live pricing</span>
+      <span class="mc"><i class="mc-dot"></i>GPS-tracked trips</span>
+      <span class="mc">Luzon · Visayas · Mindanao</span>
+    </div>
     <div id="map"></div>
     <div class="map-chip" id="routeChip" hidden></div>
     <div class="live-order" id="liveOrder" hidden></div>

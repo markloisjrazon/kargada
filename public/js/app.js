@@ -3043,6 +3043,9 @@
       const me = await api('/api/auth/me');
       state.user = me.user;
       $('#whoAmI').textContent = me.user.name;
+      { const h = new Date().getHours(); const first = String(me.user.name || '').trim().split(/\s+/)[0]; const el = $('#bookHello');
+        if (el && first) el.textContent = (h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening') + ', ' + first + '. Where are we moving today?'; }
+      $('#whoAmI').dataset.initials = String(me.user.name || '').trim().split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
       $('#adminLink').hidden = me.user.role !== 'admin' && me.user.role !== 'staff';
       $('#ndAdmin').hidden = $('#adminLink').hidden;
       $('#ndName').textContent = me.user.name || 'KARGADA';
