@@ -2518,15 +2518,22 @@
   const bellSeen = () => { try { return localStorage.getItem(BELL_SEEN) || ''; } catch (e) { return ''; } };
   const relTime = (iso) => { const m = Math.round((Date.now() - Date.parse(iso)) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : new Date(iso).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' }); };
 
+  const SRV_ICON = { order_created: '📦', booking_confirmed: '✅', dispatch_submitted: '🚚', driver_assigned: '🚚', driver_changed: '🔁', vehicle_changed: '🔁',
+    pickup_reminder: '⏰', cargo_picked_up: '📦', in_transit: '🛣️', delivery_delayed: '⏳', partial_delivery: '📍', delivery_completed: '✅',
+    payment_verified: '₱', booking_cancelled: '✕', booking_rebooked: '🔁' };
   function bellItems() {
     const out = [];
+    const srv = bell.server || { notifications: [], since: null };
+    // Order updates since the Notification Center started come from the server (read state synced).
+    srv.notifications.forEach((n) => out.push({ at: n.at, icon: SRV_ICON[n.event] || '•', title: n.title + (n.bookingId ? ' — ' + n.bookingId : ''), text: n.text,
+      go: n.bookingId ? 'track:' + n.bookingId : 'orders', serverId: n.id, read: n.read }));
     for (const b of bell.orders) {
       const ev = [];
       if (b.confirmedAt) ev.push({ type: 'DRIVER_ASSIGNED', at: b.confirmedAt, text: b.driver ? b.driver.name + ' · ' + (b.driver.plateNumber || '') : '' });
       (b.trackEvents || []).forEach((e) => ev.push(e));
       if (b.completedAt) ev.push({ type: 'DELIVERED', at: b.completedAt, text: 'Thank you for booking with KARGADA!' });
       if (b.cancelledAt) ev.push({ type: 'CANCELLED', at: b.cancelledAt, text: b.cancelReason || '' });
-      ev.forEach((e) => { const [ic, label] = ORDER_EV[e.type] || ['•', 'Update'];
+      ev.forEach((e) => { if (srv.since && e.at >= srv.since) return; const [ic, label] = ORDER_EV[e.type] || ['•', 'Update'];
         out.push({ at: e.at, icon: ic, title: `${label} — ${b.id}`, text: [e.place, e.text].filter(Boolean).join(' · '), go: 'track:' + b.id }); });
     }
     (news.posts || []).forEach((p) => out.push({ at: p.date + 'T08:00:00+08:00', icon: '📰', title: p.title, text: p.tag, go: 'news' }));
@@ -2542,18 +2549,30 @@
   function renderBell() {
     bell.items = bellItems();
     const seen = bellSeen();
-    const unread = bell.items.filter((x) => new Date(x.at).toISOString() > seen).length;
+    const isUnread = (x) => (x.serverId ? !x.read : new Date(x.at).toISOString() > seen);
+    const unread = bell.items.filter(isUnread).length;
     const c = $('#bellCount'); c.hidden = !unread; c.textContent = unread > 9 ? '9+' : unread;
-    $('#bellList').innerHTML = bell.items.length ? bell.items.map((x, i) => `<li class="${new Date(x.at).toISOString() > seen ? 'unread' : ''}" data-bell="${i}">
+    $('#bellList').innerHTML = bell.items.length ? bell.items.map((x, i) => `<li class="${isUnread(x) ? 'unread' : ''}" data-bell="${i}">
         <span class="bell-ic">${x.icon}</span><div><b>${esc(x.title)}</b>${x.text ? `<p>${esc(x.text)}</p>` : ''}<small>${relTime(x.at)}</small></div></li>`).join('')
       : '<li class="bell-empty">No notifications yet.</li>';
   }
 
   async function refreshBell() {
     try { bell.orders = (await api('/api/bookings')).bookings || []; } catch (e) { /* offline */ }
+    try { bell.server = await api('/api/notifications'); } catch (e) { /* offline */ }
     if (!news.posts) await loadNews(true);
     if (!vch.list) { try { vch.list = (await api('/api/vouchers')).vouchers; } catch (e) { /* ignore */ } }
     renderBell();
+  }
+
+  /** Email / SMS order updates on or off (in-app updates always show here). */
+  function wireNotifPrefs() {
+    const box = $('#bellPrefs'); if (!box) return;
+    api('/api/me/notification-prefs').then((p) => { $('#prefEmail').checked = p.email; $('#prefSms').checked = p.sms; box.hidden = false; }).catch(() => {});
+    box.addEventListener('change', async () => {
+      try { await api('/api/me/notification-prefs', { method: 'POST', body: JSON.stringify({ email: $('#prefEmail').checked, sms: $('#prefSms').checked }) }); toast('Notification settings saved.'); }
+      catch (e) { toast(e.message, true); }
+    });
   }
 
   function wireBell() {
@@ -2565,16 +2584,23 @@
       panel.hidden = !open; btn.setAttribute('aria-expanded', String(open));
       if (open) refreshBell();
     });
-    $('#bellAll').addEventListener('click', () => { try { localStorage.setItem(BELL_SEEN, new Date().toISOString()); } catch (e) { /* ignore */ } renderBell(); });
+    const readAll = () => {
+      try { localStorage.setItem(BELL_SEEN, new Date().toISOString()); } catch (e) { /* ignore */ }
+      if (bell.server && bell.server.unread) api('/api/notifications/read', { method: 'POST', body: JSON.stringify({ all: true }) }).then((r) => { bell.server = r; renderBell(); }).catch(() => {});
+      renderBell();
+    };
+    $('#bellAll').addEventListener('click', readAll);
+    wireNotifPrefs();
     $('#bellList').addEventListener('click', (e) => {
       const li = e.target.closest('[data-bell]'); if (!li) return;
       const it = bell.items[Number(li.dataset.bell)]; if (!it) return;
       close();
+      if (it.serverId && !it.read) api('/api/notifications/read', { method: 'POST', body: JSON.stringify({ ids: [it.serverId] }) }).then((r) => { bell.server = r; renderBell(); }).catch(() => {});
       if (it.go.startsWith('track:')) openRealTracking(it.go.slice(6)); else showView(it.go);
     });
     document.addEventListener('click', (e) => { if (!panel.hidden && !e.target.closest('.bell-wrap')) close(); });
     // Opening the panel marks everything read after a moment.
-    btn.addEventListener('click', () => setTimeout(() => { if (!panel.hidden) { try { localStorage.setItem(BELL_SEEN, new Date().toISOString()); } catch (e) { /* ignore */ } $('#bellCount').hidden = true; } }, 2500));
+    btn.addEventListener('click', () => setTimeout(() => { if (!panel.hidden) readAll(); }, 2500));
     refreshBell();
     bell.timer = setInterval(() => { if (!document.hidden) refreshBell(); }, 60000);
   }

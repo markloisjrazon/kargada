@@ -290,9 +290,11 @@
     $('#partnersSection').hidden = tab !== 'partners';
     $('#financeSection').hidden = tab !== 'finance';
     $('#dispatchSection').hidden = tab !== 'dispatch';
-    document.body.classList.toggle('tab-dispatch', tab === 'dispatch');
-    $('#stats').hidden = tab === 'finance' || tab === 'dispatch';
-    $('#pageTitle').textContent = { orders: 'Orders', dispatch: 'Dispatch Center', customers: 'Customers', rates: 'Rates', drivers: 'Drivers', partners: 'Trucking partners', finance: 'Finance' }[tab];
+    $('#notifySection').hidden = tab !== 'notifications';
+    document.body.classList.toggle('tab-dispatch', tab === 'dispatch' || tab === 'notifications');
+    $('#stats').hidden = tab === 'finance' || tab === 'dispatch' || tab === 'notifications';
+    if (tab === 'notifications') window.KargadaNotify.load();
+    $('#pageTitle').textContent = { orders: 'Orders', dispatch: 'Dispatch Center', notifications: 'Notification Center', customers: 'Customers', rates: 'Rates', drivers: 'Drivers', partners: 'Trucking partners', finance: 'Finance' }[tab];
     if (tab === 'dispatch') window.KargadaDispatch.load();
     if (tab === 'drivers') loadDrivers();
     if (tab === 'partners') loadPartners();
@@ -1267,7 +1269,9 @@
 
   // ------------------------------------------------------ notifications --
   const bell = { unread: 0, list: [], first: true };
-  const BELL_ICON = { order: '📦', cancel: '✕', message: '💬', signup: '👤', compliance: '⚠' };
+  const BELL_ICON = { order: '📦', cancel: '✕', message: '💬', signup: '👤', compliance: '⚠', order_created: '📦', booking_cancelled: '✕',
+    payment_submitted: '₱', reminder_payment: '₱', reminder_unassigned: '🚚', reminder_upcoming: '⏰', reminder_overdue: '⏰',
+    reminder_cancel: '⚠', dispatch_exception: '⚠', delivery_delayed: '⏳', dispatch_submitted: '🚚' };
 
   function ago(iso) {
     const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
@@ -1297,7 +1301,7 @@
     badge.textContent = bell.unread > 99 ? '99+' : bell.unread;
     document.title = (bell.unread ? '(' + bell.unread + ') ' : '') + 'Admin — KARGADA';
     $('#bellList').innerHTML = bell.list.length ? bell.list.map((n) => `
-      <button class="bell-item${n.unread ? ' unread' : ''}" data-booking="${esc(n.bookingId || '')}" data-type="${n.type}">
+      <button class="bell-item${n.unread ? ' unread' : ''}" data-id="${esc(n.id)}" data-go="${esc(n.go || 'order')}" data-booking="${esc(n.bookingId || '')}" data-type="${n.type}">
         <span class="bell-ic t-${n.type}">${BELL_ICON[n.type] || '•'}</span>
         <span class="bell-body"><b>${esc(n.title)}</b><small>${esc(n.text)}</small></span>
         <span class="bell-time">${ago(n.at)}</span>
@@ -1385,7 +1389,7 @@
 
   async function markAllRead() {
     try {
-      const data = await api('/api/admin/notifications/seen', { method: 'POST', body: '{}' });
+      const data = await api('/api/admin/notifications/read', { method: 'POST', body: JSON.stringify({ all: true }) });
       bell.unread = data.unread; bell.list = data.notifications; renderBell();
     } catch (e) { toast(e.message, true); }
   }
@@ -1394,6 +1398,12 @@
     const item = e.target.closest('.bell-item');
     if (!item) return;
     toggleBell(false);
+    // Mark just this one as read.
+    if (item.classList.contains('unread')) {
+      api('/api/admin/notifications/read', { method: 'POST', body: JSON.stringify({ ids: [item.dataset.id] }) })
+        .then((data) => { bell.unread = data.unread; bell.list = data.notifications; renderBell(); }).catch(() => {});
+    }
+    if (item.dataset.go === 'dispatch' && item.dataset.booking) { showTab('dispatch'); window.KargadaDispatch.open(item.dataset.booking); return; }
     if (item.dataset.type === 'signup') { showTab('customers'); return; }
     if (item.dataset.type === 'compliance') { showTab('drivers'); return; }
     const id = item.dataset.booking;
@@ -1621,7 +1631,7 @@
       await fetch('/api/auth/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
       location.href = '/login';
     });
-    $('#refreshBtn').addEventListener('click', () => (state.tab === 'dispatch' ? window.KargadaDispatch.load() : state.tab === 'customers' ? loadCustomers() : state.tab === 'rates' ? loadRates()
+    $('#refreshBtn').addEventListener('click', () => (state.tab === 'dispatch' ? window.KargadaDispatch.load() : state.tab === 'notifications' ? window.KargadaNotify.load() : state.tab === 'customers' ? loadCustomers() : state.tab === 'rates' ? loadRates()
       : state.tab === 'finance' ? window.KargadaFinance.load() : load()));
     $$('.admin-tab').forEach((t) => t.addEventListener('click', () => showTab(t.dataset.tab)));
     wireUsers();
@@ -1656,6 +1666,7 @@
     $('#smsBox').addEventListener('click', alertAction);
     $('#bellRead').addEventListener('click', markAllRead);
     $('#bellList').addEventListener('click', onBellItem);
+    $('#bellCenter').addEventListener('click', () => { toggleBell(false); showTab('notifications'); });
     document.addEventListener('click', (e) => { if (!e.target.closest('.bell-wrap')) toggleBell(false); });
     $('#saveRates').addEventListener('click', saveRates);
     $('#rateRows').addEventListener('input', updatePreviews);
@@ -1723,6 +1734,7 @@
       load(true);
       if (state.tab === 'customers') loadCustomers(true);
       if (state.tab === 'dispatch') window.KargadaDispatch.load(true);
+      if (state.tab === 'notifications') window.KargadaNotify.load(true);
     }, 20000);
   }
 

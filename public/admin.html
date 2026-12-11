@@ -27,6 +27,7 @@
       <div class="bell-panel" id="bellPanel" hidden>
         <div class="bell-head"><b>Notifications</b><button class="text-btn" id="bellRead">Mark all as read</button></div>
         <div class="bell-list" id="bellList"><p class="muted small bell-empty">No notifications yet.</p></div>
+        <button class="bell-center" id="bellCenter" type="button">Open Notification Center →</button>
         <div class="sms-box" id="smsBox"><span class="muted small">SMS alerts…</span></div>
       </div>
     </div>
@@ -50,6 +51,7 @@
   <nav class="admin-tabs" aria-label="Admin sections">
     <button class="admin-tab active" data-tab="orders">Orders</button>
     <button class="admin-tab" data-tab="dispatch" id="dspTab">Dispatch Center</button>
+    <button class="admin-tab" data-tab="notifications" id="ntfTab">Notifications</button>
     <button class="admin-tab" data-tab="customers" id="custTab">Customers</button>
     <button class="admin-tab" data-tab="drivers" id="drvTab">Drivers</button>
     <button class="admin-tab" data-tab="partners" id="ptTab">Trucking partners</button>
@@ -164,6 +166,53 @@
         </div>
       </section>
     </div>
+  </section>
+
+  <section id="notifySection" class="dsp ntf" hidden>
+    <header class="dsp-hero">
+      <span class="dsp-hero-ic ntf-ic" aria-hidden="true" data-ic="bell"></span>
+      <div>
+        <h1>Notification Center</h1>
+        <p>Every booking, dispatch, payment and delivery message — what was sent, what's waiting, and what failed</p>
+      </div>
+      <div class="dsp-hero-right" id="ntfPills"></div>
+    </header>
+    <div class="dsp-cards ntf-cards" id="ntfCards" role="group" aria-label="Notification summary — click to filter"></div>
+    <div class="dsp-error" id="ntfError" role="alert" hidden></div>
+    <nav class="ntf-sub" role="tablist" aria-label="Notification Center sections">
+      <button class="ntf-subtab active" data-ntab="history" role="tab" aria-selected="true">History</button>
+      <button class="ntf-subtab" data-ntab="templates" role="tab" aria-selected="false">Templates</button>
+      <button class="ntf-subtab" data-ntab="settings" role="tab" aria-selected="false">Channels &amp; settings</button>
+    </nav>
+
+    <section class="dsp-panel" id="ntfHistory">
+      <div class="dsp-tools">
+        <label class="dsp-search"><span data-ic="search" aria-hidden="true"></span><input type="search" id="ntfQ" class="input" placeholder="Order reference, customer, email or phone…" aria-label="Search notifications"></label>
+        <select id="ntfEvent" class="input" aria-label="Notification type"><option value="">All types</option></select>
+        <select id="ntfChannel" class="input" aria-label="Channel"><option value="">All channels</option><option value="inapp">In-app</option><option value="email">Email</option><option value="sms">SMS</option></select>
+        <select id="ntfStatus" class="input" aria-label="Status"><option value="">All statuses</option><option value="sent">Sent</option><option value="pending">Pending</option><option value="scheduled">Scheduled</option><option value="failed">Failed</option><option value="dry_run">Dry run</option><option value="cancelled">Cancelled</option></select>
+        <select id="ntfAudience" class="input" aria-label="Audience"><option value="">Customers &amp; admin</option><option value="customer">Customers</option><option value="admin">Admin team</option></select>
+        <span class="dsp-range"><label>From <input type="date" id="ntfFrom" class="input"></label><label>To <input type="date" id="ntfTo" class="input"></label></span>
+        <button class="btn ghost sm" id="ntfClear" type="button">Clear</button>
+      </div>
+      <div class="dsp-table-wrap">
+        <table class="dsp-table ntf-table">
+          <thead><tr><th>When</th><th>Type</th><th>Order</th><th>To</th><th>Channel</th><th>Message</th><th>Status</th><th></th></tr></thead>
+          <tbody id="ntfRows"></tbody>
+        </table>
+        <div class="dsp-empty" id="ntfEmpty" hidden></div>
+      </div>
+      <div class="dsp-pager"><span id="ntfShowing"></span><span class="dsp-pages" id="ntfPages"></span></div>
+    </section>
+
+    <section class="dsp-panel ntf-tpl" id="ntfTemplates" hidden>
+      <div class="ntf-tpl-grid">
+        <aside class="ntf-events" id="ntfEvents" aria-label="Events"></aside>
+        <div class="ntf-editor" id="ntfEditor"></div>
+      </div>
+    </section>
+
+    <section class="dsp-panel" id="ntfSettings" hidden></section>
   </section>
 
   <div id="ordersSection">
@@ -286,6 +335,14 @@
 </main>
 
 <!-- order details -->
+<div class="modal-backdrop" id="ntfSheet">
+  <div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="ntfSheetTitle">
+    <div class="modal-head"><div><div class="eyebrow" id="ntfSheetEyebrow"></div><h3 id="ntfSheetTitle">Notification</h3></div><button class="close" data-close aria-label="Close">✕</button></div>
+    <div class="modal-body" id="ntfSheetBody"></div>
+    <div class="modal-foot" id="ntfSheetFoot"></div>
+  </div>
+</div>
+
 <div class="modal-backdrop dsp-ask no-auto-close" id="dspAsk">
   <div class="modal small" role="alertdialog" aria-modal="true" aria-labelledby="dspAskTitle">
     <div class="modal-head"><h3 id="dspAskTitle">Are you sure?</h3></div>
@@ -594,5 +651,6 @@
 <script src="/js/finance.js"></script>
 <script src="/js/admin.js"></script>
 <script src="/js/dispatch.js"></script>
+<script src="/js/notify-center.js"></script>
 </body>
 </html>

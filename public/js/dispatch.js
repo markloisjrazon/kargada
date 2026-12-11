@@ -822,5 +822,5 @@
     } catch (e) { $('#thError').textContent = e.message; }
   }
 
-  window.KargadaDispatch = { load, open: (id) => (id ? pick(id) : $('#dspCombo').focus()), parseProvider: (t) => parseProvider(t) };
+  window.KargadaDispatch = { load, open: async (id) => { try { await boot(); } catch (e) { return; } return id ? pick(id) : $('#dspCombo').focus(); }, parseProvider: (t) => parseProvider(t) };
 })();

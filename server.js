@@ -20,6 +20,7 @@ const tracking = require('./lib/tracking');
 const carrier = require('./lib/carrier');
 const dispatch = require('./lib/dispatch');
 const dispatchProviders = require('./lib/dispatch-providers');
+const notifications = require('./lib/notifications');
 const store = require('./lib/store');
 const { renderInvoice, renderQuotation } = require('./lib/invoice');
 const transportify = require('./lib/transportify');
@@ -490,6 +491,7 @@ function apiCancelBooking(res, id, body, user) {
   });
   notify.cancelled(updated);
   dispatchOnCancel(updated, isTeam(user) ? user.email : 'customer', updated.cancelReason);
+  notifyCancelled(updated, !isTeam(user));
   if (updated.carrier && updated.carrier.id) carrier.cancel(id).catch(() => {});
   sendJson(res, 200, forCustomer(updated, user));
 }
@@ -596,14 +598,17 @@ function apiAdminSaveRates(res, body, user) {
 /** Things a customer did that the admin should see: new orders, cancellations, messages, sign-ups. */
 function adminNotifications(admin) {
   const seen = admin.notifSeenAt || '';
-  const events = [];
+  const read = new Set(admin.notifRead || []);
+  const since = notifications.startedAt();   // newer orders/cancellations come from the Notification Center
+  const events = notifications.adminInbox().map((n) => ({ id: 'n-' + n.id, type: n.event, at: n.sentAt || n.createdAt, bookingId: n.bookingId,
+    title: n.subject, text: n.body, go: n.go || 'dispatch' }));
   for (const b of store.listBookings(2000)) {
     const who = (b.contact && b.contact.name) || 'A customer';
     const mine = b.userId && b.userId === admin.id;   // the admin's own test orders
     if (!mine) {
-      events.push({ id: 'o-' + b.id, type: 'order', at: b.createdAt, bookingId: b.id,
+      if (b.createdAt < since) events.push({ id: 'o-' + b.id, type: 'order', at: b.createdAt, bookingId: b.id,
         title: 'New order ' + b.id, text: who + ' · ' + b.quote.vehicle.name + ' · ₱' + b.quote.total.toLocaleString('en-PH', { minimumFractionDigits: 2 }) });
-      if (b.status === 'CANCELLED' && b.cancelledBy !== 'admin' && b.cancelledAt) {
+      if (b.status === 'CANCELLED' && b.cancelledBy !== 'admin' && b.cancelledAt && b.cancelledAt < since) {
         events.push({ id: 'c-' + b.id, type: 'cancel', at: b.cancelledAt, bookingId: b.id,
           title: 'Order cancelled by customer', text: b.id + ' · ' + who + (b.cancelReason ? ' · "' + b.cancelReason + '"' : '') });
       }
@@ -629,8 +634,9 @@ function adminNotifications(admin) {
       text: [...c.blocking, ...c.warnings.filter((w) => /expires/.test(w))].join(' · ') });
   }
   events.sort((a, b) => String(b.at).localeCompare(String(a.at)));
-  const list = events.slice(0, 40).map((e) => ({ ...e, unread: String(e.at) > seen }));
-  return { unread: events.filter((e) => String(e.at) > seen).length, notifications: list };
+  const isUnread = (e) => String(e.at) > seen && !read.has(e.id);
+  const list = events.slice(0, 60).map((e) => ({ ...e, unread: isUnread(e) }));
+  return { unread: events.filter(isUnread).length, notifications: list };
 }
 
 // ------------------------------------------------- admin: Transportify --
@@ -694,9 +700,11 @@ function apiAdminMarkPaid(res, id, body, admin) {
   if (!b) return sendJson(res, 404, { error: 'Order not found' });
   if (b.status === 'CANCELLED') return sendJson(res, 409, { error: 'A cancelled order can\'t be marked paid.' });
   const paid = body.paid !== false;
+  const wasPaid = !!b.paidAt;
   store.updateBooking(id, paid
     ? { paidAt: new Date().toISOString(), paidBy: admin.email, paidRef: String(body.ref || '').slice(0, 80) }
     : { paidAt: null, paidBy: null, paidRef: '' });
+  if (paid && !wasPaid) notifications.emit('payment_verified', store.getBooking(id), { variant: store.getBooking(id).paidAt });
   if (paid && process.env.TRANSPORTIFY_AUTO_DISPATCH === 'true' && transportify.configured() && !b.interisland && !(b.carrier && b.carrier.id)) {
     carrier.dispatch(id, 'auto (paid)').catch((e) => notify.carrierAlert(store.getBooking(id), 'Auto-send to Transportify failed: ' + e.message));
   }
@@ -887,6 +895,7 @@ async function apiAdminChangeVehicle(res, id, body, user) {
   }
   const vh = [...(b.vehicleHistory || []), { at, by: user.email, from: b.quote.vehicle && b.quote.vehicle.id, to: vehicleId }];
   store.updateBooking(id, { quote, pricing: pricing_, priceUpdatedAt: at, vehicleHistory: vh });
+  notifications.emit('vehicle_changed', store.getBooking(id), { variant: vehicleId + '|' + at, extra: { previous_vehicle: fromName } });
   console.log('[vehicle]', id, fromName, '->', quote.vehicle.name, b.quote.total, '->', quote.total, 'by', user.email);
   sendJson(res, 200, withCustomer(store.getBooking(id)));
 }
@@ -1114,6 +1123,10 @@ function setDriver(id, body, user) {
   if (approving) Object.assign(patch, { status: 'CONFIRMED', confirmedAt: now, confirmedBy: user.email });
   const updated = store.updateBooking(id, patch);
   if (approving) greet(updated, d);
+  if (approving) notifyConfirmed(updated);
+  else if (booking.status === 'CONFIRMED' && prev.name && (prev.name !== d.name || prev.plateNumber !== d.plateNumber)) {
+    notifications.emit('driver_changed', updated, { variant: d.name + '|' + d.plateNumber + '|' + now });
+  }
   // Keep the saved-drivers register up to date (matched by saved id, else by name + plate).
   const { savedDriverId, notes: _n, ...profile } = d;
   const match = (savedDriverId && store.getDriver(savedDriverId)) ||
@@ -1143,6 +1156,11 @@ function apiAdminSetStatus(res, id, body, user) {
   if (status === 'CANCELLED') Object.assign(patch, { cancelledAt: now, cancelledBy: 'admin', cancelReason: String(body.reason || '').slice(0, 300) });
   const updated = store.updateBooking(id, patch);
   if (status === 'CONFIRMED') greet(updated, booking.driver);
+  if (status !== wasStatus) {
+    if (status === 'CONFIRMED') notifyConfirmed(updated);
+    if (status === 'COMPLETED') notifications.emit('delivery_completed', updated);
+    if (status === 'CANCELLED') notifyCancelled(updated, false);
+  }
   if (status === 'CANCELLED' && wasStatus !== 'CANCELLED') dispatchOnCancel(updated, user.email, patch.cancelReason);
   if (status === 'CANCELLED' && updated.carrier && updated.carrier.id) carrier.cancel(id).catch(() => {});
   sendJson(res, 200, withCustomer(store.getBooking(id)));
@@ -1229,10 +1247,27 @@ function apiAdminRebook(res, id, body, user) {
     }
     const nb = store.createBooking(record);
     store.updateBooking(orig.id, { rebookedAs: nb.id, rebookedAt: at, rebookedBy: user.email });
+    notifications.emit('booking_rebooked', nb, { extra: { vars: { order_ref: orig.id, new_order_ref: nb.id } } });
     sendJson(res, 201, { booking: withCustomer(nb), original: withCustomer(store.getBooking(orig.id)) });
   });
 }
 
+
+// ======================================================= notification events --
+// Called only after the change is saved. Keys make every event idempotent.
+const TRACK_EVENT = { PICKED_UP: 'cargo_picked_up', IN_TRANSIT: 'in_transit', ON_FERRY: 'in_transit' };
+function notifyTrack(b, type) { const ev = TRACK_EVENT[type]; if (ev && b) notifications.emit(ev, b); }
+function notifyConfirmed(b) {
+  if (!b) return;
+  const d = b.driver || {};
+  notifications.emit('booking_confirmed', b);
+  notifications.emit('driver_assigned', b, { variant: (d.name || b.assignedDriver || '') + '|' + (d.plateNumber || '') });
+}
+function notifyCancelled(b, byCustomer) {
+  if (!b) return;
+  notifications.cancelScheduled(b.id, null, 'order cancelled');
+  notifications.emit('booking_cancelled', b, { audience: byCustomer ? 'both' : 'customer' });
+}
 
 // ============================================================ Dispatch Center --
 /*
@@ -1416,10 +1451,12 @@ function dispatchSave(res, b, body, user) {
   }
   if (!changes.length) return sendJson(res, 200, { ...dispatchDetail(b, user), unchanged: true });
   // A booking reference on a still-pending dispatch means the booking was submitted.
-  if (rec.external.ref && (!rec.status || rec.status === 'pending')) { rec.status = 'submitted'; changes.push('Status: Pending Dispatch → Booking Submitted'); }
+  let submitted = false;
+  if (rec.external.ref && (!rec.status || rec.status === 'pending')) { rec.status = 'submitted'; submitted = true; changes.push('Status: Pending Dispatch → Booking Submitted'); }
   dispatch.ensureId(rec);
   dispatch.audit(rec, user.email, 'update', changes.join('; '));
   store.saveDispatch(rec);
+  if (submitted) notifications.emit('dispatch_submitted', store.getBooking(b.id));
   console.log('[dispatch]', b.id, 'saved by', user.email);
   sendJson(res, 200, dispatchDetail(store.getBooking(b.id), user));
 }
@@ -1455,6 +1492,14 @@ function dispatchStatus(res, b, body, user) {
     tracked = dispatch.trackOnce(b, tt, text, by);
   }
   if (to === 'completed') store.updateBooking(b.id, { status: 'COMPLETED', completedAt: new Date().toISOString() });
+  const nb_ = store.getBooking(b.id);
+  if (tracked && tt) notifyTrack(nb_, tt);
+  if (tracked && to === 'partially_delivered') {
+    const k = (nb_.trackEvents || []).filter((e) => e.type === 'ARRIVED' && /^Drop-off \d+ of/.test(e.text || '')).length;
+    notifications.emit('partial_delivery', nb_, { variant: String(k), extra: { drop_number: String(k) } });
+  }
+  if (to === 'delivered' || to === 'completed') notifications.emit('delivery_completed', nb_);
+  if (to === 'exception') notifications.emit('dispatch_exception', nb_, { variant: new Date().toISOString(), audience: 'admin', extra: { issue: note } });
   rec.status = to;
   rec.statusNote = to === 'exception' ? note : '';
   dispatch.ensureId(rec);
@@ -1548,6 +1593,131 @@ function dispatchOnCancel(b, by, reason) {
     dispatch.audit(rec, by, 'cancel', `Order cancelled${reason ? ' (' + reason + ')' : ''}.`);
   }
   store.saveDispatch(rec);
+}
+
+
+// ================================================== Notification Center (API) --
+function notifView(n, full) {
+  const v = { id: n.id, event: n.event, eventLabel: (notifications.EVENTS[n.event] || {}).label || n.event, bookingId: n.bookingId, customer: n.customerName,
+    audience: n.audience, channel: n.channel, status: n.status, subject: n.subject, body: full ? n.body : String(n.body || '').slice(0, 160),
+    to: n.audience === 'admin' ? 'Admin team' : n.channel === 'email' ? n.recipient.email : n.channel === 'sms' ? '+63 ' + n.recipient.phone : 'Customer (app)',
+    attempts: n.attempts, lastError: n.lastError || '', createdAt: n.createdAt, sendAt: n.sendAt, sentAt: n.sentAt, nextAttemptAt: n.nextAttemptAt, readAt: n.readAt || null };
+  if (full) v.log = n.log;
+  return v;
+}
+function notifyCenter(q) {
+  const all = store.listNotifications();
+  const count = (st) => all.filter((n) => n.status === st).length;
+  const stats = { total: all.length, sent: count('sent'), pending: count('pending'), scheduled: count('scheduled'), failed: count('failed'),
+    dryRun: count('dry_run'), cancelled: count('cancelled') };
+  const needle = String(q.get('q') || '').trim().toLowerCase();
+  const from = q.get('from') ? new Date(q.get('from') + 'T00:00:00+08:00').toISOString() : '';
+  const to = q.get('to') ? new Date(q.get('to') + 'T23:59:59+08:00').toISOString() : '';
+  let list = all.filter((n) => (!q.get('event') || n.event === q.get('event')) && (!q.get('channel') || n.channel === q.get('channel'))
+    && (!q.get('status') || n.status === q.get('status')) && (!q.get('audience') || n.audience === q.get('audience'))
+    && (!from || n.createdAt >= from) && (!to || n.createdAt <= to)
+    && (!needle || String(n.bookingId || '').toLowerCase().includes(needle) || String(n.customerName || '').toLowerCase().includes(needle)
+      || String((n.recipient && (n.recipient.email || n.recipient.phone)) || '').toLowerCase().includes(needle)));
+  list = list.slice().sort((a, z) => String(z.createdAt).localeCompare(String(a.createdAt)));
+  const offset = Math.max(0, Number(q.get('offset')) || 0), limit = Math.min(100, Number(q.get('limit')) || 25);
+  return { stats, total: list.length, items: list.slice(offset, offset + limit).map((n) => notifView(n)), nextOffset: offset + limit < list.length ? offset + limit : null };
+}
+function notifyConfig(user) {
+  const owner = user.role === 'admin';
+  const st = notifications.settings();
+  const ch = {};
+  for (const [k, a] of Object.entries(notifications.ADAPTERS)) ch[k] = { name: a.name, configured: a.configured(), enabled: !!(st[k] && st[k].enabled), on: notifications.channelOn(k), needs: a.needs };
+  ch.inapp = { name: 'In-app', configured: true, enabled: true, on: true };
+  return {
+    events: Object.entries(notifications.EVENTS).map(([id, e]) => ({ id, label: e.label, customer: !!e.customer, admin: !!e.admin })),
+    templates: Object.fromEntries(notifications.templateKeys().map((k) => [k, notifications.template(k)])),
+    vars: notifications.VARS, adminOnlyVars: [...notifications.ADMIN_ONLY_VARS], extras: { cancel_reason_line: '" Reason: …" when there is a reason' },
+    channels: ch, dryRun: !!st.dryRun, reminders: notifications.reminders(), startedAt: notifications.startedAt(), owner,
+    audit: owner ? (store.getSetting('notifAudit') || []).slice(-50).reverse() : []
+  };
+}
+async function handleNotify(req, res, url, pathname, user) {
+  const owner = user.role === 'admin';
+  if (req.method === 'GET') {
+    if (pathname === '/api/admin/notify/center') return sendJson(res, 200, notifyCenter(url.searchParams));
+    if (pathname === '/api/admin/notify/config') return sendJson(res, 200, notifyConfig(user));
+    const m = pathname.match(/^\/api\/admin\/notify\/item\/([A-Za-z0-9]+)$/);
+    if (m) { const n = store.getNotification(m[1]); return n ? sendJson(res, 200, notifView(n, true)) : sendJson(res, 404, { error: 'Notification not found.' }); }
+    return sendJson(res, 404, { error: 'Not found' });
+  }
+  if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
+  if (!/application\/json/.test(String(req.headers['content-type'] || ''))) return sendJson(res, 415, { error: 'JSON required' });
+  const body = await readBody(req);
+  const rm = pathname.match(/^\/api\/admin\/notify\/item\/([A-Za-z0-9]+)\/retry$/);
+  if (rm) {
+    const r = notifications.retry(rm[1], user.email);
+    if (r.error) return sendJson(res, r.status, { error: r.error });
+    notifications.audit(user.email, 'retry', rm[1]);
+    return sendJson(res, 200, notifView(r.rec, true));
+  }
+  if (pathname === '/api/admin/notify/preview') {
+    const key = String(body.key || '');
+    const def = notifications.template(key);
+    if (!def) return sendJson(res, 400, { error: 'Unknown template.' });
+    const subject = body.subject != null ? String(body.subject).slice(0, 200) : def.subject;
+    const text = body.body != null ? String(body.body).slice(0, 2000) : def.body;
+    const bad = notifications.validate(key, subject, text);
+    let b = body.bookingId ? store.getBooking(String(body.bookingId)) : null;
+    if (body.bookingId && !b) return sendJson(res, 404, { error: 'Order not found.' });
+    if (!b) b = sampleBooking();
+    const v = notifications.varsFor(b, { previous_vehicle: 'Light Van', drop_number: '1', new_order_ref: 'KG-202612-00099', issue: 'Example issue text.', cancel_reason: b.cancelReason || 'Example reason' });
+    return sendJson(res, 200, { subject: notifications.render(subject, v), body: notifications.render(text, v), invalid: bad, sample: !body.bookingId, smsLength: key.endsWith('.sms') ? notifications.render(text, v).length : null });
+  }
+  if (!owner) return sendJson(res, 403, { error: 'Only an Admin can change notification templates and settings.' });
+  if (pathname === '/api/admin/notify/template') {
+    const key = String(body.key || '');
+    const def = notifications.template(key);
+    if (!def) return sendJson(res, 400, { error: 'Unknown template.' });
+    const all = store.getSetting('notifTemplates') || {};
+    if (body.reset) { delete all[key]; store.setSetting('notifTemplates', all); notifications.audit(user.email, 'template reset', key); return sendJson(res, 200, notifications.template(key)); }
+    const subject = String(body.subject != null ? body.subject : def.subject).slice(0, 200);
+    const text = String(body.body != null ? body.body : def.body).slice(0, 2000);
+    if (!text.trim()) return sendJson(res, 400, { error: 'The message can\'t be empty.' });
+    if (!key.endsWith('.sms') && !subject.trim()) return sendJson(res, 400, { error: 'Add a title / subject.' });
+    const bad = notifications.validate(key, subject, text);
+    if (bad.length) return sendJson(res, 400, { error: 'Unknown or not allowed: ' + bad.map((x) => '{{' + x + '}}').join(', '), invalid: bad });
+    all[key] = { subject, body: text, active: body.active !== false, updatedAt: new Date().toISOString(), updatedBy: user.email };
+    store.setSetting('notifTemplates', all);
+    notifications.audit(user.email, 'template saved', `${key}${body.active === false ? ' (off)' : ''}`);
+    return sendJson(res, 200, notifications.template(key));
+  }
+  if (pathname === '/api/admin/notify/settings') {
+    const cur = { ...(store.getSetting('notifSettings') || {}) };
+    const changes = [];
+    if (typeof body.dryRun === 'boolean' && body.dryRun !== !!cur.dryRun) { cur.dryRun = body.dryRun; changes.push('dry-run ' + (body.dryRun ? 'ON' : 'off')); }
+    for (const ch of ['email', 'sms']) {
+      if (!body[ch] || typeof body[ch].enabled !== 'boolean') continue;
+      if (body[ch].enabled && !notifications.ADAPTERS[ch].configured()) return sendJson(res, 400, { error: `${notifications.ADAPTERS[ch].name} isn't set up yet. Add ${notifications.ADAPTERS[ch].needs} in Railway first.` });
+      if (!!(cur[ch] && cur[ch].enabled) !== body[ch].enabled) { cur[ch] = { enabled: body[ch].enabled }; changes.push(ch + ' ' + (body[ch].enabled ? 'ON' : 'off')); }
+    }
+    if (body.reminders) {
+      const lim = { pickupReminderHours: [1, 48], adminUpcomingHours: [1, 48], unassignedHours: [1, 72], paymentWaitMinutes: [5, 1440], cancelUnresolvedHours: [1, 72] };
+      const r = { ...(cur.reminders || {}) };
+      for (const [k, [lo, hi]] of Object.entries(lim)) {
+        if (body.reminders[k] == null || body.reminders[k] === '') continue;
+        const n = Number(body.reminders[k]);
+        if (!(n >= lo && n <= hi)) return sendJson(res, 400, { error: `${k} must be between ${lo} and ${hi}.` });
+        if (r[k] !== n) { r[k] = n; changes.push(`${k} = ${n}`); }
+      }
+      cur.reminders = r;
+    }
+    store.setSetting('notifSettings', cur);
+    if (changes.length) notifications.audit(user.email, 'settings', changes.join(', '));
+    return sendJson(res, 200, notifyConfig(user));
+  }
+  return sendJson(res, 404, { error: 'Not found' });
+}
+/** A made-up order for template previews (never saved). */
+function sampleBooking() {
+  return { id: 'KG-202612-00001', status: 'CONFIRMED', schedulingMode: 'schedule', pickupAt: new Date(Date.now() + 864e5).toISOString(),
+    contact: { name: 'Juan Dela Cruz', company: 'Sample Trading Co.' }, pickup: { label: 'Santa Maria, Bulacan' },
+    destinations: [{ label: 'Novaliches, Quezon City' }, { label: 'Fairview, Quezon City' }], quote: { total: 13575, vehicle: { name: 'Open Truck 21ft' } },
+    driver: { name: 'Melboy C. Gaitera', plateNumber: 'NKR8980', vehicleType: 'Open Truck 21ft' }, paymentMethod: 'bank', trackToken: 'sample-tracking-link' };
 }
 
 async function handleDispatch(req, res, url, pathname, user) {
@@ -1762,6 +1932,7 @@ async function apiCreateBooking(req, res, body, user) {
   takeConsent(req, body, user, 'booking', ['privacy', 'carriage'], booking.id);
   if (coupon) promo.redeem(coupon.code, booking.id);
   notify.newOrder(booking);
+  notifications.emit('order_created', booking);
 
   // Remember the mobile number on accounts that don't have one yet (e.g. Google sign-ups).
   const phone = store.normPhone(body.contact.phone);
@@ -2021,6 +2192,7 @@ async function apiCreateInterisland(req, res, body, user) {
   takeConsent(req, body, user, 'interisland', ['privacy', 'carriage'], booking.id);
   if (coupon) promo.redeem(coupon.code, booking.id);
   notify.newOrder(booking);
+  notifications.emit('order_created', booking);
   sendJson(res, 201, forCustomer(booking, user));
 }
 
@@ -2247,6 +2419,7 @@ const server = http.createServer(async (req, res) => {
             if (!tracking.DRIVER_TYPES.has(type)) return sendJson(res, 400, { error: 'Unknown update.' });
             const e = tracking.addEvent(b, type, { text: body.text, by: 'driver' });
             notify.tracking && notify.tracking(store.getBooking(b.id), e);
+            notifyTrack(store.getBooking(b.id), type);
             return sendJson(res, 200, { ok: true, event: e });
           } catch (err) { return sendJson(res, 400, { error: err.message }); }
         }
@@ -2260,6 +2433,30 @@ const server = http.createServer(async (req, res) => {
       const isAdmin = isTeam(user);           // dashboard access (admin or staff)
       const isOwner = user.role === 'admin';  // full admin
 
+      if (pathname.startsWith('/api/admin/notify/')) {
+        if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
+        return await handleNotify(req, res, url, pathname, user);
+      }
+      // Customer in-app notifications and preferences.
+      if (req.method === 'GET' && pathname === '/api/notifications') return sendJson(res, 200, notifications.forCustomer(user.id));
+      if (req.method === 'GET' && pathname === '/api/me/notification-prefs') return sendJson(res, 200, { email: (user.notifPrefs || {}).email !== false, sms: (user.notifPrefs || {}).sms !== false });
+      if (req.method === 'POST' && (pathname === '/api/notifications/read' || pathname === '/api/me/notification-prefs' || pathname === '/api/admin/notifications/read')) {
+        if (!/application\/json/.test(String(req.headers['content-type'] || ''))) return sendJson(res, 415, { error: 'JSON required' });
+        const body = await readBody(req);
+        if (pathname === '/api/notifications/read') {
+          const n = notifications.markCustomerRead(user.id, body.all === true ? 'all' : (Array.isArray(body.ids) ? body.ids.map(String).slice(0, 200) : []));
+          return sendJson(res, 200, { marked: n, ...notifications.forCustomer(user.id) });
+        }
+        if (pathname === '/api/me/notification-prefs') {
+          const prefs = { email: body.email !== false, sms: body.sms !== false };
+          store.updateUser(user.id, { notifPrefs: prefs });
+          return sendJson(res, 200, prefs);
+        }
+        if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
+        if (body.all === true) store.updateUser(user.id, { notifSeenAt: new Date().toISOString(), notifRead: [] });
+        else if (Array.isArray(body.ids)) store.updateUser(user.id, { notifRead: [...new Set([...(user.notifRead || []), ...body.ids.map(String).slice(0, 200)])].slice(-1000) });
+        return sendJson(res, 200, adminNotifications(store.getUser(user.id)));
+      }
       if (pathname === '/api/admin/dispatch' || pathname.startsWith('/api/admin/dispatch/')) {
         if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
         return await handleDispatch(req, res, url, pathname, user);
@@ -2386,6 +2583,7 @@ const server = http.createServer(async (req, res) => {
           const ref = String(body.ref || '').trim().slice(0, 80);
           if (!ref) return sendJson(res, 400, { error: 'Enter your bank or transfer reference number.' });
           store.updateBooking(b.id, { paymentNotice: { ref, at: new Date().toISOString(), by: user.email || user.phone || user.id } });
+          notifications.emit('payment_submitted', store.getBooking(b.id), { variant: store.getBooking(b.id).paymentNotice.at, audience: 'admin', go: 'order' });
           notify.carrierAlert(store.getBooking(b.id), `Customer says PAID ₱${Number(b.quote.total).toLocaleString('en-PH', { minimumFractionDigits: 2 })} by ${PAY_LABEL[b.paymentMethod] || b.paymentMethod}, ref "${ref}". Check your bank, then Mark paid.`);
           return sendJson(res, 200, forCustomer(store.getBooking(b.id), user));
         }
@@ -2468,6 +2666,7 @@ const server = http.createServer(async (req, res) => {
           if (!tracking.TEAM_TYPES.has(type)) return sendJson(res, 400, { error: 'Unknown tracking update.' });
           if (type === 'NOTE' && !String(body.text || '').trim()) return sendJson(res, 400, { error: 'Write the update.' });
           tracking.addEvent(b, type, { text: body.text, place: body.place, by: user.email });
+          notifyTrack(store.getBooking(b.id), type);
           return sendJson(res, 200, withCustomer(store.getBooking(b.id)));
         }
         const statusMatch = pathname.match(/^\/api\/admin\/bookings\/([A-Za-z0-9-]+)\/status$/);
@@ -2691,6 +2890,7 @@ carrier.setHooks({
 server.listen(PORT, HOST, () => {
   console.log(`KARGADA listening on http://${HOST}:${PORT}`);
   carrier.startPolling(Number(process.env.TRANSPORTIFY_POLL_MS) || 60000);
+  notifications.start(() => { const rc = dispatch.refCounts(); return (b) => ({ status: dispatch.effectiveStatus(b), exceptions: dispatch.exceptions(b, null, { refCounts: rc }) }); });
 });
 
 module.exports = server;

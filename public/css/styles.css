@@ -2372,3 +2372,78 @@ body.tab-dispatch .admin-head { display: none; }
   .dsp-hero-ic { width: 48px; height: 48px; border-radius: 15px; }
   .dsp-hero-right { grid-column: 1 / -1; }
 }
+
+/* ======================================================================
+   Notification Center
+   ====================================================================== */
+.ntf-ic { background: linear-gradient(135deg, #6d4ae0 0%, #1f51ff 60%, #4f9bff 100%); box-shadow: 0 10px 28px rgba(109, 74, 224, .3); }
+.dsp-mode.on i { background: #12924f; box-shadow: 0 0 0 4px rgba(18, 146, 79, .16); }
+.dsp-mode + .dsp-mode { margin-left: 0; }
+.ntf-cards { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.ntf-sub { display: flex; gap: 6px; margin: 0 0 16px; background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 5px; width: max-content; max-width: 100%; overflow-x: auto; }
+.ntf-subtab { height: 38px; padding: 0 16px; border-radius: 10px; font-weight: 700; color: var(--ink-2); white-space: nowrap; }
+.ntf-subtab.active { background: var(--brand); color: #fff; box-shadow: 0 6px 14px rgba(31, 81, 255, .25); }
+.ntf-table .ntf-msg { max-width: 360px; }
+.ntf-table .ntf-msg small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 360px; }
+.ntf-table .actions { white-space: nowrap; }
+.ntf-table small.neg { color: var(--danger) !important; }
+.ntf-preview { border: 1px solid var(--line); border-radius: 16px; padding: 18px; background: radial-gradient(120% 140% at 0% 0%, #f4f7ff 0%, #fff 60%); margin: 10px 0; }
+.ntf-preview.ch-sms { max-width: 360px; background: #eef1f6; border-radius: 18px 18px 18px 4px; }
+.ntf-preview-to { font-size: 12.5px; color: var(--ink-2); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+.ntf-preview-subj { font-weight: 800; font-size: 16px; margin-bottom: 8px; }
+.ntf-preview-body { font-size: 14.5px; line-height: 1.55; color: var(--ink); overflow-wrap: anywhere; }
+.ntf-tpl-grid { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 26px; }
+.ntf-events { display: flex; flex-direction: column; gap: 4px; max-height: 70vh; overflow-y: auto; padding-right: 6px; }
+.ntf-ev-h { font-size: 11.5px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: #7b879a; margin: 12px 8px 6px; }
+.ntf-ev { display: flex; justify-content: space-between; align-items: center; gap: 8px; text-align: left; padding: 10px 12px; border-radius: 10px; font-size: 14px; font-weight: 600; color: var(--ink-2); }
+.ntf-ev:hover { background: #f5f7fb; }
+.ntf-ev.on { background: var(--brand-soft); color: var(--brand-dark); }
+.ntf-ev small { color: var(--muted); font-weight: 600; font-size: 11.5px; }
+.ntf-ed-head { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+.ntf-ed-head h3 { margin: 0; font-size: 20px; font-weight: 800; }
+.ntf-chtabs { margin-bottom: 16px; flex-wrap: wrap; }
+.ntf-active { margin-bottom: 14px; }
+.ntf .dsp-field { margin-bottom: 14px; }
+.ntf-valid { font-size: 13px; margin: -6px 0 12px; }
+.ntf-valid.ok { color: #12924f; } .ntf-valid.bad { color: var(--danger); font-weight: 600; }
+.ntf-vars { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 18px; }
+.ntf-vars > span { font-size: 12.5px; color: var(--muted); font-weight: 700; margin-right: 4px; }
+.ntf-var { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; padding: 5px 9px; border-radius: 8px; background: #f2f5fb; color: #3b4a66; border: 1px solid #e3e8f2; }
+.ntf-var:hover:not(:disabled) { background: var(--brand-soft); color: var(--brand-dark); border-color: #c9d6ff; }
+.ntf-prev-row { display: flex; gap: 10px; align-items: flex-end; }
+.ntf-prev-row .dsp-field { flex: 1; margin: 0; }
+.ntf-prev-row .btn { height: 46px; }
+.ntf-ed-foot { display: flex; gap: 10px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
+.ntf-ed-foot .grow { flex: 1; }
+.ntf-set-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; }
+.ntf-h { font-size: 15px; font-weight: 800; margin: 4px 0 10px; }
+.ntf-ch { border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; margin-bottom: 12px; background: #fff; }
+.ntf-ch.dry { background: #fffaf0; border-color: #fde7b8; }
+.ntf-ch-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 4px; }
+.ntf-ch p { margin: 4px 0 8px; }
+.ntf-rem { display: grid; gap: 12px; }
+.ntf-num { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14px; }
+.ntf-num .input { width: 90px; height: 40px; margin: 0; border-radius: 10px; }
+.bell-center { display: block; width: 100%; padding: 12px; border-top: 1px solid var(--line); color: var(--brand); font-weight: 700; font-size: 13.5px; text-align: center; }
+.bell-center:hover { background: var(--brand-soft); }
+.bell-prefs { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 10px 14px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--ink-2); }
+.bell-prefs[hidden] { display: none; }
+.bell-prefs span { width: 100%; font-weight: 600; }
+.bell-prefs label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.bell-prefs input { width: 16px; height: 16px; margin: 0; accent-color: var(--brand); }
+@media (max-width: 1100px) { .ntf-cards { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); } .ntf-set-grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 860px) { .ntf-tpl-grid { grid-template-columns: minmax(0, 1fr); } .ntf-events { max-height: 220px; } .ntf-prev-row { flex-direction: column; align-items: stretch; } }
+.ntf-chtabs { display: flex; width: max-content; max-width: 100%; }
+.ntf-chtabs .seg { white-space: nowrap; height: 36px; padding: 0 14px; }
+.ntf .ntf-active { display: flex; width: max-content; margin-bottom: 14px; }
+/* Long notification previews scroll inside the window; the footer stays clickable. */
+#ntfSheet .modal-body { min-height: 0; flex: 1 1 auto; }
+#ntfSheet .modal-foot { flex: none; background: #fff; position: relative; z-index: 1; }
+.dsp-range { flex-wrap: wrap; max-width: 100%; }
+.dsp-range label { min-width: 0; }
+@media (max-width: 700px) {
+  .dsp-tools > * { max-width: 100%; }
+  .dsp-range { width: 100%; }
+  .dsp-range label { flex: 1 1 140px; }
+  .dsp-range .input { min-width: 0; width: 100%; }
+}
