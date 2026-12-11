@@ -2451,3 +2451,11 @@ body.tab-dispatch .admin-head { display: none; }
 /* Every admin tab uses the full working width, like the Dispatch Center. */
 .admin-page, body.tab-dispatch .admin-page { max-width: 1840px; padding-left: clamp(16px, 2.4vw, 40px); padding-right: clamp(16px, 2.4vw, 40px); }
 .orders-table .route-cell { max-width: 360px; }
+
+/* Notification Center — branded email preview + test email */
+.ntf-email-frame { width: 100%; min-height: 420px; border: 1px solid var(--line); border-radius: 12px; background: #f2f4f7; display: block; margin-top: 8px; }
+.ntf-test { border-top: 1px dashed var(--line); margin-top: 12px; padding-top: 12px; display: grid; gap: 8px; }
+.ntf-test p { margin: 0; }
+.ntf-test-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.ntf-test-row .input { flex: 1 1 180px; min-width: 0; }
+.ntf-test-row .btn { flex: 0 0 auto; }

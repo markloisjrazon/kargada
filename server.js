@@ -21,6 +21,7 @@ const carrier = require('./lib/carrier');
 const dispatch = require('./lib/dispatch');
 const dispatchProviders = require('./lib/dispatch-providers');
 const notifications = require('./lib/notifications');
+const demo = require('./lib/demo');
 const store = require('./lib/store');
 const { renderInvoice, renderQuotation } = require('./lib/invoice');
 const transportify = require('./lib/transportify');
@@ -1668,7 +1669,29 @@ async function handleNotify(req, res, url, pathname, user) {
     const v = notifications.varsFor(b, { previous_vehicle: 'Light Van', drop_number: '1', new_order_ref: 'KG-202612-00099', issue: 'Example issue text.', cancel_reason: b.cancelReason || 'Example reason' });
     return sendJson(res, 200, { subject: notifications.render(subject, v), body: notifications.render(text, v), invalid: bad, sample: !body.bookingId, smsLength: key.endsWith('.sms') ? notifications.render(text, v).length : null });
   }
+  if (pathname === '/api/admin/notify/email-preview') {
+    const r = customerEmail(body);
+    return r.error ? sendJson(res, r.status || 400, { error: r.error }) : sendJson(res, 200, { subject: r.subject, html: r.html, sample: r.sample });
+  }
   if (!owner) return sendJson(res, 403, { error: 'Only an Admin can change notification templates and settings.' });
+  if (pathname === '/api/admin/notify/test-email') {
+    const to = String(body.to || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(to) || to.length > 200) return sendJson(res, 400, { error: 'Enter a valid email address.' });
+    if (!notifications.ADAPTERS.email.configured()) return sendJson(res, 409, { error: 'Email isn\'t set up yet — add RESEND_API_KEY and NOTIFY_EMAIL_FROM in Railway.' });
+    const t = Date.now(); testEmailLog = testEmailLog.filter((x) => t - x < 10 * 60000);
+    if (testEmailLog.length >= 10) return sendJson(res, 429, { error: 'Too many test emails — try again in a few minutes.' });
+    const r = customerEmail(body);
+    if (r.error) return sendJson(res, r.status || 400, { error: r.error });
+    testEmailLog.push(t);
+    try {
+      const sent = await notifications.ADAPTERS.email.send({ id: 'test-' + crypto.randomBytes(8).toString('hex'), event: r.event, subject: '[Test] ' + r.subject, body: r.body,
+        recipient: { email: to }, bookingId: null, sampleBooking: r.booking, test: true });
+      notifications.audit(user.email, 'test email', `${r.event} → ${to}${r.sample ? ' (sample order)' : ' (' + r.booking.id + ')'}`);
+      return sendJson(res, 200, { ok: true, to, providerId: sent && sent.providerId });
+    } catch (err) {
+      return sendJson(res, 502, { error: 'Resend didn\'t accept it: ' + String(err.message || err).slice(0, 200) });
+    }
+  }
   if (pathname === '/api/admin/notify/template') {
     const key = String(body.key || '');
     const def = notifications.template(key);
@@ -1711,6 +1734,23 @@ async function handleNotify(req, res, url, pathname, user) {
     return sendJson(res, 200, notifyConfig(user));
   }
   return sendJson(res, 404, { error: 'Not found' });
+}
+let testEmailLog = [];
+/** Render a customer email (subject, text, branded HTML) for an event — on a real order or the demo order. */
+function customerEmail(body) {
+  const event = String(body.event || '');
+  const key = event + '.customer.email';
+  const tpl = notifications.template(key);
+  if (!tpl) return { error: 'Unknown email.' };
+  let b = null;
+  if (body.bookingId) { b = store.getBooking(String(body.bookingId)); if (!b) return { status: 404, error: 'Order not found.' }; }
+  const sample = !b;
+  if (!b) b = demo.booking(event);
+  const v = notifications.varsFor(b, { previous_vehicle: 'L300 Van', drop_number: '1', new_order_ref: 'KG-DEMO-0002', cancel_reason: b.cancelReason || '' });
+  const subject = notifications.render(body.subject != null ? String(body.subject).slice(0, 200) : tpl.subject, v);
+  const text = notifications.render(body.body != null ? String(body.body).slice(0, 2000) : tpl.body, v);
+  const html = notifications.emailHtml({ event, subject, body: text }, b, true);
+  return { event, subject, body: text, html, booking: b, sample };
 }
 /** A made-up order for template previews (never saved). */
 function sampleBooking() {
@@ -2402,6 +2442,7 @@ const server = http.createServer(async (req, res) => {
       if (rateLimited(req, res, 'track')) return;
       res.setHeader('Cache-Control', 'no-store');
       if (trackApi && req.method === 'GET') {
+        if (trackApi[1] === demo.DEMO_TOKEN) return sendJson(res, 200, { ...tracking.publicView(demo.booking('in_transit')), demo: true });
         const b = tracking.findBy('trackToken', trackApi[1]);
         return b ? sendJson(res, 200, tracking.publicView(b)) : sendJson(res, 404, { error: 'Tracking link not found.' });
       }

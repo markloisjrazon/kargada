@@ -235,10 +235,23 @@
     try {
       const r = await api('/api/admin/notify/preview', { method: 'POST', body: JSON.stringify({ key: S.tplKey, subject: $('#tplSubject') ? $('#tplSubject').value : '', body: $('#tplBody').value, bookingId: $('#tplOrder').value.trim() || undefined }) });
       const ch = S.tplKey.split('.')[2];
+      if (ch === 'email') {
+        const h = await api('/api/admin/notify/email-preview', { method: 'POST', body: JSON.stringify({ event: S.tplKey.split('.')[0], subject: $('#tplSubject').value, body: $('#tplBody').value, bookingId: $('#tplOrder').value.trim() || undefined }) });
+        $('#tplOut').innerHTML = `<div class="ntf-preview-to">${r.sample ? 'Demo order' : 'Order ' + esc($('#tplOrder').value.trim())} · how the email looks${r.invalid.length ? ' · <span class="neg">has invalid placeholders</span>' : ''}</div>
+          <div class="ntf-preview-subj">${esc(h.subject)}</div><iframe class="ntf-email-frame" title="Email preview" sandbox="allow-popups allow-popups-to-escape-sandbox"></iframe>`;
+        frame($('#tplOut iframe'), h.html);
+        return;
+      }
       $('#tplOut').innerHTML = `<div class="ntf-preview ch-${ch}">
         <div class="ntf-preview-to">${r.sample ? 'Sample order' : 'Order ' + esc($('#tplOrder').value.trim())}${r.invalid.length ? ' · <span class="neg">has invalid placeholders</span>' : ''}${r.smsLength != null ? ` · ${r.smsLength} characters${r.smsLength > 160 ? ' (' + Math.ceil(r.smsLength / 153) + ' SMS parts)' : ''}` : ''}</div>
         ${ch !== 'sms' ? `<div class="ntf-preview-subj">${esc(r.subject)}</div>` : ''}<div class="ntf-preview-body">${esc(r.body).replace(/\n/g, '<br>')}</div></div>`;
     } catch (e) { toast(e.message, true); }
+  }
+  /** Show an email's HTML in a sandboxed frame, sized to its content. */
+  function frame(el, html) {
+    el.srcdoc = html.replace('<head>', '<head><base target="_blank">');
+    const fit = () => { try { el.style.height = (el.contentDocument.documentElement.scrollHeight + 4) + 'px'; } catch (e) { el.style.height = '1100px'; } };
+    el.onload = () => { fit(); setTimeout(fit, 400); setTimeout(fit, 1500); };
   }
   async function saveTpl() {
     if (!validate()) return;
@@ -260,6 +273,20 @@
       <div class="ntf-ch-head"><b>${esc(x.name)}</b><span class="dsp-mode ${x.on ? 'on' : ''}"><i></i>${x.on ? 'On' : k === 'push' ? 'Coming later' : x.configured ? 'Off' : 'Not set up'}</span></div>
       <p class="muted small">${k === 'push' ? 'App push notifications will be added with the mobile app.' : x.configured ? 'Credentials found in Railway.' : 'Add ' + esc(x.needs) + ' in Railway → Variables. Keys are never shown here.'}</p>
       ${k !== 'push' ? `<label class="dsp-check"><input type="checkbox" data-ch="${k}" ${x.enabled ? 'checked' : ''} ${owner && x.configured ? '' : 'disabled'}> Send customer ${k === 'email' ? 'emails' : 'text messages'}</label>` : ''}
+      ${k === 'email' && owner ? `<div class="ntf-test">
+        <b>Test email</b>
+        <p class="muted small">Sends one email to you only, using a demo order (or a real order number). No customer receives anything and no order changes.</p>
+        <div class="ntf-test-row">
+          <select class="input" id="testEvent">${c.events.filter((e) => e.customer).map((e) => `<option value="${esc(e.id)}"${e.id === 'in_transit' ? ' selected' : ''}>${esc(e.label)}</option>`).join('')}</select>
+          <input class="input" id="testOrder" placeholder="Order KG-… (optional)">
+        </div>
+        <div class="ntf-test-row">
+          <input class="input" id="testTo" type="email" placeholder="you@example.com" value="${esc(S.testTo || '')}">
+          <button class="btn secondary" type="button" id="testPreview">Preview</button>
+          <button class="btn primary" type="button" id="testSend" ${x.configured ? '' : 'disabled'}>Send test</button>
+        </div>
+        <div id="testOut"></div>
+      </div>` : ''}
     </div>`; };
     const num = (k, label, unit, min, max) => `<label class="ntf-num">${label} <input type="number" class="input" data-rem="${k}" min="${min}" max="${max}" value="${r[k]}" ${owner ? '' : 'disabled'}> ${unit}</label>`;
     $('#ntfSettings').innerHTML = `
@@ -290,6 +317,25 @@
           <p class="muted small">Notifications started ${esc(when(c.startedAt))}. Earlier events are never sent again.</p>
         </div>
       </div>`;
+    const tp = $('#testPreview');
+    if (tp) {
+      const args = () => ({ event: $('#testEvent').value, bookingId: $('#testOrder').value.trim() || undefined });
+      tp.onclick = async () => {
+        try {
+          const h = await api('/api/admin/notify/email-preview', { method: 'POST', body: JSON.stringify(args()) });
+          $('#testOut').innerHTML = `<div class="ntf-preview-subj">${esc(h.subject)}</div><iframe class="ntf-email-frame" title="Email preview" sandbox="allow-popups allow-popups-to-escape-sandbox"></iframe>`;
+          frame($('#testOut iframe'), h.html);
+        } catch (e) { toast(e.message, true); }
+      };
+      $('#testSend').onclick = async (ev) => {
+        const to = $('#testTo').value.trim(); S.testTo = to;
+        if (!to) return toast('Enter the email address to send the test to.', true);
+        const btn = ev.currentTarget; btn.disabled = true; btn.textContent = 'Sending…';
+        try { await api('/api/admin/notify/test-email', { method: 'POST', body: JSON.stringify({ ...args(), to }) }); toast('Test email sent to ' + to + ' — check your inbox (and Spam, the first time).'); }
+        catch (e) { toast(e.message, true); }
+        finally { btn.disabled = false; btn.textContent = 'Send test'; }
+      };
+    }
     const sv = $('#setSave');
     if (sv) sv.onclick = async () => {
       const body = { dryRun: $('#setDry').checked, reminders: {} };
