@@ -528,6 +528,7 @@ function apiSignup(req, res, body) {
   if (!/^9\d{9}$/.test(phone)) return sendJson(res, 400, { error: 'Enter a valid mobile number, e.g. 9171234567.' });
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return sendJson(res, 400, { error: 'Enter a valid email address.' });
   if (password.length < 8) return sendJson(res, 400, { error: 'Use a password of at least 8 characters.' });
+  if (body.passwordConfirm != null && String(body.passwordConfirm) !== password) return sendJson(res, 400, { error: 'Passwords don\'t match. Please type the same password in both fields.' });
   if (store.findUser(phone) || (email && store.findUser(email))) {
     return sendJson(res, 409, { error: 'An account with this mobile number or email already exists. Log in instead.' });
   }

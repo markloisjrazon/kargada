@@ -73,6 +73,13 @@
       <button type="button" class="pw-toggle" data-pw="suPw" aria-label="Show password">Show</button>
     </div>
 
+    <label class="auth-label" for="suPw2">Confirm password</label>
+    <div class="pw-wrap">
+      <input id="suPw2" type="password" class="input" autocomplete="new-password" placeholder="Type your password again" required aria-describedby="suPw2Msg">
+      <button type="button" class="pw-toggle" data-pw="suPw2" aria-label="Show password">Show</button>
+    </div>
+    <p class="pw-match" id="suPw2Msg" aria-live="polite"></p>
+
     <label class="consent-row">
       <input type="checkbox" id="suConsent">
       <span>I agree to the <a href="/terms" target="_blank" rel="noopener">Terms of Service</a> and have read the

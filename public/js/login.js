@@ -63,8 +63,34 @@
     post('/api/auth/login', { identifier: id, password: pw }, $('#loginError'), e.submitter || $('#loginForm button[type=submit]'));
   });
 
+  // Confirm password: say as they type whether the two match.
+  function pwMatch(final) {
+    const a = $('#suPw').value, b = $('#suPw2').value, msg = $('#suPw2Msg'), inp = $('#suPw2');
+    let text = '', bad = false;
+    if (b && a !== b && (final || b.length >= a.length)) { text = 'Passwords don\'t match.'; bad = true; }
+    else if (b && a === b) text = '✓ Passwords match';
+    else if (final && !b) { text = 'Type your password again to confirm it.'; bad = true; }
+    msg.textContent = text;
+    msg.classList.toggle('ok', Boolean(text) && !bad);
+    msg.classList.toggle('bad', bad);
+    inp.classList.toggle('invalid', bad);
+    inp.setAttribute('aria-invalid', String(bad));
+    return !bad && Boolean(b);
+  }
+  $('#suPw').addEventListener('input', () => { if ($('#suPw2').value) pwMatch(false); });
+  $('#suPw2').addEventListener('input', () => pwMatch(false));
+  $('#suPw2').addEventListener('blur', () => { if ($('#suPw2').value) pwMatch(true); });
+
   $('#signupForm').addEventListener('submit', (e) => {
     e.preventDefault();
+    if ($('#suPw').value.length < 8) {
+      $('#signupError').textContent = 'Use a password of at least 8 characters.';
+      $('#suPw').focus(); return;
+    }
+    if (!pwMatch(true)) {
+      $('#signupError').textContent = $('#suPw2').value ? 'Passwords don\'t match. Please type the same password in both fields.' : 'Type your password again to confirm it.';
+      $('#suPw2').focus(); return;
+    }
     if (!$('#suConsent').checked) {
       $('#signupError').textContent = 'Please agree to the Terms of Service and Privacy Notice to create your account.';
       return;
@@ -74,7 +100,8 @@
       name: $('#suName').value.trim(),
       phone: $('#suPhone').value.replace(/\s/g, ''),
       email: $('#suEmail').value.trim(),
-      password: $('#suPw').value
+      password: $('#suPw').value,
+      passwordConfirm: $('#suPw2').value
     }, $('#signupError'), e.submitter || $('#signupForm button[type=submit]'));
   });
 
