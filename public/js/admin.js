@@ -1421,7 +1421,6 @@
       <div><span>Customer</span><b>${esc(c.name)}</b> · +63 ${esc(c.phone)}${c.company ? ' · ' + esc(c.company) : ''}</div>
       <div><span>Route</span>${esc(short(b.pickup.label))} → ${esc(short(last.label))}${b.destinations.length > 1 ? ` (${b.destinations.length} drop-offs)` : ''}</div>
       <div><span>Vehicle</span>${esc(b.quote.vehicle ? b.quote.vehicle.name : '')}${b.fullDay ? ' · Full Day' : ''}</div>
-      <div><span>Price</span><b>${peso(b.quote.total)}</b> · same as the cancelled order</div>
       ${b.paidAt ? '<div class="rebook-paid">Payment received for the cancelled order moves to the new order.</div>' : ''}`;
     const same = $('#rebookSame');
     same.disabled = !sameOk;
@@ -1431,9 +1430,22 @@
     const base = sameOk ? new Date(b.pickupAt).getTime() : Date.now() + 2 * 3600000;
     dt.min = phLocal(Date.now()); dt.value = phLocal(Math.ceil(base / 1800000) * 1800000);
     syncRebookWhen();
+    state.rebookTotal = b.quote.total;
+    $('#rebookTotal').value = b.quote.total.toFixed(2);
+    syncRebookTotal();
     $('#rebookError').textContent = '';
     $('#rebookGo').disabled = false;
     openModal($('#rebookSheet'));
+  }
+  function syncRebookTotal() {
+    $('#rebookError').textContent = '';
+    const raw = $('#rebookTotal').value.trim();
+    const t = Number(raw.replace(/,/g, ''));
+    const note = $('#rebookTotalNote');
+    if (!raw || !(t > 0)) { note.textContent = 'Enter the amount the customer will pay.'; note.className = 'rebook-note bad'; return; }
+    const same = Math.abs(t - state.rebookTotal) < 0.005;
+    note.textContent = same ? 'Same as the cancelled order.' : `Changed from ${peso(state.rebookTotal)} (${t > state.rebookTotal ? '+' : '−'}${peso(Math.abs(t - state.rebookTotal))}).`;
+    note.className = 'rebook-note' + (same ? '' : ' changed');
   }
   function syncRebookWhen() {
     const v = ($('input[name=rebookWhen]:checked') || {}).value;
@@ -1448,9 +1460,11 @@
       if (!raw) { $('#rebookError').textContent = 'Choose the pick-up date and time.'; return; }
       pickup = new Date(raw + ':00+08:00').toISOString();     // the input is Manila time
     }
+    const total = Number($('#rebookTotal').value.trim().replace(/,/g, ''));
+    if (!(total > 0)) { $('#rebookError').textContent = 'Enter a valid amount.'; $('#rebookTotal').focus(); return; }
     const btn = $('#rebookGo'); btn.disabled = true;
     try {
-      const r = await api('/api/admin/bookings/' + encodeURIComponent(id) + '/rebook', { method: 'POST', body: JSON.stringify({ pickup }) });
+      const r = await api('/api/admin/bookings/' + encodeURIComponent(id) + '/rebook', { method: 'POST', body: JSON.stringify({ pickup, total }) });
       const i = state.bookings.findIndex((b) => b.id === id);
       if (i >= 0) state.bookings[i] = r.original;
       state.bookings.unshift(r.booking);
@@ -1459,7 +1473,7 @@
       closeModal($('#rebookSheet'));
       if ($('#detailSheet').classList.contains('open')) closeModal($('#detailSheet'));
       render();
-      toast(`Rebooked as ${r.booking.id} — now Finding driver.`);
+      toast(`Rebooked as ${r.booking.id} at ${peso(r.booking.quote.total)} — now Finding driver.`);
       goToOrder(r.booking.id);
     } catch (err) {
       $('#rebookError').textContent = err.message;
@@ -1588,6 +1602,7 @@
 
     $('#rebookGo').addEventListener('click', submitRebook);
     $$('input[name=rebookWhen]').forEach((r) => r.addEventListener('change', syncRebookWhen));
+    $('#rebookTotal').addEventListener('input', syncRebookTotal);
 
     $$('.modal-backdrop').forEach((bd) => bd.addEventListener('click', (e) => {
       if (e.target === bd || e.target.closest('[data-close]')) closeModal(bd);

@@ -412,6 +412,9 @@
     <div class="modal-body">
       <p class="muted">Creates a new order with a new reference, ready for a driver. The cancelled order stays in your records, linked to the new one.</p>
       <div class="rebook-info" id="rebookInfo"></div>
+      <label class="rebook-q" for="rebookTotal">Amount</label>
+      <div class="rebook-amt"><span>₱</span><input type="text" inputmode="decimal" class="input" id="rebookTotal" autocomplete="off" aria-describedby="rebookTotalNote"></div>
+      <p class="rebook-note" id="rebookTotalNote"></p>
       <p class="rebook-q">Pick-up time</p>
       <label class="rebook-opt"><input type="radio" name="rebookWhen" value="same" id="rebookSame"> <span id="rebookSameText">Same pick-up time</span></label>
       <label class="rebook-opt"><input type="radio" name="rebookWhen" value="asap"> <span>ASAP — now</span></label>

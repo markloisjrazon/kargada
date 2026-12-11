@@ -822,6 +822,18 @@ function apiAdminSetPrice(res, id, body, user) {
   if (booking.status === 'CANCELLED' || booking.status === 'COMPLETED') {
     return sendJson(res, 409, { error: 'Prices can only be changed before the order is completed.' });
   }
+  const r = newPrice(booking, body, user);
+  if (r.error) return sendJson(res, 400, { error: r.error });
+  store.updateBooking(id, { quote: r.quote, pricing: r.pricing, priceUpdatedAt: r.entry.at });
+  console.log('[price]', id, r.entry.from, '->', r.quote.total, 'by', user.email);
+  sendJson(res, 200, withCustomer(store.getBooking(id)));
+}
+
+/**
+ * The admin's new price for an order: by total (what the customer pays) or by
+ * markup over cost. Returns { quote, pricing, entry } or { error }.
+ */
+function newPrice(booking, body, user) {
   // A coupon order: edit the price before the discount, then take the coupon % off again.
   const disc = booking.quote.discount;
   const base = disc ? { ...booking, quote: { ...booking.quote, lines: booking.quote.lines.filter((l) => l.code !== 'DISCOUNT') } } : booking;
@@ -829,15 +841,15 @@ function apiAdminSetPrice(res, id, body, user) {
   let transport;
   if (body.mode === 'markup') {
     const m = Number(body.markupPct);
-    if (!(m >= -50 && m <= 300)) return sendJson(res, 400, { error: 'Markup must be between -50% and 300%.' });
-    if (!(p.cost > 0)) return sendJson(res, 400, { error: 'No rate card cost for this vehicle; set a total instead.' });
+    if (!(m >= -50 && m <= 300)) return { error: 'Markup must be between -50% and 300%.' };
+    if (!(p.cost > 0)) return { error: 'No rate card cost for this vehicle; set a total instead.' };
     transport = r2(p.cost * (1 + m / 100));
   } else {
     const t = Number(body.total);
-    if (!(t > 0 && t < 10000000)) return sendJson(res, 400, { error: 'Enter a valid total price.' });
+    if (!(t > 0 && t < 10000000)) return { error: 'Enter a valid total price.' };
     const gross = promo.grossFor(t, disc);   // the total entered is what the customer pays
     transport = r2(gross - p.others);
-    if (!(transport > 0)) return sendJson(res, 400, { error: 'The total must be more than the extras (' + p.others + ').' });
+    if (!(transport > 0)) return { error: 'The total must be more than the extras (' + p.others + ').' };
   }
   const before = booking.quote.total;
   const repriced = repriceQuote(base.quote, p, transport);
@@ -846,9 +858,7 @@ function apiAdminSetPrice(res, id, body, user) {
     mode: body.mode === 'markup' ? 'markup' : 'total', reason: String(body.reason || '').trim().slice(0, 200) };
   const pricing = { ...(booking.pricing || {}), originalTotal: (booking.pricing && booking.pricing.originalTotal) || before,
     history: [...((booking.pricing && booking.pricing.history) || []), entry] };
-  store.updateBooking(id, { quote, pricing, priceUpdatedAt: entry.at });
-  console.log('[price]', id, before, '->', quote.total, 'by', user.email);
-  sendJson(res, 200, withCustomer(store.getBooking(id)));
+  return { quote, pricing, entry };
 }
 
 // ------------------------------------------------------- driver details --
@@ -1105,11 +1115,23 @@ function apiAdminRebook(res, id, body, user) {
       notes: orig.notes || '',
       quote,
       ...(orig.interisland ? { interisland: copy(orig.interisland) } : {}),
+      ...(orig.vatType ? { vatType: orig.vatType, vatReference: orig.vatReference || '' } : {}),
+      ...(orig.pricing ? { pricing: copy(orig.pricing) } : {}),
       rebookedFrom: orig.id, rebookedAt: at, rebookedBy: user.email,
       // Money already received for the cancelled order moves with the customer.
       ...(orig.paidAt ? { paidAt: orig.paidAt, paidBy: orig.paidBy, paidRef: [orig.paidRef, 'carried from ' + orig.id].filter(Boolean).join(' · ') } : {})
     };
     Object.keys(record).forEach((k) => record[k] === undefined && delete record[k]);
+    // The admin may set a different amount for the new order.
+    if (body.total != null && body.total !== '') {
+      const t = Math.round(Number(body.total) * 100) / 100;
+      if (!(t > 0)) return sendJson(res, 400, { error: 'Enter a valid amount.' });
+      if (Math.abs(t - quote.total) > 0.009) {
+        const r = newPrice(record, { mode: 'total', total: t, reason: 'Rebooking of ' + orig.id }, user);
+        if (r.error) return sendJson(res, 400, { error: r.error });
+        record.quote = r.quote; record.pricing = r.pricing; record.priceUpdatedAt = r.entry.at;
+      }
+    }
     const nb = store.createBooking(record);
     store.updateBooking(orig.id, { rebookedAs: nb.id, rebookedAt: at, rebookedBy: user.email });
     sendJson(res, 201, { booking: withCustomer(nb), original: withCustomer(store.getBooking(orig.id)) });
