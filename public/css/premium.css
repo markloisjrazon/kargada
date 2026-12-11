@@ -145,27 +145,6 @@ body { background: var(--canvas); color: var(--ink); letter-spacing: -.005em; }
 
 @media (prefers-reduced-motion: reduce) { .vcard, .vcard-art .v3, .btn { transition: none; } }
 
-/* greeting at the top of the booking panel */
-.book-hello { position: relative; margin: -22px -24px 20px; padding: 22px 24px 22px; overflow: hidden; color: #fff;
-  background: radial-gradient(500px 200px at 100% 0%, rgba(94, 225, 255, .28), transparent 70%),
-              linear-gradient(120deg, #0f1f5c 0%, #1a3fd6 100%); }
-.book-hello::after { content: ''; position: absolute; inset: 0; pointer-events: none;
-  background-image: radial-gradient(rgba(255, 255, 255, .10) 1px, transparent 1.4px); background-size: 22px 22px;
-  -webkit-mask-image: linear-gradient(90deg, transparent, #000); mask-image: linear-gradient(90deg, transparent, #000); }
-.bh-kicker { position: relative; display: inline-flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #cfe0ff; }
-.bh-live { width: 8px; height: 8px; border-radius: 50%; background: #35d07f; animation: asPing 2s infinite; }
-.bh-title { position: relative; margin: 0; font-size: 23px; line-height: 1.2; font-weight: 800; letter-spacing: -.02em; max-width: 30ch; }
-.bh-sub { position: relative; margin: 8px 0 0; font-size: 13px; color: #b9c9f5; }
-@keyframes asPing { 0% { box-shadow: 0 0 0 0 rgba(53, 208, 127, .55); } 80%, 100% { box-shadow: 0 0 0 10px rgba(53, 208, 127, 0); } }
-
-/* chips floating over the map */
-.map-chips { position: absolute; top: 16px; left: 22px; z-index: 3; display: flex; gap: 8px; flex-wrap: wrap; pointer-events: none; }
-.mc { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 14px; border-radius: 999px; font-size: 12.5px; font-weight: 700; color: #0f1730;
-  background: rgba(255, 255, 255, .82); border: 1px solid rgba(255, 255, 255, .9); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); box-shadow: 0 8px 22px rgba(15, 23, 48, .14); }
-.mc-dot { width: 8px; height: 8px; border-radius: 50%; background: #1f51ff; box-shadow: 0 0 0 4px rgba(31, 81, 255, .16); }
-.mc-dot.ok { background: #18a058; box-shadow: 0 0 0 4px rgba(24, 160, 88, .16); }
-@media (max-width: 860px) { .map-chips { display: none; } .book-hello { margin: -16px -16px 16px; padding: 18px 16px; } .bh-title { font-size: 20px; } }
-
 /* phone: keep the original ☰ / logo / bell layout, in the navy theme */
 @media (max-width: 860px) {
   .topbar { background: linear-gradient(100deg, #0b1435 0%, #13308f 100%); padding: 0 8px; gap: 0; }
@@ -173,10 +152,62 @@ body { background: var(--canvas); color: var(--ink); letter-spacing: -.005em; }
   .topbar .brand-name { letter-spacing: .12em; font-size: 15px; }
   .topbar .brand-mark { width: 28px; height: 28px; }
   .mode-wrap { background: none; }
-  .book-hello { margin: -8px -16px 14px; }
   .nav-drawer .nd-head { background: transparent; }
   .nav-drawer .nd-list .tab.nd-item, .nav-drawer .nd-item { color: #c9d4f5; }
   .nav-drawer .tab.nd-item.active { background: #fff; color: #0f1730; }
   .nav-drawer .nd-foot { border-top-color: rgba(255, 255, 255, .1); }
 }
-@media (max-width: 860px) { .book-hello { margin: 6px 0 14px; border-radius: 18px; box-shadow: 0 12px 28px rgba(19, 48, 143, .25); } }
+
+/* ---------------- clean-up pass: less clutter, clear labels, no overlaps ---------------- */
+/* Ride isn't available yet — don't spend space on a switch with one usable option */
+.mode-wrap { display: none !important; }
+.panel-scroll { padding-top: 20px; }
+.route-card { margin-top: 0; }
+
+/* vehicles: a tidy grid (no side arrows covering cards); first 6, then "See all" */
+.veh-carousel { margin: 0; }
+.veh-nav { display: none !important; }
+.veh-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; overflow: visible; padding: 2px 0 4px; scroll-snap-type: none; }
+.veh-strip:not(.show-all) .vcard.extra { display: none; }
+.vcard { flex: none; height: auto; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 2px; padding: 12px 10px 14px; text-align: center; }
+.vcard-art { width: 100%; height: 78px; flex: none; display: grid; place-items: center; }
+.vcard-art .v3 { width: 120px; height: 76px; }
+.vcard-name { font-size: 14px; font-weight: 800; min-height: 0; display: block; line-height: 1.25; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.vcard-cap { font-size: 12px; color: var(--muted); font-weight: 600; }
+.vcard-price { margin-top: 6px; font-size: 13px; font-weight: 800; color: var(--brand); white-space: nowrap; }
+.vcard.selected::after { top: 10px; left: auto; right: 10px; }
+.veh-more { display: flex !important; align-items: center; justify-content: center; gap: 6px; width: 100%; height: 44px; margin-top: 12px;
+  border-radius: 12px; background: #fff; border: 1.5px solid var(--line); color: var(--brand); font-weight: 700; font-size: 14px; box-shadow: var(--shadow); }
+.veh-more[hidden] { display: none !important; }
+.veh-more:hover { border-color: #c9d6ff; background: #f7f9ff; }
+
+/* footer: one message only — the button hint replaces "Set a route…" when both would say the same */
+.panel-foot:has(.next-hint:not(:empty)) .total-meta { display: none; }
+.next-hint { color: var(--muted); font-weight: 600; }
+
+/* phones: vehicles as two-column rows with art on the left */
+@media (max-width: 860px) {
+  .veh-strip { grid-template-columns: 1fr 1fr; }
+  .vcard { display: grid; grid-template-columns: 58px 1fr; grid-template-rows: auto auto auto; align-content: center; column-gap: 10px; row-gap: 0; text-align: left; padding: 12px; }
+  .vcard-art { grid-row: 1 / span 3; width: 58px; height: 44px; }
+  .vcard-art .v3 { width: 58px !important; height: 40px !important; }
+  .vcard > .vcard-name, .vcard > .vcard-cap, .vcard > .vcard-price { grid-column: 2; margin: 0; }
+  .vcard-name { font-size: 13.5px; }
+  .vcard-price { font-size: 12.5px; margin-top: 2px; }
+  .vcard.selected::after { top: 6px; right: 6px; width: 18px; height: 18px; font-size: 10px; }
+  .panel-scroll { padding-top: 14px; }
+}
+@media (max-width: 860px) {
+  .vcard { grid-template-columns: 50px minmax(0, 1fr); column-gap: 8px; padding: 12px 10px; overflow: hidden; }
+  .vcard-art { width: 50px; } .vcard-art .v3 { width: 50px !important; height: 36px !important; }
+  .vcard > .vcard-name, .vcard > .vcard-cap, .vcard > .vcard-price { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .vcard-price { font-size: 12px; }
+  .vcard.selected .vcard-name { padding-right: 18px; }
+}
+/* phones: same stacked card as desktop (image on top), two per row — nothing can overlap */
+@media (max-width: 860px) {
+  .vcard { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 10px 8px 12px; gap: 1px; }
+  .vcard-art { width: 100%; height: 64px; overflow: hidden; }
+  .vcard-art .v3, .vcard-art svg, .vcard-art img { width: 96px !important; height: 62px !important; max-width: 100%; object-fit: contain; }
+  .vcard.selected .vcard-name { padding-right: 0; }
+}

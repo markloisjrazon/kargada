@@ -731,9 +731,9 @@
         return `
         <button class="vcard${on ? ' selected' : ''}${idx >= 6 ? ' extra' : ''}" data-id="${v.id}" role="option" aria-selected="${on}">
           <span class="vcard-art">${art3d(v)}</span>
-          <span class="vcard-warn" title="${esc(cargoLimits(v).full)}" aria-label="${esc(cargoLimits(v).short)}">!</span>
-          <span class="vcard-name">${v.capacityKg.toLocaleString()} kg ${esc(cardName(v))}</span>
-          <span class="vcard-price">${est ? peso(est) : '<small>from</small> ' + peso(v.baseFare)}</span>
+          <span class="vcard-name">${esc(cardName(v))}</span>
+          <span class="vcard-cap">Up to ${v.capacityKg >= 1000 ? (v.capacityKg / 1000).toLocaleString() + (v.capacityKg === 1000 ? ' ton' : ' tons') : v.capacityKg.toLocaleString() + ' kg'}</span>
+          <span class="vcard-price">${est ? peso(est) : 'from ' + peso(v.baseFare)}</span>
         </button>`;
       })
       .join('');
@@ -3043,8 +3043,6 @@
       const me = await api('/api/auth/me');
       state.user = me.user;
       $('#whoAmI').textContent = me.user.name;
-      { const h = new Date().getHours(); const first = String(me.user.name || '').trim().split(/\s+/)[0]; const el = $('#bookHello');
-        if (el && first) el.textContent = (h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening') + ', ' + first + '. Where are we moving today?'; }
       $('#whoAmI').dataset.initials = String(me.user.name || '').trim().split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
       $('#adminLink').hidden = me.user.role !== 'admin' && me.user.role !== 'staff';
       $('#ndAdmin').hidden = $('#adminLink').hidden;
