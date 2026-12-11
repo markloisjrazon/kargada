@@ -319,7 +319,7 @@
     const kv = (k, v) => (v ? `<div class="kv"><span>${k}</span><span>${v}</span></div>` : '');
     $('#detailTitle').textContent = 'Order ' + b.id;
     $('#detailStatus').textContent = LABEL[b.status] || b.status;
-    $('#detailBody').innerHTML = `
+    $('#detailBody').innerHTML = `<div class="dt-grid"><div class="dt-col">
       <h4 class="mini-title">Customer</h4>
       ${kv('Name', esc(c.name))}${kv('Mobile', '+63 ' + esc(c.phone))}${kv('Email', esc(c.email))}
       ${kv('Company', esc(c.company))}${kv('Address', esc(c.address))}${kv('TIN', esc(c.tin))}
@@ -357,6 +357,7 @@
       ${b.interisland || (b.quote && b.quote.interisland) ? '' : `<h4 class="mini-title">Transportify</h4><div id="adminCarrier">${carrierBlock(b)}</div>`}
       <h4 class="mini-title">Live tracking</h4>
       <div id="adminTrack">${trackBlock(b)}</div>
+      </div><div class="dt-col">
       <h4 class="mini-title">Charges</h4>
       ${b.pricingInfo && b.pricingInfo.cost ? `<div class="kv admin-only"><span>Your cost · margin</span><span>${peso(b.pricingInfo.cost)} · <b class="${b.pricingInfo.margin < 0 ? 'neg' : 'pos'}">${peso(b.pricingInfo.margin)}</b> (${b.pricingInfo.markupPct}%)</span></div>` : ''}
       ${(b.pricingInfo && b.pricingInfo.history || []).map((h) => `<div class="kv admin-only"><span>Price changed ${when(h.at)}</span><span>${peso(h.from)} → ${peso(h.to)} · ${esc(h.by)}</span></div>`).join('')}
@@ -384,7 +385,8 @@
       ${kv('Rebooked from', b.rebookedFrom && esc(b.rebookedFrom) + ' · ' + when(b.rebookedAt) + ' by ' + esc(b.rebookedBy || '—'))}
       ${kv('Rebooked as', b.rebookedAs && esc(b.rebookedAs) + ' · ' + when(b.rebookedAt) + ' by ' + esc(b.rebookedBy || '—'))}
       ${kv('Cancelled', b.cancelledAt && when(b.cancelledAt) + ' by ' + esc(b.cancelledBy || '—') + (b.cancelReason ? ' · ' + esc(b.cancelReason) : ''))}
-      <div id="adminChat"></div>`;
+      <div id="adminChat"></div>
+      </div></div>`;
     $('#detailFoot').innerHTML = actionButtons(b, true);
     wireTrack(b);
     wireCarrier(b);
