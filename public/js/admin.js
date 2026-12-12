@@ -301,7 +301,7 @@
     if (tab === 'operations') window.KargadaOps.load();
     $('#pageTitle').textContent = { orders: 'Orders', dispatch: 'Dispatch Center', notifications: 'Notification Center', customers: 'Customers', rates: 'Rates', drivers: 'Drivers', partners: 'Trucking partners', finance: 'Finance', operations: 'Operations' }[tab];
     if (tab === 'dispatch') window.KargadaDispatch.load();
-    if (tab === 'drivers') loadDrivers();
+    if (tab === 'drivers') { loadDrivers(); window.KargadaApps && window.KargadaApps.load(); }
     if (tab === 'partners') loadPartners();
     if (tab === 'customers') loadCustomers();
     if (tab === 'rates') loadRates();

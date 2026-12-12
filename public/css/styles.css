@@ -2647,3 +2647,26 @@ body.tab-dispatch .admin-head { display: none; }
 .dsp-mode-banner b { color: #0f1730; }
 @media (max-width: 1100px) { .ops-modes { grid-template-columns: 1fr 1fr; } }
 @media (max-width: 760px) { .ops-grid { grid-template-columns: 1fr; } .ops-modes { grid-template-columns: 1fr; } .ops-row { grid-template-columns: 1fr; } .ops-stats { grid-template-columns: 1fr 1fr; } .ops-table { display: block; overflow-x: auto; } }
+
+/* Admin — driver partner applications */
+.app-panel { margin: 0 0 22px; padding: 18px 20px; border-radius: 18px; background: #fff; border: 1px solid #e4e8f0; box-shadow: 0 6px 18px rgba(15,23,48,.05); }
+.app-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 14px; flex-wrap: wrap; margin-bottom: 10px; }
+.app-head h2 { margin: 0; font-size: 18px; }
+.seg-row { display: flex; gap: 4px; padding: 4px; border-radius: 12px; background: #eef1f7; }
+.seg-row .seg { border: 0; background: transparent; padding: 7px 12px; border-radius: 9px; font-weight: 700; color: #4a5468; cursor: pointer; }
+.seg-row .seg.active { background: #fff; color: #1f51ff; box-shadow: 0 4px 12px rgba(15,23,48,.08); }
+.app-card { border: 1px solid #e4e8f0; border-radius: 14px; padding: 14px 16px; margin: 10px 0; }
+.app-card header small { display: block; color: #8a93a6; margin-top: 2px; }
+.app-card .pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700; background: #eef1f7; color: #4a5468; margin-left: 6px; }
+.app-card .pill.amber { background: #fff4e0; color: #b26a00; } .app-card .pill.green { background: #e3f7ec; color: #18a058; }
+.app-card .pill.red { background: #fdecea; color: #b42318; } .app-card .pill.violet { background: #f1ecff; color: #6941c6; }
+.app-kv { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 18px; margin: 12px 0; }
+.app-kv div { display: grid; grid-template-columns: 90px 1fr; gap: 8px; font-size: 13.5px; } .app-kv dt { color: #8a93a6; } .app-kv dd { margin: 0; }
+.app-docs { display: flex; gap: 8px; flex-wrap: wrap; }
+.app-doc { padding: 6px 10px; border-radius: 9px; background: #f3f6ff; border: 1px solid #dfe7ff; font-size: 13px; text-decoration: none; color: #1f3a8a; }
+.app-doc.missing { background: #fdf3f2; border-color: #f6d4d0; color: #b42318; }
+.app-review { margin: 10px 0 0; font-size: 13px; color: #4a5468; }
+.app-act { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+@media (max-width: 760px) { .app-kv { grid-template-columns: 1fr; } }
+.ops-apps { margin: 6px 0; font-size: 13px; color: #4a5468; }
+.seg-row .seg { white-space: nowrap; }

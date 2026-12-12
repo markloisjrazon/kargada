@@ -103,8 +103,10 @@
           <div><b>${comp.ok || 0}</b><span>Documents complete</span></div>
           <div><b>${(comp.expiring || 0) + (comp.expired || 0)}</b><span>Expiring / expired</span></div>
           <div><b>${n.withPhone}</b><span>With mobile number</span></div>
-          <div><b>${n.selfRegistered}</b><span>Self-registered partners</span></div>
+          <div><b>${n.selfRegistered}</b><span>Verified self-registered partners</span></div>
         </div>
+        ${n.applications ? `<p class="ops-apps">Applications: <b>${n.applications.started}</b> started · <b>${n.applications.submitted}</b> submitted · <b>${n.applications.pending}</b> waiting · <b>${n.applications.verified}</b> verified${n.applications.conversionPct != null ? ` · ${n.applications.conversionPct}% submit after starting` : ''}${n.applications.approvalPct != null ? ` · ${n.applications.approvalPct}% approved` : ''}</p>` : ''}
+        ${n.verifiedByProvince && n.verifiedByProvince.length ? `<p class="ops-apps">Verified partners by province: ${n.verifiedByProvince.map((x) => esc(x.province) + ' ' + x.count).join(' · ')}</p>` : ''}
         ${n.byVehicle.length ? `<ul class="ops-bars">${n.byVehicle.map((v) => `<li><span>${esc(v.vehicle)}</span><i style="--w:${Math.max(6, Math.round(v.count / Math.max(...n.byVehicle.map((x) => x.count)) * 100))}%"></i><b>${v.count}</b></li>`).join('')}</ul>` : ''}
         <p class="muted small">${esc(n.note)}</p></section>
 

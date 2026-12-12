@@ -273,6 +273,11 @@
   </div>
 
   <div id="driversSection" hidden>
+    <section class="app-panel" id="appPanel" hidden>
+      <div class="app-head"><div><h2>Driver partner applications</h2><p class="muted small" id="appSummary"></p></div>
+        <div class="seg-row" id="appFilters"><button class="seg active" data-af="open">To review</button><button class="seg" data-af="verified">Verified</button><button class="seg" data-af="all">All</button></div></div>
+      <div id="appList"></div>
+    </section>
     <div class="rates-head">
       <div>
         <p class="muted small rates-intro">Drivers and vehicles you work with. KARGADA blocks approving an order when the driver's license
@@ -667,5 +672,6 @@
 <script src="/js/dispatch.js"></script>
 <script src="/js/notify-center.js"></script>
 <script src="/js/operations.js"></script>
+<script src="/js/applications.js"></script>
 </body>
 </html>

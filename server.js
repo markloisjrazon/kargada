@@ -24,6 +24,7 @@ const notifications = require('./lib/notifications');
 const demo = require('./lib/demo');
 const seo = require('./lib/seo');
 const operations = require('./lib/operations');
+const recruit = require('./lib/recruit');
 const store = require('./lib/store');
 const { renderInvoice, renderQuotation } = require('./lib/invoice');
 const transportify = require('./lib/transportify');
@@ -1764,6 +1765,72 @@ function sampleBooking() {
     driver: { name: 'Melboy C. Gaitera', plateNumber: 'NKR8980', vehicleType: 'Open Truck 21ft' }, paymentMethod: 'bank', trackToken: 'sample-tracking-link' };
 }
 
+// ------------------------------------------------- driver recruitment --
+function sendDoc(res, doc) {
+  res.writeHead(200, { 'Content-Type': doc.type, 'Content-Length': doc.buf.length, 'Cache-Control': 'private, no-store',
+    'X-Content-Type-Options': 'nosniff', 'Content-Disposition': 'inline', 'Content-Security-Policy': "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'" });
+  res.end(doc.buf);
+}
+
+/** The applicant's own application. Registration must be switched on in Operations (team can always test). */
+async function handleDrive(req, res, pathname, user) {
+  const open = operations.isOn('driverRegistration') || isTeam(user);
+  let a = store.getApplicationByUser(user.id);
+  if (req.method === 'GET' && pathname === '/api/drive/me') return sendJson(res, 200, { open, application: a ? recruit.applicantView(a) : null });
+  const doc = pathname.match(/^\/api\/drive\/me\/docs\/([a-z_]+)$/);
+  if (req.method === 'GET' && doc) {
+    const d = a && recruit.readDoc(a, doc[1]);
+    return d ? sendDoc(res, d) : sendJson(res, 404, { error: 'Document not found.' });
+  }
+  if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
+  if (!/application\/json/.test(String(req.headers['content-type'] || ''))) return sendJson(res, 415, { error: 'JSON required' });
+  if (!open) return sendJson(res, 403, { error: 'Driver registration is not open yet. Please check back soon.' });
+  const body = await readBody(req, pathname === '/api/drive/me/doc' ? 5 * 1024 * 1024 : 64 * 1024).catch((e) => ({ __err: e }));
+  if (body.__err) return sendJson(res, body.__err.statusCode || 400, { error: body.__err.statusCode === 413 ? 'The file is too big — keep it under 3.5 MB.' : 'Could not read the request.' });
+  try {
+    if (!a) a = store.saveApplication(recruit.blank(user));
+    if (pathname === '/api/drive/me') recruit.update(a, body);
+    else if (pathname === '/api/drive/me/doc') recruit.addDoc(a, String(body.kind || ''), body.dataUrl, body.name);
+    else if (pathname === '/api/drive/me/submit') {
+      recruit.submit(a, { consent: body.consent, ip: clientIp(req) });
+      store.addConsent({ userId: user.id, context: 'driver_application', ref: a.id, documents: { privacy: legal.LEGAL_VERSIONS.privacy },
+        ip: clientIp(req), userAgent: String(req.headers['user-agent'] || '').slice(0, 300) });
+      console.log('[recruit] application submitted', a.id);
+    } else return sendJson(res, 404, { error: 'Not found' });
+    store.saveApplication(a);
+    return sendJson(res, 200, { open, application: recruit.applicantView(a) });
+  } catch (err) { return sendJson(res, 400, { error: err.message, missing: err.missing }); }
+}
+
+async function handleDriveAdmin(req, res, pathname, user) {
+  if (req.method === 'GET' && pathname === '/api/admin/drive/applications') {
+    const list = store.listApplications().filter((a) => a.status !== 'draft').map(recruit.adminView)
+      .sort((x, z) => String(z.submittedAt || '').localeCompare(String(x.submittedAt || '')));
+    const drafts = store.listApplications().filter((a) => a.status === 'draft').length;
+    return sendJson(res, 200, { applications: list, drafts, open: operations.isOn('driverRegistration'), statuses: recruit.STATUS, docs: recruit.DOCS });
+  }
+  const doc = pathname.match(/^\/api\/admin\/drive\/applications\/([A-Z0-9]+)\/docs\/([a-z_]+)$/);
+  if (req.method === 'GET' && doc) {
+    const a = store.getApplication(doc[1]);
+    const d = a && recruit.readDoc(a, doc[2]);
+    return d ? sendDoc(res, d) : sendJson(res, 404, { error: 'Document not found.' });
+  }
+  const rv = pathname.match(/^\/api\/admin\/drive\/applications\/([A-Z0-9]+)\/review$/);
+  if (req.method === 'POST' && rv) {
+    if (!/application\/json/.test(String(req.headers['content-type'] || ''))) return sendJson(res, 415, { error: 'JSON required' });
+    const body = await readBody(req);
+    const a = store.getApplication(rv[1]);
+    if (!a) return sendJson(res, 404, { error: 'Application not found.' });
+    try {
+      recruit.review(a, { decision: String(body.decision || ''), note: body.note, by: user.email });
+      store.saveApplication(a);
+      console.log('[recruit]', a.id, '→', a.status, 'by', user.email);
+      return sendJson(res, 200, { application: recruit.adminView(a) });
+    } catch (err) { return sendJson(res, 400, { error: err.message }); }
+  }
+  return sendJson(res, 404, { error: 'Not found' });
+}
+
 // ------------------------------------------------- operational settings --
 /** Driver network, from the real driver register (no estimates). */
 function driverNetwork() {
@@ -1779,9 +1846,17 @@ function driverNetwork() {
     if (d.phone) withPhone++;
     if (recent.has(String(d.id).toLowerCase()) || recent.has(((d.name || '') + '|' + (d.plateNumber || '')).toLowerCase())) active++;
   }
+  const apps = store.listApplications();
+  const count = (st) => apps.filter((a) => a.status === st).length;
+  const prov = {};
+  apps.filter((a) => a.status === 'verified').forEach((a) => { const k = (a.personal.province || 'Not given').trim(); prov[k] = (prov[k] || 0) + 1; });
+  const submittedEver = apps.filter((a) => a.submittedAt).length;
   return { total: list.length, withPhone, activeLast30: active, compliance: comp,
     byVehicle: Object.entries(by).sort((a, z) => z[1] - a[1]).map(([vehicle, count]) => ({ vehicle, count })),
-    selfRegistered: 0, note: 'These are drivers saved by your team from fulfilled bookings (mostly Transportify drivers). Self-registered KARGADA driver partners appear here once driver registration is built and switched on.' };
+    selfRegistered: count('verified'), applications: { started: apps.length, submitted: submittedEver, pending: count('submitted'), needsChanges: count('needs_changes'), verified: count('verified'), rejected: count('rejected'),
+      conversionPct: apps.length ? Math.round(submittedEver / apps.length * 100) : null, approvalPct: submittedEver ? Math.round(count('verified') / submittedEver * 100) : null },
+    verifiedByProvince: Object.entries(prov).sort((a, z) => z[1] - a[1]).map(([province, n]) => ({ province, count: n })),
+    note: 'The register lists drivers your team saved from fulfilled bookings (mostly Transportify drivers). Self-registered partners are counted from applications.' };
 }
 
 /** Fulfillment money for the last N days, split by who fulfilled the trip. */
@@ -2530,6 +2605,13 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 405, { error: 'Method not allowed' });
     }
     if (req.method === 'GET' && pathname === '/api/legal') return sendJson(res, 200, legal.publicInfo());
+    if (req.method === 'GET' && pathname === '/api/drive/config') {
+      return sendJson(res, 200, { open: operations.isOn('driverRegistration') || isTeam(user), recruiting: operations.isOn('driverRecruitment'), loggedIn: !!user, ...recruit.config() });
+    }
+    if (pathname.startsWith('/api/drive/')) {
+      if (!user) return sendJson(res, 401, { error: 'Please log in or create an account first.' });
+      return await handleDrive(req, res, pathname, user);
+    }
 
     if (pathname.startsWith('/api/')) {
       if (!user) return sendJson(res, 401, { error: 'Please log in.' });
@@ -2559,6 +2641,10 @@ const server = http.createServer(async (req, res) => {
         if (body.all === true) store.updateUser(user.id, { notifSeenAt: new Date().toISOString(), notifRead: [] });
         else if (Array.isArray(body.ids)) store.updateUser(user.id, { notifRead: [...new Set([...(user.notifRead || []), ...body.ids.map(String).slice(0, 200)])].slice(-1000) });
         return sendJson(res, 200, adminNotifications(store.getUser(user.id)));
+      }
+      if (pathname.startsWith('/api/admin/drive/')) {
+        if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
+        return await handleDriveAdmin(req, res, pathname, user);
       }
       if (pathname === '/api/admin/operations' || pathname.startsWith('/api/admin/operations/')) {
         if (!isOwner) return sendJson(res, 403, { error: 'Only the Admin (owner) can view and change operational settings.' });
@@ -2899,6 +2985,12 @@ const server = http.createServer(async (req, res) => {
       if (pathname === '/robots.txt') { res.setHeader('Cache-Control', 'public, max-age=3600'); return sendText(res, 200, seo.robots(), 'text/plain; charset=utf-8'); }
       if (pathname === '/sitemap.xml') { res.setHeader('Cache-Control', 'public, max-age=3600'); return sendText(res, 200, seo.sitemap(), 'application/xml; charset=utf-8'); }
       if (pathname === '/favicon.ico') return serveStatic(req, res, '/brand/favicon.ico');
+      if (pathname === '/drive') {
+        if (!operations.isOn('driverRecruitment') && !isTeam(user)) return sendText(res, 404, 'Not found', 'text/plain; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache');
+        return sendText(res, 200, seo.renderDrive({ open: operations.isOn('driverRegistration'), founding: recruit.config().founding }), 'text/html; charset=utf-8');
+      }
+      if (pathname === '/drive/apply') return serveStatic(req, res, '/drive.html');
       // Logged-out visitors (and Google) get the public homepage; logged-in customers get the app as before.
       if (seo.PATHS.includes(pathname) && (pathname !== '/' || !user)) {
         res.setHeader('Cache-Control', 'no-cache');
