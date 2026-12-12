@@ -110,6 +110,13 @@
     $('#dspFPay').innerHTML += Object.entries(S.cfg.payStatuses).map(([k, t]) => opt(k, t)).join('');
     document.body.classList.toggle('dsp-owner', S.cfg.owner);
     $('#dspSettingsBtn').hidden = !S.cfg.owner;
+    if (S.cfg.fulfillmentMode) {
+      const b = $('#dspModeBanner');
+      b.innerHTML = S.cfg.fulfillmentMode === 'EXTERNAL_ONLY'
+        ? '<span>Fulfillment mode: <b>External only</b> — every booking here is fulfilled by Transportify or a saved trucking partner, not by KARGADA-accredited drivers.</span>'
+        : `<span>Fulfillment mode: <b>${esc(S.cfg.fulfillmentModeLabel)}</b></span>`;
+      b.hidden = false;
+    }
     $('#dspMode').innerHTML = `<i></i>${S.cfg.modes.transportify === 'API' ? 'API mode' : 'Manual mode'}`;
     $('#dspMode').title = S.cfg.modes.note;
     let t;

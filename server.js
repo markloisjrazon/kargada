@@ -23,6 +23,7 @@ const dispatchProviders = require('./lib/dispatch-providers');
 const notifications = require('./lib/notifications');
 const demo = require('./lib/demo');
 const seo = require('./lib/seo');
+const operations = require('./lib/operations');
 const store = require('./lib/store');
 const { renderInvoice, renderQuotation } = require('./lib/invoice');
 const transportify = require('./lib/transportify');
@@ -1286,7 +1287,7 @@ function dispatchConfig(user) {
     statuses: dispatch.STATUS, flow: dispatch.FLOW, providerTypes: dispatch.PROVIDER_TYPES, providerStatuses: dispatch.PROVIDER_STATUS,
     partners: store.listPartners().map((p) => ({ id: p.id, name: p.name })),
     vehicles: fleet.FLEET.map((v) => ({ id: v.id, name: v.name })),
-    payStatuses: PAY_STATUS_LABEL, thresholds: dispatch.thresholds(), owner: user.role === 'admin',
+    payStatuses: PAY_STATUS_LABEL, thresholds: dispatch.thresholds(), owner: user.role === 'admin', fulfillmentMode: operations.mode(), fulfillmentModeLabel: operations.MODES[operations.mode()].label,
     transportifyUrl: TRANSPORTIFY_WEB(), modes: dispatchProviders.modes()
   };
 }
@@ -1761,6 +1762,63 @@ function sampleBooking() {
     contact: { name: 'Juan Dela Cruz', company: 'Sample Trading Co.' }, pickup: { label: 'Santa Maria, Bulacan' },
     destinations: [{ label: 'Novaliches, Quezon City' }, { label: 'Fairview, Quezon City' }], quote: { total: 13575, vehicle: { name: 'Open Truck 21ft' } },
     driver: { name: 'Melboy C. Gaitera', plateNumber: 'NKR8980', vehicleType: 'Open Truck 21ft' }, paymentMethod: 'bank', trackToken: 'sample-tracking-link' };
+}
+
+// ------------------------------------------------- operational settings --
+/** Driver network, from the real driver register (no estimates). */
+function driverNetwork() {
+  const list = store.listDrivers();
+  const since = Date.now() - 30 * 86400000;
+  const recent = new Set(store.listBookings(5000).filter((b) => b.driver && Date.parse(b.confirmedAt || b.createdAt) > since)
+    .flatMap((b) => [String(b.driver.savedDriverId || ''), ((b.driver.name || '') + '|' + (b.driver.plateNumber || ''))].filter(Boolean).map((k) => k.toLowerCase())));
+  const by = {}; const comp = { ok: 0, expiring: 0, expired: 0, incomplete: 0 };
+  let withPhone = 0, active = 0;
+  for (const d of list) {
+    const c = compliance(d).status; comp[c] = (comp[c] || 0) + 1;
+    const v = d.vehicleType || 'Not recorded'; by[v] = (by[v] || 0) + 1;
+    if (d.phone) withPhone++;
+    if (recent.has(String(d.id).toLowerCase()) || recent.has(((d.name || '') + '|' + (d.plateNumber || '')).toLowerCase())) active++;
+  }
+  return { total: list.length, withPhone, activeLast30: active, compliance: comp,
+    byVehicle: Object.entries(by).sort((a, z) => z[1] - a[1]).map(([vehicle, count]) => ({ vehicle, count })),
+    selfRegistered: 0, note: 'These are drivers saved by your team from fulfilled bookings (mostly Transportify drivers). Self-registered KARGADA driver partners appear here once driver registration is built and switched on.' };
+}
+
+/** Fulfillment money for the last N days, split by who fulfilled the trip. */
+function fulfillmentSummary(days = 30) {
+  const since = Date.now() - days * 86400000;
+  const rows = {};
+  for (const b of store.listBookings(5000)) {
+    if (b.status === 'CANCELLED' || Date.parse(b.createdAt) < since) continue;
+    const rec = dispatch.recordFor(b);
+    const src = rec.provider && rec.provider.type ? rec.provider.type : 'unassigned';
+    const r = rows[src] || (rows[src] = { source: src, label: src === 'unassigned' ? 'Not dispatched yet' : dispatch.PROVIDER_TYPES[src] || src, orders: 0, revenue: 0, providerCost: 0, expenses: 0, costMissing: 0 });
+    r.orders++; r.revenue += Number(b.quote.total) || 0;
+    const cost = rec.external && rec.external.cost != null ? Number(rec.external.cost) : null;
+    if (cost == null) r.costMissing++; else r.providerCost += cost;
+    r.expenses += (rec.expenses || []).reduce((t, e) => t + (Number(e.amount) || 0), 0);
+  }
+  const list = Object.values(rows).map((r) => ({ ...r, revenue: r2(r.revenue), providerCost: r2(r.providerCost), expenses: r2(r.expenses),
+    margin: r.costMissing ? null : r2(r.revenue - r.providerCost - r.expenses) }));
+  return { days, rows: list, internal: { orders: 0, note: 'No internal (KARGADA driver) trips yet — commission and driver earnings start when internal fulfillment is switched on.' } };
+}
+
+async function handleOperations(req, res, pathname, user) {
+  const view = () => ({ ...operations.config(), network: driverNetwork(), fulfillment: fulfillmentSummary(30) });
+  if (req.method === 'GET' && pathname === '/api/admin/operations') return sendJson(res, 200, view());
+  if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
+  if (!/application\/json/.test(String(req.headers['content-type'] || ''))) return sendJson(res, 415, { error: 'JSON required' });
+  const body = await readBody(req).catch(() => ({}));
+  const ctx = { by: user.email, reason: body.reason };
+  try {
+    if (pathname === '/api/admin/operations/mode') operations.setMode(String(body.mode || ''), { ...ctx, confirm: String(body.confirm || '').trim().toUpperCase() });
+    else if (pathname === '/api/admin/operations/module') operations.setModule(String(body.id || ''), String(body.state || ''), ctx);
+    else if (pathname === '/api/admin/operations/founding') operations.setFounding(body.founding || {}, ctx);
+    else if (pathname === '/api/admin/operations/revert') operations.revert(String(body.id || ''), ctx);
+    else return sendJson(res, 404, { error: 'Not found' });
+    console.log('[operations]', pathname.split('/').pop(), 'by', user.email);
+    return sendJson(res, 200, view());
+  } catch (err) { return sendJson(res, 400, { error: err.message }); }
 }
 
 async function handleDispatch(req, res, url, pathname, user) {
@@ -2501,6 +2559,10 @@ const server = http.createServer(async (req, res) => {
         if (body.all === true) store.updateUser(user.id, { notifSeenAt: new Date().toISOString(), notifRead: [] });
         else if (Array.isArray(body.ids)) store.updateUser(user.id, { notifRead: [...new Set([...(user.notifRead || []), ...body.ids.map(String).slice(0, 200)])].slice(-1000) });
         return sendJson(res, 200, adminNotifications(store.getUser(user.id)));
+      }
+      if (pathname === '/api/admin/operations' || pathname.startsWith('/api/admin/operations/')) {
+        if (!isOwner) return sendJson(res, 403, { error: 'Only the Admin (owner) can view and change operational settings.' });
+        return await handleOperations(req, res, pathname, user);
       }
       if (pathname === '/api/admin/dispatch' || pathname.startsWith('/api/admin/dispatch/')) {
         if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });

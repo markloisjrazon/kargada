@@ -294,10 +294,12 @@
     $('#financeSection').hidden = tab !== 'finance';
     $('#dispatchSection').hidden = tab !== 'dispatch';
     $('#notifySection').hidden = tab !== 'notifications';
+    $('#opsSection').hidden = tab !== 'operations';
     document.body.classList.toggle('tab-dispatch', tab === 'dispatch' || tab === 'notifications');
-    $('#stats').hidden = tab === 'finance' || tab === 'dispatch' || tab === 'notifications';
+    $('#stats').hidden = tab === 'finance' || tab === 'dispatch' || tab === 'notifications' || tab === 'operations';
     if (tab === 'notifications') window.KargadaNotify.load();
-    $('#pageTitle').textContent = { orders: 'Orders', dispatch: 'Dispatch Center', notifications: 'Notification Center', customers: 'Customers', rates: 'Rates', drivers: 'Drivers', partners: 'Trucking partners', finance: 'Finance' }[tab];
+    if (tab === 'operations') window.KargadaOps.load();
+    $('#pageTitle').textContent = { orders: 'Orders', dispatch: 'Dispatch Center', notifications: 'Notification Center', customers: 'Customers', rates: 'Rates', drivers: 'Drivers', partners: 'Trucking partners', finance: 'Finance', operations: 'Operations' }[tab];
     if (tab === 'dispatch') window.KargadaDispatch.load();
     if (tab === 'drivers') loadDrivers();
     if (tab === 'partners') loadPartners();
@@ -1636,6 +1638,7 @@
         document.body.classList.add('is-staff');
         $('.admin-tab[data-tab="rates"]').hidden = true;
         $('.admin-tab[data-tab="finance"]').hidden = true;
+        $('.admin-tab[data-tab="operations"]').hidden = true;
         const badge = $('.admin-tag'); if (badge) badge.textContent = 'Staff';
       }
     } catch (err) { return; }
@@ -1644,7 +1647,7 @@
       await fetch('/api/auth/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
       location.href = '/login';
     });
-    $('#refreshBtn').addEventListener('click', () => (state.tab === 'dispatch' ? window.KargadaDispatch.load() : state.tab === 'notifications' ? window.KargadaNotify.load() : state.tab === 'customers' ? loadCustomers() : state.tab === 'rates' ? loadRates()
+    $('#refreshBtn').addEventListener('click', () => (state.tab === 'operations' ? window.KargadaOps.load() : state.tab === 'dispatch' ? window.KargadaDispatch.load() : state.tab === 'notifications' ? window.KargadaNotify.load() : state.tab === 'customers' ? loadCustomers() : state.tab === 'rates' ? loadRates()
       : state.tab === 'finance' ? window.KargadaFinance.load() : load()));
     $$('.admin-tab').forEach((t) => t.addEventListener('click', () => showTab(t.dataset.tab)));
     wireUsers();

@@ -57,6 +57,7 @@
     <button class="admin-tab" data-tab="partners" id="ptTab">Trucking partners</button>
     <button class="admin-tab" data-tab="rates">Rates</button>
     <button class="admin-tab" data-tab="finance" id="finTab">Finance</button>
+    <button class="admin-tab" data-tab="operations" id="opsTab">Operations</button>
   </nav>
 
   <section id="financeSection" class="fin" hidden>
@@ -94,6 +95,7 @@
       </div>
     </header>
 
+    <div class="dsp-mode-banner" id="dspModeBanner" hidden></div>
     <div class="dsp-cards" id="dspCards" role="group" aria-label="Dispatch summary — click a card to filter the queue"></div>
     <div class="dsp-error" id="dspError" role="alert" hidden></div>
 
@@ -166,6 +168,18 @@
         </div>
       </section>
     </div>
+  </section>
+
+  <section id="opsSection" class="ops" hidden>
+    <header class="ops-hero">
+      <div>
+        <p class="ops-kicker">Operational settings · owner only</p>
+        <h1>How KARGADA fulfils bookings</h1>
+        <p class="muted">Every change needs a reason, is logged, and can be reverted. Changes never touch orders already in progress.</p>
+      </div>
+      <div class="ops-mode-pill" id="opsModePill"></div>
+    </header>
+    <div id="opsBody"><p class="muted">Loading…</p></div>
   </section>
 
   <section id="notifySection" class="dsp ntf" hidden>
@@ -652,5 +666,6 @@
 <script src="/js/admin.js"></script>
 <script src="/js/dispatch.js"></script>
 <script src="/js/notify-center.js"></script>
+<script src="/js/operations.js"></script>
 </body>
 </html>
