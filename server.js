@@ -2462,6 +2462,7 @@ const server = http.createServer(async (req, res) => {
             const type = String(body.type || '');
             if (!tracking.DRIVER_TYPES.has(type)) return sendJson(res, 400, { error: 'Unknown update.' });
             const e = tracking.addEvent(b, type, { text: body.text, by: 'driver' });
+            if (!e) return sendJson(res, 200, { ok: true, event: null, skipped: 'This step is already done — the trip has moved past it.' });
             notify.tracking && notify.tracking(store.getBooking(b.id), e);
             notifyTrack(store.getBooking(b.id), type);
             return sendJson(res, 200, { ok: true, event: e });
