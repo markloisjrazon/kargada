@@ -2679,3 +2679,7 @@ body.tab-dispatch .admin-head { display: none; }
 .inv-panel .pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700; background: #eef1f7; color: #4a5468; }
 .inv-panel .pill.green { background: #e3f7ec; color: #18a058; } .inv-panel .pill.red { background: #fdecea; color: #b42318; } .inv-panel .pill.violet { background: #f1ecff; color: #6941c6; }
 @media (max-width: 1000px) { .inv-form { grid-template-columns: 1fr 1fr; } .inv-form .btn { grid-column: 1 / -1; } }
+.inv-form { grid-template-columns: 1.3fr .6fr 1.2fr .6fr 1fr auto; }
+.inv-acts { white-space: nowrap; } .inv-acts .btn + .btn { margin-left: 6px; }
+.inv-panel .pill.amber { background: #fff4e0; color: #b26a00; }
+.inv-audit { margin-top: 12px; } .inv-audit summary { cursor: pointer; font-weight: 700; font-size: 13px; color: #4a5468; }
