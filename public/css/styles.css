@@ -2589,3 +2589,9 @@ body.tab-dispatch .admin-head { display: none; }
 .as-glow { top: 55%; }
 .as-road { top: auto; bottom: 14%; }
 @media (max-width: 960px) { .as-veh { top: 0; bottom: 0; } .as-veh img { max-width: min(70%, 320px); } }
+
+/* Admin: Live tracking button */
+.live-btn { display: inline-flex; align-items: center; gap: 8px; }
+.live-dot { width: 8px; height: 8px; border-radius: 50%; background: #18a058; box-shadow: 0 0 0 0 rgba(24, 160, 88, .55); animation: livePing 1.8s infinite; }
+@keyframes livePing { 0% { box-shadow: 0 0 0 0 rgba(24, 160, 88, .55); } 80%, 100% { box-shadow: 0 0 0 8px rgba(24, 160, 88, 0); } }
+@media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } }

@@ -111,6 +111,9 @@
     const out = [];
     if (b.status === 'SEARCHING' || b.status === 'PENDING') out.push(`<button class="btn primary${sz}" data-act="DRIVER" data-id="${esc(b.id)}">${b.driver ? 'Review &amp; approve' : 'Assign driver'}</button>`);
     if (b.status === 'CONFIRMED') out.push(`<button class="btn primary${sz}" data-act="COMPLETED" data-id="${esc(b.id)}">Mark completed</button>`);
+    // Live monitoring: the customer's tracking page (map, driver location, every step), opened in a new tab.
+    if (big && b.status !== 'CANCELLED') out.push(`<button class="btn secondary live-btn${sz}" data-act="LIVE" data-id="${esc(b.id)}" title="Open the live tracking map — the same page the customer sees"><span class="live-dot" aria-hidden="true"></span>Live tracking</button>`);
+    if (big && b.carrier && b.carrier.trackingUrl && /^https:\/\//.test(b.carrier.trackingUrl)) out.push(`<a class="btn secondary${sz}" href="${esc(b.carrier.trackingUrl)}" target="_blank" rel="noopener" title="Transportify's own tracking page">Transportify tracking</a>`);
     if (b.status === 'CONFIRMED' || b.status === 'COMPLETED') out.push(`<button class="btn secondary${sz}" data-act="DRIVER" data-id="${esc(b.id)}">Edit driver</button>`);
     if ((b.status === 'SEARCHING' || b.status === 'PENDING') && !b.interisland) out.push(`<button class="btn secondary${sz}" data-act="VEHICLE" data-id="${esc(b.id)}" title="Switch to another vehicle; the price follows the size">Change vehicle</button>`);
     if (b.status === 'SEARCHING' || b.status === 'PENDING' || b.status === 'CONFIRMED') out.push(`<button class="btn ghost-danger${sz}" data-act="CANCEL" data-id="${esc(b.id)}">Cancel</button>`);
@@ -1596,6 +1599,15 @@
     if (row) { row.classList.add('flash'); row.scrollIntoView({ block: 'center', behavior: 'smooth' }); setTimeout(() => row.classList.remove('flash'), 2400); }
   }
 
+  /** Open the order's live tracking page in a new tab (the tab opens at once, so pop-up blockers allow it). */
+  async function openLive(id) {
+    const w = window.open('about:blank', '_blank');
+    try {
+      const r = await api('/api/bookings/' + encodeURIComponent(id) + '/track');
+      if (w) { w.opener = null; w.location.href = r.url; } else location.href = r.url;
+    } catch (err) { if (w) w.close(); toast(err.message, true); }
+  }
+
   function onAction(e) {
     const btn = e.target.closest('[data-act]');
     if (btn) {
@@ -1606,6 +1618,7 @@
       else if (btn.dataset.act === 'REBOOK') askRebook(btn.dataset.id);
       else if (btn.dataset.act === 'VEHICLE') askVehicle(btn.dataset.id);
       else if (btn.dataset.act === 'GOTO') goToOrder(btn.dataset.id);
+      else if (btn.dataset.act === 'LIVE') openLive(btn.dataset.id);
       else setStatus(btn.dataset.id, btn.dataset.act);
       return true;
     }
