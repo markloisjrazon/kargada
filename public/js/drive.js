@@ -19,12 +19,18 @@
 
   /* ---------------------------------------------------------- screens */
   function signedOut() {
+    if (CFG && !CFG.publicRegistration) {
+      main.innerHTML = `<section class="dv-hero"><h1>Driver partner applications</h1><p>By invitation only for now.</p></section>
+        <section class="dv-card"><h2>Already invited?</h2><p>Open the invitation link KARGADA sent you, or log in if you've already accepted it.</p>
+        <div class="dv-choice"><a class="dv-btn secondary" href="/login?next=/drive/apply">Log in</a></div></section>`;
+      return;
+    }
     main.innerHTML = `<section class="dv-hero"><h1>Apply as a KARGADA driver partner</h1><p>Free to join — no registration, activation or membership fees.</p></section>
       <section class="dv-card"><h2>Start with a KARGADA account</h2><p>Use your mobile number or Google. If you already book with KARGADA, log in with the same account.</p>
         <div class="dv-choice"><a class="dv-btn primary" href="/signup?next=/drive/apply">Create a free account</a><a class="dv-btn secondary" href="/login?next=/drive/apply">Log in</a></div></section>`;
   }
   function closed() {
-    main.innerHTML = `<section class="dv-hero"><h1>Driver applications open soon</h1><p>KARGADA is preparing its driver partner programme. Please check back soon.</p></section>
+    main.innerHTML = `<section class="dv-hero"><h1>Applications are by invitation</h1><p>KARGADA is preparing its driver partner programme with a small group of invited drivers.</p></section>
       <section class="dv-card"><p>Questions? Email <a href="mailto:support@kargadaph.com">support@kargadaph.com</a>.</p></section>`;
   }
 
@@ -202,7 +208,7 @@
       $('#dvOut').onclick = async () => { await fetch('/api/auth/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); location.href = '/drive/apply'; };
       const r = await api('/api/drive/me');
       APP = r.application;
-      if (!r.open && !APP) return closed();
+      if (!r.open && (!APP || ['draft', 'needs_changes'].includes(APP.status))) return closed();
       render();
     } catch (e) { if (e.status === 401) return signedOut(); main.innerHTML = `<section class="dv-card"><p>${esc(e.message)}</p></section>`; }
   }

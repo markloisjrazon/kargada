@@ -25,6 +25,7 @@ const demo = require('./lib/demo');
 const seo = require('./lib/seo');
 const operations = require('./lib/operations');
 const recruit = require('./lib/recruit');
+const invites = require('./lib/invites');
 const store = require('./lib/store');
 const { renderInvoice, renderQuotation } = require('./lib/invoice');
 const transportify = require('./lib/transportify');
@@ -1773,9 +1774,16 @@ function sendDoc(res, doc) {
 }
 
 /** The applicant's own application. Registration must be switched on in Operations (team can always test). */
+/** Can this account fill in a driver application? Public registration (off for now), a valid invitation, or the KARGADA team (testing). */
+function driveOpenFor(user, a) {
+  if (!user) return false;
+  if (operations.isOn('driverRegistration') || isTeam(user)) return true;
+  return !!(a && a.inviteId && operations.isOn('driverInvites') && invites.honours(a.inviteId));
+}
+
 async function handleDrive(req, res, pathname, user) {
-  const open = operations.isOn('driverRegistration') || isTeam(user);
   let a = store.getApplicationByUser(user.id);
+  const open = driveOpenFor(user, a);
   if (req.method === 'GET' && pathname === '/api/drive/me') return sendJson(res, 200, { open, application: a ? recruit.applicantView(a) : null });
   const doc = pathname.match(/^\/api\/drive\/me\/docs\/([a-z_]+)$/);
   if (req.method === 'GET' && doc) {
@@ -1784,7 +1792,7 @@ async function handleDrive(req, res, pathname, user) {
   }
   if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
   if (!/application\/json/.test(String(req.headers['content-type'] || ''))) return sendJson(res, 415, { error: 'JSON required' });
-  if (!open) return sendJson(res, 403, { error: 'Driver registration is not open yet. Please check back soon.' });
+  if (!open) return sendJson(res, 403, { error: 'Driver registration is by invitation only. Please use the invitation link KARGADA sent you.' });
   const body = await readBody(req, pathname === '/api/drive/me/doc' ? 5 * 1024 * 1024 : 64 * 1024).catch((e) => ({ __err: e }));
   if (body.__err) return sendJson(res, body.__err.statusCode || 400, { error: body.__err.statusCode === 413 ? 'The file is too big — keep it under 3.5 MB.' : 'Could not read the request.' });
   try {
@@ -1803,6 +1811,25 @@ async function handleDrive(req, res, pathname, user) {
 }
 
 async function handleDriveAdmin(req, res, pathname, user) {
+  if (pathname === '/api/admin/drive/invites' || pathname.startsWith('/api/admin/drive/invites/')) {
+    if (user.role !== 'admin') return sendJson(res, 403, { error: 'Only the Admin (owner) can manage driver invitations.' });
+    const site = String(process.env.PUBLIC_URL || 'https://kargadaph.com').replace(/\/+$/, '');
+    if (req.method === 'GET' && pathname === '/api/admin/drive/invites') return sendJson(res, 200, { invites: invites.list(), enabled: operations.isOn('driverInvites'), publicRegistration: operations.isOn('driverRegistration') });
+    if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
+    if (!/application\/json/.test(String(req.headers['content-type'] || ''))) return sendJson(res, 415, { error: 'JSON required' });
+    const body = await readBody(req);
+    try {
+      if (pathname === '/api/admin/drive/invites') {
+        if (!operations.isOn('driverInvites')) return sendJson(res, 409, { error: 'Invitation-only registration is off in Operations.' });
+        const { invite, token } = invites.create({ label: body.label, days: body.days, maxUses: body.maxUses, note: body.note, by: user.email });
+        console.log('[invite] created', invite.id, 'by', user.email);
+        return sendJson(res, 200, { invite: invites.view(invite), link: site + '/driver/invite/' + token, invites: invites.list() });
+      }
+      const rv = pathname.match(/^\/api\/admin\/drive\/invites\/(INV[A-F0-9]+)\/revoke$/);
+      if (rv) { invites.revoke(rv[1], user.email); console.log('[invite] revoked', rv[1], 'by', user.email); return sendJson(res, 200, { invites: invites.list() }); }
+    } catch (err) { return sendJson(res, 400, { error: err.message }); }
+    return sendJson(res, 404, { error: 'Not found' });
+  }
   if (req.method === 'GET' && pathname === '/api/admin/drive/applications') {
     const list = store.listApplications().filter((a) => a.status !== 'draft').map(recruit.adminView)
       .sort((x, z) => String(z.submittedAt || '').localeCompare(String(x.submittedAt || '')));
@@ -2606,7 +2633,27 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'GET' && pathname === '/api/legal') return sendJson(res, 200, legal.publicInfo());
     if (req.method === 'GET' && pathname === '/api/drive/config') {
-      return sendJson(res, 200, { open: operations.isOn('driverRegistration') || isTeam(user), recruiting: operations.isOn('driverRecruitment'), loggedIn: !!user, ...recruit.config() });
+      return sendJson(res, 200, { open: driveOpenFor(user, user && store.getApplicationByUser(user.id)), publicRegistration: operations.isOn('driverRegistration'), loggedIn: !!user, ...recruit.config() });
+    }
+    // Invitation links: checked on the server every time (a hidden URL alone grants nothing).
+    const invApi = pathname.match(/^\/api\/driver-invite\/([A-Za-z0-9_-]{40,60})(\/accept)?$/);
+    if (invApi) {
+      res.setHeader('Cache-Control', 'no-store');
+      if (!operations.isOn('driverInvites')) return sendJson(res, 403, { valid: false, error: 'Driver invitations are paused. Please contact KARGADA.' });
+      if (req.method === 'GET' && !invApi[2]) return sendJson(res, 200, { ...invites.check(invApi[1]), loggedIn: !!user, name: user ? user.name : null });
+      if (req.method === 'POST' && invApi[2]) {
+        if (!user) return sendJson(res, 401, { error: 'Please log in or create an account first.' });
+        if (isTeam(user)) return sendJson(res, 400, { error: 'Admin and staff accounts cannot accept a driver invitation — use a separate account.' });
+        try {
+          const inv = invites.accept(invApi[1], user);
+          let a = store.getApplicationByUser(user.id);
+          if (!a) a = store.saveApplication({ ...recruit.blank(user), inviteId: inv.id });
+          else if (!a.inviteId) store.saveApplication({ ...a, inviteId: inv.id });
+          console.log('[invite]', inv.id, 'accepted by', user.id);
+          return sendJson(res, 200, { ok: true, next: '/drive/apply' });
+        } catch (err) { return sendJson(res, 400, { error: err.message }); }
+      }
+      return sendJson(res, 405, { error: 'Method not allowed' });
     }
     if (pathname.startsWith('/api/drive/')) {
       if (!user) return sendJson(res, 401, { error: 'Please log in or create an account first.' });
@@ -2990,7 +3037,11 @@ const server = http.createServer(async (req, res) => {
         res.setHeader('Cache-Control', 'no-cache');
         return sendText(res, 200, seo.renderDrive({ open: operations.isOn('driverRegistration'), founding: recruit.config().founding }), 'text/html; charset=utf-8');
       }
-      if (pathname === '/drive/apply') return serveStatic(req, res, '/drive.html');
+      if (pathname === '/drive/apply') { res.setHeader('X-Robots-Tag', 'noindex, nofollow'); return serveStatic(req, res, '/drive.html'); }
+      if (/^\/driver\/invite\/[A-Za-z0-9_-]{40,60}$/.test(pathname)) {
+        res.setHeader('X-Robots-Tag', 'noindex, nofollow'); res.setHeader('Referrer-Policy', 'no-referrer'); res.setHeader('Cache-Control', 'no-store');
+        return serveStatic(req, res, '/invite.html');
+      }
       // Logged-out visitors (and Google) get the public homepage; logged-in customers get the app as before.
       if (seo.PATHS.includes(pathname) && (pathname !== '/' || !user)) {
         res.setHeader('Cache-Control', 'no-cache');

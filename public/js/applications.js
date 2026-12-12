@@ -27,7 +27,7 @@
     const can = ['submitted', 'needs_changes', 'verified'].includes(a.status);
     return `<article class="app-card">
       <header><div><b>${esc(a.personal.fullName)}</b> <span class="pill ${ST_CLASS[a.status] || ''}">${esc(S.statuses[a.status] || a.status)}</span>
-        <small>${esc(a.id)} · submitted ${when(a.submittedAt)} · ${esc(a.personal.city)}, ${esc(a.personal.province)}</small></div></header>
+        <small>${esc(a.id)}${a.inviteLabel ? ' · invited: ' + esc(a.inviteLabel) : ''} · submitted ${when(a.submittedAt)} · ${esc(a.personal.city)}, ${esc(a.personal.province)}</small></div></header>
       <dl class="app-kv">
         <div><dt>Mobile</dt><dd>${a.personal.mobile ? '+63 ' + esc(a.personal.mobile) : '—'}</dd></div>
         <div><dt>Email</dt><dd>${esc(a.email || (a.account && a.account.email) || '—')}</dd></div>
@@ -89,5 +89,47 @@
     } catch (err) { toast(err.message, true); }
   });
 
-  window.KargadaApps = { load };
+  /* ------------------------------------------------ invitations (owner) */
+  const IST = { active: ['Active', 'green'], used: ['Used', 'violet'], expired: ['Expired', ''], revoked: ['Revoked', 'red'] };
+  let INV = { invites: [], enabled: true };
+  function renderInv() {
+    const p = $('#invPanel'); if (!p) return;
+    p.hidden = false;
+    $('#invForm').hidden = !INV.enabled;
+    $('#invSummary').innerHTML = INV.enabled
+      ? `Registration is <b>invitation-only</b>${INV.publicRegistration ? ' (public registration is also ON)' : ''}. Links are single-use by default, expire, and are checked by the server on every use. The full link is shown once — copy it right away.`
+      : 'Invitation-only registration is <b>off</b> in Operations — existing links don\'t work.';
+    $('#invList').innerHTML = INV.invites.length ? `<table class="ops-table"><thead><tr><th>For</th><th>Status</th><th>Used</th><th>Opened</th><th>Expires</th><th>Accepted by</th><th></th></tr></thead><tbody>${INV.invites.map((i) => {
+      const [lab, cls] = IST[i.status] || [i.status, ''];
+      return `<tr><td><b>${esc(i.label)}</b><small>${esc(i.note || '')}${i.note ? ' · ' : ''}${esc(i.id)} · by ${esc(i.createdBy)} ${when(i.createdAt)}</small></td>
+        <td><span class="pill ${cls}">${lab}</span></td><td>${i.uses}/${i.maxUses}</td><td>${i.opens}${i.lastOpenedAt ? `<small>${when(i.lastOpenedAt)}</small>` : ''}</td>
+        <td>${when(i.expiresAt)}</td><td>${i.acceptedBy.length ? i.acceptedBy.map((a) => esc(a.name || a.email) + `<small>${when(a.at)}</small>`).join('') : '—'}</td>
+        <td>${i.status === 'active' ? `<button class="btn ghost-danger sm" data-inv-revoke="${esc(i.id)}">Revoke</button>` : ''}</td></tr>`;
+    }).join('')}</tbody></table>` : '<p class="muted small">No invitations yet.</p>';
+  }
+  async function loadInv() {
+    try { INV = await api('/api/admin/drive/invites'); renderInv(); } catch (e) { /* not the owner — panel stays hidden */ }
+  }
+  document.addEventListener('submit', async (e) => {
+    if (e.target.id !== 'invForm') return;
+    e.preventDefault();
+    const f = e.target;
+    try {
+      const r = await api('/api/admin/drive/invites', { method: 'POST', body: JSON.stringify({ label: f.label.value, days: Number(f.days.value), maxUses: Number(f.maxUses.value), note: f.note.value }) });
+      INV.invites = r.invites; renderInv(); f.reset();
+      const box = $('#invNew'); box.hidden = false;
+      box.innerHTML = `<div><b>Invitation link for ${esc(r.invite.label)}</b> · <span class="neg">copy it now — it won't be shown again</span></div>
+        <div class="inv-link"><input class="input" readonly value="${esc(r.link)}"><button class="btn primary sm" type="button" id="invCopy">Copy link</button></div>
+        <small class="muted">Send it privately (Messenger, Viber, SMS). Works until ${when(r.invite.expiresAt)} for ${r.invite.maxUses} ${r.invite.maxUses === 1 ? 'person' : 'people'}.</small>`;
+      $('#invCopy').onclick = async () => { try { await navigator.clipboard.writeText(r.link); toast('Invitation link copied.'); } catch (err) { $('#invNew input').select(); } };
+    } catch (err) { toast(err.message, true); }
+  });
+  document.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-inv-revoke]'); if (!b) return;
+    if (!window.confirm('Revoke this invitation? The link stops working immediately, and anyone who accepted it but hasn\'t submitted can no longer submit.')) return;
+    try { INV.invites = (await api('/api/admin/drive/invites/' + encodeURIComponent(b.dataset.invRevoke) + '/revoke', { method: 'POST', body: '{}' })).invites; renderInv(); toast('Invitation revoked.'); }
+    catch (err) { toast(err.message, true); }
+  });
+
+  window.KargadaApps = { load: () => { load(); loadInv(); } };
 })();
