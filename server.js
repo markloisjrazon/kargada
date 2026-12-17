@@ -9,6 +9,7 @@ const { URL } = require('url');
 
 const fleet = require('./lib/fleet');
 const pricing = require('./lib/pricing');
+const distance = require('./lib/distance');
 const places = require('./lib/places');
 const phPlaces = require('./lib/phplaces');
 const interisland = require('./lib/interisland');
@@ -320,33 +321,8 @@ async function apiRoute(res, body) {
     }
   }
 
-  try {
-    const coords = points.map((p) => `${p.lng},${p.lat}`).join(';');
-    const url = `https://router.project-osrm.org/route/v1/driving/${coords}?overview=full&geometries=geojson`;
-    const r = await fetchWithTimeout(url);
-    if (r.ok) {
-      const data = await r.json();
-      const route = data && data.routes && data.routes[0];
-      if (route) {
-        return sendJson(res, 200, {
-          distanceKm: pricing.round2(route.distance / 1000),
-          durationMin: Math.round(route.duration / 60),
-          geometry: route.geometry ? route.geometry.coordinates.map((c) => [c[1], c[0]]) : null,
-          provider: 'osrm'
-        });
-      }
-    }
-  } catch (err) {
-    // Fall through to the geometric estimate.
-  }
-
-  const distanceKm = pricing.estimateRouteKm(points);
-  sendJson(res, 200, {
-    distanceKm,
-    durationMin: pricing.estimateDurationMin(distanceKm),
-    geometry: points.map((p) => [p.lat, p.lng]),
-    provider: 'estimate'
-  });
+  const r = await distance.route(points);
+  sendJson(res, 200, r);
 }
 
 // ----------------------------------------------------------- pricing --
@@ -408,7 +384,7 @@ async function apiRates(res, body) {
   // for this route, so the vehicle cards match the quote exactly.
   const points = routePoints(body);
   let km = Number(body.distanceKm) || 0;
-  if (!km && points.length >= 2) km = pricing.estimateRouteKm(points);
+  if (!km && points.length >= 2) km = distance.correct(pricing.estimateRouteKm(points), points).km;
   const out = {};
   if (km > 0) {
     for (const v of fleet.FLEET) {
@@ -2176,8 +2152,11 @@ async function apiCreateBooking(req, res, body, user) {
   }
   let straightKm = 0;
   [pickup, ...destinations].reduce((a, b) => { straightKm += haversineKm(a, b); return b; });
+  // The server decides the billed km (same route engine and correction as the map), never the browser.
   const claimedKm = Number(body.distanceKm);
-  const distanceKm = Math.round(Math.max(Number.isFinite(claimedKm) ? claimedKm : 0, straightKm) * 100) / 100;
+  let serverKm = null;
+  try { serverKm = (await distance.route([pickup, ...destinations])).distanceKm; } catch (e) { /* use the floor below */ }
+  const distanceKm = Math.round((serverKm || Math.max(Number.isFinite(claimedKm) ? claimedKm : 0, straightKm)) * 100) / 100;
   if (distanceKm > 3000) return sendJson(res, 400, { error: 'That route is too long for land delivery — try Interisland.' });
   const pickupAt = body.pickupAt && !Number.isNaN(new Date(body.pickupAt).getTime()) ? new Date(body.pickupAt).toISOString() : new Date().toISOString();
 
