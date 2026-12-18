@@ -59,6 +59,18 @@
     }
   }
 
+  function etaText(at) {
+    const left = Math.max(0, Math.round((Date.parse(at) - Date.now()) / 1000));
+    return left ? 'Confirming in ' + String(Math.floor(left / 60)).padStart(2, '0') + 'm ' + String(left % 60).padStart(2, '0') + 's' : 'Countdown ended';
+  }
+  setInterval(() => {
+    document.querySelectorAll('[data-eta-at]').forEach((el) => {
+      const t = etaText(el.dataset.etaAt);
+      if (el.textContent !== t) el.textContent = t;
+      el.classList.toggle('late', t === 'Countdown ended');
+    });
+  }, 1000);
+
   async function setFinding(id, patch) {
     try {
       const updated = await api('/api/admin/bookings/' + encodeURIComponent(id) + '/finding', { method: 'POST', body: JSON.stringify(patch) });
@@ -159,7 +171,7 @@
       const last = b.destinations[b.destinations.length - 1];
       return `
       <tr data-row="${esc(b.id)}" class="${b.status === 'PENDING' ? 'is-pending' : ''}">
-        <td><b class="ref">${esc(b.id)}</b><small>${when(b.createdAt)}</small>${b.tip && b.tip.amount ? `<small class="tip-tag${b.tip.forwardedAt ? ' done' : ''}" title="${b.tip.forwardedAt ? 'Tip added on the trucking partner' : 'Add the same tip on the trucking partner'}">Tip ₱${b.tip.amount.toLocaleString('en-PH')}${b.tip.forwardedAt ? ' ✓' : ''}</small>` : ''}${b.rebookedFrom ? `<small class="rebook-from">Rebooked from ${esc(b.rebookedFrom)}</small>` : ''}</td>
+        <td><b class="ref">${esc(b.id)}</b><small>${when(b.createdAt)}</small>${b.confirmEta && (b.status === 'SEARCHING' || b.status === 'PENDING') ? `<small class="eta-pill mini" data-eta-at="${esc(b.confirmEta.at)}">${etaText(b.confirmEta.at)}</small>` : ''}${b.tip && b.tip.amount ? `<small class="tip-tag${b.tip.forwardedAt ? ' done' : ''}" title="${b.tip.forwardedAt ? 'Tip added on the trucking partner' : 'Add the same tip on the trucking partner'}">Tip ₱${b.tip.amount.toLocaleString('en-PH')}${b.tip.forwardedAt ? ' ✓' : ''}</small>` : ''}${b.rebookedFrom ? `<small class="rebook-from">Rebooked from ${esc(b.rebookedFrom)}</small>` : ''}</td>
         <td><b>${esc(c.name)}</b><small>+63 ${esc(c.phone)}${c.company ? ' · ' + esc(c.company) : ''}</small></td>
         <td class="route-cell"><span>${esc(short(b.pickup.label))} → ${esc(short(last.label))}</span>
           <small>${b.destinations.length > 1 ? b.destinations.length + ' drop-offs · ' : ''}${b.quote.distanceKm.toFixed(1)} km</small></td>
@@ -376,7 +388,7 @@
       ${b.status === 'SEARCHING' || b.status === 'PENDING' ? `<div class="eta-admin">
         <div><b>Customer countdown</b> <small>Copy the partner's “Confirming in” time. The customer sees the same countdown on their screen.</small></div>
         <div class="eta-admin-row">
-          ${b.confirmEta && Date.parse(b.confirmEta.at) > Date.now() ? `<span class="eta-pill">Confirming by ${new Date(b.confirmEta.at).toLocaleTimeString('en-PH', { hour: 'numeric', minute: '2-digit' })}</span>` : b.confirmEta ? '<span class="eta-pill late">Countdown ended</span>' : '<span class="eta-pill off">Not shown</span>'}
+          ${b.confirmEta ? `<span class="eta-pill big" data-eta-at="${esc(b.confirmEta.at)}">${etaText(b.confirmEta.at)}</span><small class="eta-by">until ${new Date(b.confirmEta.at).toLocaleTimeString('en-PH', { hour: 'numeric', minute: '2-digit' })}</small>` : '<span class="eta-pill off">Not shown</span>'}
           <input class="input sm" id="etaMin" type="number" min="1" max="240" placeholder="min" aria-label="Minutes until confirmation">
           <button class="btn primary sm" data-act="ETA_SET" data-id="${esc(b.id)}">Start countdown</button>
           ${b.confirmEta ? `<button class="btn ghost sm" data-act="ETA_CLEAR" data-id="${esc(b.id)}">Hide</button>` : ''}
@@ -1716,6 +1728,13 @@
       if (row) openDetail(row.dataset.row);
     });
     $('#detailFoot').addEventListener('click', onAction);
+    $('#detailBody').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-act]');
+      if (btn && ['ETA_SET', 'ETA_CLEAR', 'TIP_RECEIVED', 'TIP_FORWARDED'].includes(btn.dataset.act)) onAction(e);
+    });
+    $('#detailBody').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && e.target.id === 'etaMin') { e.preventDefault(); const b = $('[data-act="ETA_SET"]'); if (b) b.click(); }
+    });
     $('#detailBody').addEventListener('click', async (e) => {
       const btn = e.target.closest('[data-vat-save]'); if (!btn) return;
       const box = btn.closest('[data-vat-id]');

@@ -2728,3 +2728,7 @@ body.tab-dispatch .admin-head { display: none; }
 .eta-pill { padding: 3px 9px; border-radius: 999px; background: #dbe7ff; color: #1d4ed8; font-weight: 700; font-size: 12px; }
 .eta-pill.late { background: #fff4e0; color: #b26a00; } .eta-pill.off { background: #eef0f4; color: #6b7280; }
 .eta-inc { display: flex; gap: 8px; align-items: flex-start; margin-top: 8px; color: #374151; }
+.eta-pill.big { font-size: 15px; padding: 6px 12px; font-variant-numeric: tabular-nums; background: #1d4ed8; color: #fff; }
+.eta-pill.big.late { background: #fff4e0; color: #b26a00; }
+.eta-pill.mini { display: inline-block; margin-top: 3px; font-size: 11px; padding: 1px 7px; font-variant-numeric: tabular-nums; }
+.eta-by { color: #6b7280; font-size: 12px; }
