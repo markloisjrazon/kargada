@@ -433,6 +433,8 @@ function forCustomer(b, user) {
   if (!b || isTeam(user)) return b;
   const { driver, pricing, interisland: _cost, driverToken: _dt, carrier, ...rest } = b;
   rest.quote = hideCost(rest.quote);
+  rest.confirmEta = b.confirmEta ? { at: b.confirmEta.at } : null;
+  rest.incentive = Boolean(b.incentive);
   if (carrier) rest.carrier = { trackingUrl: carrier.trackingUrl || null, pod: carrier.pod || [], status: carrier.status || null };
   const shown = driver && (b.status === 'CONFIRMED' || b.status === 'COMPLETED');
   return {
@@ -517,6 +519,30 @@ function apiAdminTip(res, id, body, user) {
   else if (body.action === 'forwarded') { tip.forwardedAt = at; tip.forwardedBy = user.email; }
   else return sendJson(res, 400, { error: 'Unknown action.' });
   sendJson(res, 200, store.updateBooking(id, { tip }));
+}
+
+// ------------------------------------------------- finding-a-driver countdown --
+// The countdown the customer sees is a real confirmation estimate the dispatcher
+// copies from the trucking partner (e.g. Transportify's "Confirming in 05m 45s").
+// The "incentive" line shows only when the dispatcher actually added one.
+/** POST /api/admin/bookings/:id/finding  { etaMinutes?: 1..240 | null, incentive?: boolean } */
+function apiAdminFinding(res, id, body, user) {
+  const b = store.getBooking(id);
+  if (!b) return sendJson(res, 404, { error: 'Order not found' });
+  if (!TIPPABLE.has(b.status)) return sendJson(res, 409, { error: 'This order is no longer finding a driver.' });
+  const at = new Date().toISOString();
+  const patch = {};
+  if ('etaMinutes' in body) {
+    if (body.etaMinutes === null || body.etaMinutes === '') patch.confirmEta = null;
+    else {
+      const m = Number(body.etaMinutes);
+      if (!(m >= 1 && m <= 240)) return sendJson(res, 400, { error: 'Enter between 1 and 240 minutes.' });
+      patch.confirmEta = { at: new Date(Date.now() + Math.round(m * 60) * 1000).toISOString(), setAt: at, setBy: user.email };
+    }
+  }
+  if ('incentive' in body) patch.incentive = body.incentive ? { at, by: user.email } : null;
+  if (!Object.keys(patch).length) return sendJson(res, 400, { error: 'Nothing to change.' });
+  sendJson(res, 200, store.updateBooking(id, patch));
 }
 
 // ------------------------------------------------------------ accounts --
@@ -3023,6 +3049,8 @@ const server = http.createServer(async (req, res) => {
           if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
           return apiAdminSetStatus(res, statusMatch[1], body, user);
         }
+        const findAdm = pathname.match(/^\/api\/admin\/bookings\/([A-Za-z0-9-]+)\/finding$/);
+        if (findAdm) return apiAdminFinding(res, findAdm[1], body, user);
         const tipAdm = pathname.match(/^\/api\/admin\/bookings\/([A-Za-z0-9-]+)\/tip$/);
         if (tipAdm) return apiAdminTip(res, tipAdm[1], body, user);
         const vehMatch = pathname.match(/^\/api\/admin\/bookings\/([A-Za-z0-9-]+)\/vehicle$/);

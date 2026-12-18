@@ -59,6 +59,21 @@
     }
   }
 
+  async function setFinding(id, patch) {
+    try {
+      const updated = await api('/api/admin/bookings/' + encodeURIComponent(id) + '/finding', { method: 'POST', body: JSON.stringify(patch) });
+      const i = state.bookings.findIndex((b) => b.id === id);
+      if (i >= 0) state.bookings[i] = updated;
+      render();
+      toast('incentive' in patch ? (patch.incentive ? 'Incentive message shown to the customer.' : 'Incentive message hidden.') : patch.etaMinutes ? 'Countdown started — the customer sees it now.' : 'Countdown hidden.');
+      if ($('#detailSheet').classList.contains('open')) openDetail(id);
+    } catch (err) { toast(err.message, true); }
+  }
+  document.addEventListener('change', (e) => {
+    const c = e.target.closest('input[data-act="INCENTIVE"]');
+    if (c) setFinding(c.dataset.id, { incentive: c.checked });
+  });
+
   async function markTip(id, action) {
     try {
       const updated = await api('/api/admin/bookings/' + encodeURIComponent(id) + '/tip', { method: 'POST', body: JSON.stringify({ action }) });
@@ -358,6 +373,16 @@
       ${b.quote.interisland ? kv('Interisland', esc(b.quote.interisland.from) + ' → ' + esc(b.quote.interisland.to) + ' · ' + esc(b.quote.interisland.transit) + ' by RORO')
         : kv('Distance', b.quote.distanceKm.toFixed(2) + ' km · about ' + b.quote.durationMin + ' min')}
       ${kv('Vehicle', esc(b.quote.vehicle.name))}
+      ${b.status === 'SEARCHING' || b.status === 'PENDING' ? `<div class="eta-admin">
+        <div><b>Customer countdown</b> <small>Copy the partner's “Confirming in” time. The customer sees the same countdown on their screen.</small></div>
+        <div class="eta-admin-row">
+          ${b.confirmEta && Date.parse(b.confirmEta.at) > Date.now() ? `<span class="eta-pill">Confirming by ${new Date(b.confirmEta.at).toLocaleTimeString('en-PH', { hour: 'numeric', minute: '2-digit' })}</span>` : b.confirmEta ? '<span class="eta-pill late">Countdown ended</span>' : '<span class="eta-pill off">Not shown</span>'}
+          <input class="input sm" id="etaMin" type="number" min="1" max="240" placeholder="min" aria-label="Minutes until confirmation">
+          <button class="btn primary sm" data-act="ETA_SET" data-id="${esc(b.id)}">Start countdown</button>
+          ${b.confirmEta ? `<button class="btn ghost sm" data-act="ETA_CLEAR" data-id="${esc(b.id)}">Hide</button>` : ''}
+        </div>
+        <label class="eta-inc"><input type="checkbox" data-act="INCENTIVE" data-id="${esc(b.id)}" ${b.incentive ? 'checked' : ''}> Incentive applied on the partner's booking — show “We've added an incentive to help confirm your driver sooner.”</label>
+      </div>` : ''}
       ${b.tip && b.tip.amount ? `<div class="tip-admin">
         <div><b>Customer tip: ${peso(b.tip.amount)}</b> <small>100% for the driver · total to collect ${peso(b.quote.total + b.tip.amount)}</small></div>
         <ol>
@@ -1634,6 +1659,7 @@
 
   function onAction(e) {
     const btn = e.target.closest('[data-act]');
+    if (btn && btn.dataset.act === 'INCENTIVE') return;   // handled on 'change'
     if (btn) {
       e.stopPropagation();
       if (btn.dataset.act === 'CANCEL') askCancel(btn.dataset.id);
@@ -1643,6 +1669,8 @@
       else if (btn.dataset.act === 'VEHICLE') askVehicle(btn.dataset.id);
       else if (btn.dataset.act === 'GOTO') goToOrder(btn.dataset.id);
       else if (btn.dataset.act === 'LIVE') openLive(btn.dataset.id);
+      else if (btn.dataset.act === 'ETA_SET') setFinding(btn.dataset.id, { etaMinutes: Number(($('#etaMin') || {}).value) });
+      else if (btn.dataset.act === 'ETA_CLEAR') setFinding(btn.dataset.id, { etaMinutes: null });
       else if (btn.dataset.act === 'TIP_RECEIVED' || btn.dataset.act === 'TIP_FORWARDED') markTip(btn.dataset.id, btn.dataset.act === 'TIP_RECEIVED' ? 'received' : 'forwarded');
       else setStatus(btn.dataset.id, btn.dataset.act);
       return true;

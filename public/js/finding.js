@@ -82,6 +82,26 @@
     });
   }
 
+  let etaAt = 0;
+  function renderEta(b) {
+    const open = b.status === 'SEARCHING' || b.status === 'PENDING';
+    const card = $('#etaCard');
+    etaAt = open && b.confirmEta ? Date.parse(b.confirmEta.at) : 0;
+    card.hidden = !open || !(etaAt || b.incentive);
+    $('#etaLead').hidden = !b.incentive;
+    $('#etaBox').hidden = !etaAt;
+    $('#timer').hidden = Boolean(etaAt);
+    tickEta();
+  }
+  function tickEta() {
+    if (!etaAt) { $('#etaLate').hidden = true; return; }
+    const left = Math.max(0, Math.round((etaAt - Date.now()) / 1000));
+    const m = Math.floor(left / 60), sec = left % 60;
+    $('#etaClock').innerHTML = String(m).padStart(2, '0') + '<i>m</i> ' + String(sec).padStart(2, '0') + '<i>s</i>';
+    $('#etaBox').hidden = left === 0;
+    $('#etaLate').hidden = left > 0;
+  }
+
   function renderSummary(b) {
     const last = b.destinations[b.destinations.length - 1];
     $('#summary').innerHTML = `
@@ -93,6 +113,7 @@
       ${tipOf(b) ? `<div class="kv"><span>Driver tip</span><span>${peso(tipOf(b))}</span></div>
       <div class="kv total"><span>Total to pay</span><span>${peso(b.quote.total + tipOf(b))}</span></div>` : ''}`;
     renderTip(b);
+    renderEta(b);
     $('#invoiceLink').href = '/invoice/' + encodeURIComponent(b.id);
   }
 
@@ -102,7 +123,7 @@
 
   function onConfirmed(b) {
     done = true; clearInterval(poll); clearInterval(tick);
-    $('#tipCard').hidden = true;
+    $('#tipCard').hidden = true; $('#etaCard').hidden = true;
     show('found');
     $('#found-sub').textContent = b.assignedDriver
       ? 'Driver ' + b.assignedDriver + ' has accepted your booking and is on the way to your pick-up.'
@@ -152,5 +173,5 @@
   wireTip();
   refresh();
   poll = setInterval(() => { if (!done) refresh(); }, 10000);
-  tick = setInterval(() => { if (!done) $('#timer').textContent = fmtElapsed(Date.now() - startedAt); }, 1000);
+  tick = setInterval(() => { if (!done) { $('#timer').textContent = fmtElapsed(Date.now() - startedAt); tickEta(); } }, 1000);
 })();
