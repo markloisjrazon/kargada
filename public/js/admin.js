@@ -59,6 +59,17 @@
     }
   }
 
+  async function markTip(id, action) {
+    try {
+      const updated = await api('/api/admin/bookings/' + encodeURIComponent(id) + '/tip', { method: 'POST', body: JSON.stringify({ action }) });
+      const i = state.bookings.findIndex((b) => b.id === id);
+      if (i >= 0) state.bookings[i] = updated;
+      render();
+      toast(action === 'received' ? 'Tip marked as received.' : 'Tip marked as added on the trucking partner.');
+      if ($('#detailSheet').classList.contains('open')) openDetail(id);
+    } catch (err) { toast(err.message, true); }
+  }
+
   async function setStatus(id, status, reason) {
     try {
       const updated = await api('/api/admin/bookings/' + encodeURIComponent(id) + '/status', {
@@ -133,7 +144,7 @@
       const last = b.destinations[b.destinations.length - 1];
       return `
       <tr data-row="${esc(b.id)}" class="${b.status === 'PENDING' ? 'is-pending' : ''}">
-        <td><b class="ref">${esc(b.id)}</b><small>${when(b.createdAt)}</small>${b.rebookedFrom ? `<small class="rebook-from">Rebooked from ${esc(b.rebookedFrom)}</small>` : ''}</td>
+        <td><b class="ref">${esc(b.id)}</b><small>${when(b.createdAt)}</small>${b.tip && b.tip.amount ? `<small class="tip-tag${b.tip.forwardedAt ? ' done' : ''}" title="${b.tip.forwardedAt ? 'Tip added on the trucking partner' : 'Add the same tip on the trucking partner'}">Tip ₱${b.tip.amount.toLocaleString('en-PH')}${b.tip.forwardedAt ? ' ✓' : ''}</small>` : ''}${b.rebookedFrom ? `<small class="rebook-from">Rebooked from ${esc(b.rebookedFrom)}</small>` : ''}</td>
         <td><b>${esc(c.name)}</b><small>+63 ${esc(c.phone)}${c.company ? ' · ' + esc(c.company) : ''}</small></td>
         <td class="route-cell"><span>${esc(short(b.pickup.label))} → ${esc(short(last.label))}</span>
           <small>${b.destinations.length > 1 ? b.destinations.length + ' drop-offs · ' : ''}${b.quote.distanceKm.toFixed(1)} km</small></td>
@@ -347,6 +358,17 @@
       ${b.quote.interisland ? kv('Interisland', esc(b.quote.interisland.from) + ' → ' + esc(b.quote.interisland.to) + ' · ' + esc(b.quote.interisland.transit) + ' by RORO')
         : kv('Distance', b.quote.distanceKm.toFixed(2) + ' km · about ' + b.quote.durationMin + ' min')}
       ${kv('Vehicle', esc(b.quote.vehicle.name))}
+      ${b.tip && b.tip.amount ? `<div class="tip-admin">
+        <div><b>Customer tip: ${peso(b.tip.amount)}</b> <small>100% for the driver · total to collect ${peso(b.quote.total + b.tip.amount)}</small></div>
+        <ol>
+          <li class="${b.tip.receivedAt ? 'ok' : ''}">${b.tip.receivedAt ? 'Collected from the customer ' + when(b.tip.receivedAt) : 'Collect the tip with the order payment'}</li>
+          <li class="${b.tip.forwardedAt ? 'ok' : ''}">${b.tip.forwardedAt ? 'Added on the trucking partner ' + when(b.tip.forwardedAt) : 'Add the same ' + peso(b.tip.amount) + ' tip on the trucking partner (Transportify → booking → <b>Add Tip</b>)'}</li>
+        </ol>
+        <div class="tip-admin-btns">
+          ${b.tip.receivedAt ? '' : `<button class="btn secondary sm" data-act="TIP_RECEIVED" data-id="${esc(b.id)}">Tip received</button>`}
+          ${b.tip.forwardedAt ? '' : `<button class="btn primary sm" data-act="TIP_FORWARDED" data-id="${esc(b.id)}">Added on Transportify</button>`}
+        </div>
+      </div>` : ''}
       ${kv('Pick-up', b.schedulingMode === 'schedule' ? when(b.pickupAt) : 'As soon as possible')}
       ${kv('Recipient', esc([r.name, r.phone && '+63 ' + r.phone].filter(Boolean).join(' · ')))}
       <h4 class="mini-title">Customer request</h4>
@@ -1621,6 +1643,7 @@
       else if (btn.dataset.act === 'VEHICLE') askVehicle(btn.dataset.id);
       else if (btn.dataset.act === 'GOTO') goToOrder(btn.dataset.id);
       else if (btn.dataset.act === 'LIVE') openLive(btn.dataset.id);
+      else if (btn.dataset.act === 'TIP_RECEIVED' || btn.dataset.act === 'TIP_FORWARDED') markTip(btn.dataset.id, btn.dataset.act === 'TIP_RECEIVED' ? 'received' : 'forwarded');
       else setStatus(btn.dataset.id, btn.dataset.act);
       return true;
     }

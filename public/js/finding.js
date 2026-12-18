@@ -30,6 +30,58 @@
     return (m >= 60 ? Math.floor(m / 60) + 'h ' + (m % 60) + 'm' : m + ':' + String(s % 60).padStart(2, '0')) + ' elapsed';
   }
 
+  const TIP_MAX = 1000;
+  const tipOf = (b) => (b.tip && b.tip.amount) || 0;
+  let tipPick = 0;
+
+  function renderTip(b) {
+    const card = $('#tipCard');
+    const open = (b.status === 'SEARCHING' || b.status === 'PENDING') && !b.interisland;
+    card.hidden = !open;
+    if (!open) return;
+    const now = tipOf(b);
+    $('#tipNow').hidden = !now;
+    $('#tipNow').textContent = now ? 'Your tip: ' + peso(now) + ' — thank you! You can add more.' : '';
+    const left = TIP_MAX - now;
+    card.querySelectorAll('.tip-chip').forEach((c) => { c.disabled = Number(c.dataset.tip) > left; });
+    if (left < 20) { $('#tipAdd').disabled = true; $('#tipAdd').textContent = 'Maximum tip reached'; }
+  }
+
+  function setPick(n) {
+    tipPick = n;
+    const b = $('#tipAdd');
+    b.disabled = !(n >= 20);
+    b.textContent = n >= 20 ? 'Add ₱' + n.toLocaleString('en-PH') + ' tip' : 'Add tip';
+  }
+
+  function wireTip() {
+    const card = $('#tipCard');
+    card.addEventListener('click', (e) => {
+      const c = e.target.closest('.tip-chip');
+      if (!c || c.disabled) return;
+      card.querySelectorAll('.tip-chip').forEach((x) => x.classList.toggle('on', x === c));
+      $('#tipCustom').value = '';
+      setPick(Number(c.dataset.tip));
+    });
+    $('#tipCustom').addEventListener('input', (e) => {
+      card.querySelectorAll('.tip-chip').forEach((x) => x.classList.remove('on'));
+      const n = Math.floor(Number(e.target.value));
+      setPick(Number.isFinite(n) ? n : 0);
+    });
+    $('#tipAdd').addEventListener('click', async () => {
+      if (!(tipPick >= 20)) return;
+      $('#tipAdd').disabled = true;
+      try {
+        const b = await api('/api/bookings/' + encodeURIComponent(id) + '/tip', { method: 'POST', body: JSON.stringify({ amount: tipPick }) });
+        toast('Tip added — ₱' + tipPick.toLocaleString('en-PH') + ' goes to your driver.');
+        card.querySelectorAll('.tip-chip').forEach((x) => x.classList.remove('on'));
+        $('#tipCustom').value = '';
+        setPick(0);
+        renderSummary(b);
+      } catch (err) { toast(err.message, true); $('#tipAdd').disabled = false; }
+    });
+  }
+
   function renderSummary(b) {
     const last = b.destinations[b.destinations.length - 1];
     $('#summary').innerHTML = `
@@ -37,7 +89,10 @@
       <div class="kv"><span>From</span><span>${esc(short(b.pickup.label))}</span></div>
       <div class="kv"><span>To</span><span>${esc(short(last.label))}</span></div>
       <div class="kv"><span>Vehicle</span><span>${esc(b.quote.vehicle.name)}</span></div>
-      <div class="kv total"><span>Total</span><span>${peso(b.quote.total)}</span></div>`;
+      <div class="kv${tipOf(b) ? '' : ' total'}"><span>${tipOf(b) ? 'Delivery' : 'Total'}</span><span>${peso(b.quote.total)}</span></div>
+      ${tipOf(b) ? `<div class="kv"><span>Driver tip</span><span>${peso(tipOf(b))}</span></div>
+      <div class="kv total"><span>Total to pay</span><span>${peso(b.quote.total + tipOf(b))}</span></div>` : ''}`;
+    renderTip(b);
     $('#invoiceLink').href = '/invoice/' + encodeURIComponent(b.id);
   }
 
@@ -47,6 +102,7 @@
 
   function onConfirmed(b) {
     done = true; clearInterval(poll); clearInterval(tick);
+    $('#tipCard').hidden = true;
     show('found');
     $('#found-sub').textContent = b.assignedDriver
       ? 'Driver ' + b.assignedDriver + ' has accepted your booking and is on the way to your pick-up.'
@@ -93,6 +149,7 @@
 
   if (!id) { location.href = '/'; return; }
   wireCancel();
+  wireTip();
   refresh();
   poll = setInterval(() => { if (!done) refresh(); }, 10000);
   tick = setInterval(() => { if (!done) $('#timer').textContent = fmtElapsed(Date.now() - startedAt); }, 1000);

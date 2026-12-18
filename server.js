@@ -477,6 +477,48 @@ function apiCancelBooking(res, id, body, user) {
   sendJson(res, 200, forCustomer(updated, user));
 }
 
+// ------------------------------------------------------------ driver tips --
+// A customer can add a tip while KARGADA is still finding a driver. The tip is
+// passed in full to the driver: it is shown apart from the order total, is not
+// part of KARGADA's sales or VAT, and the dispatcher adds the same amount on the
+// trucking partner's booking (e.g. Transportify's "Add Tip").
+const TIP_MIN = 20;
+const TIP_MAX = Number(process.env.TIP_MAX) > 0 ? Number(process.env.TIP_MAX) : 1000;
+const TIPPABLE = new Set(['SEARCHING', 'PENDING']);
+const tipAmount = (b) => (b && b.tip && b.tip.amount) || 0;
+
+function apiAddTip(res, id, body, user) {
+  const b = store.getBooking(id);
+  if (!canSee(user, b) || isTeam(user)) return sendJson(res, 404, { error: 'Order not found' });
+  if (!TIPPABLE.has(b.status) || b.driver) return sendJson(res, 409, { error: 'A driver is already assigned, so a tip can no longer be added here.' });
+  if (b.interisland) return sendJson(res, 400, { error: 'Tips are not available for interisland orders.' });
+  const add = Number(body && body.amount);
+  if (!Number.isInteger(add) || add < TIP_MIN) return sendJson(res, 400, { error: `Enter a whole amount of at least ₱${TIP_MIN}.` });
+  const total = tipAmount(b) + add;
+  if (total > TIP_MAX) return sendJson(res, 400, { error: `Tips can add up to ₱${TIP_MAX.toLocaleString('en-PH')} per order.` });
+  const at = new Date().toISOString();
+  const prev = b.tip || {};
+  const tip = { amount: total, history: [...(prev.history || []), { at, add }],
+    receivedAt: null, receivedBy: null,                                  // a new amount must be collected again
+    forwardedAt: null, forwardedBy: null };                              // …and added again on the partner's booking
+  const updated = store.updateBooking(id, { tip });
+  console.log('[tip]', id, '+₱' + add, '→ ₱' + total);
+  sendJson(res, 200, forCustomer(updated, user));
+}
+
+/** POST /api/admin/bookings/:id/tip  { action: 'received' | 'forwarded' } */
+function apiAdminTip(res, id, body, user) {
+  const b = store.getBooking(id);
+  if (!b) return sendJson(res, 404, { error: 'Order not found' });
+  if (!tipAmount(b)) return sendJson(res, 400, { error: 'This order has no tip.' });
+  const at = new Date().toISOString();
+  const tip = { ...b.tip };
+  if (body.action === 'received') { tip.receivedAt = at; tip.receivedBy = user.email; }
+  else if (body.action === 'forwarded') { tip.forwardedAt = at; tip.forwardedBy = user.email; }
+  else return sendJson(res, 400, { error: 'Unknown action.' });
+  sendJson(res, 200, store.updateBooking(id, { tip }));
+}
+
 // ------------------------------------------------------------ accounts --
 
 // ------------------------------------------------------- consent (RA 10173) --
@@ -594,6 +636,10 @@ function adminNotifications(admin) {
           title: 'Order cancelled by customer', text: b.id + ' · ' + who + (b.cancelReason ? ' · "' + b.cancelReason + '"' : '') });
       }
     }
+    if (!mine) for (const [i, t] of ((b.tip && b.tip.history) || []).entries()) {
+      events.push({ id: 't-' + b.id + '-' + i, type: 'tip', at: t.at, bookingId: b.id,
+        title: 'Tip added: +₱' + t.add + ' on ' + b.id, text: who + ' · tip now ₱' + b.tip.amount + ' — collect it and add the same tip on the trucking partner' });
+    }
     for (const m of b.messages || []) {
       if (m.sender !== 'customer' || (m.byUserId && m.byUserId === admin.id)) continue;
       events.push({ id: 'm-' + m.id, type: 'message', at: m.at, bookingId: b.id,
@@ -682,8 +728,11 @@ function apiAdminMarkPaid(res, id, body, admin) {
   if (b.status === 'CANCELLED') return sendJson(res, 409, { error: 'A cancelled order can\'t be marked paid.' });
   const paid = body.paid !== false;
   const wasPaid = !!b.paidAt;
+  const now = new Date().toISOString();
+  // A tip already on the order was part of the amount the customer was asked to pay.
+  const tipPatch = paid && tipAmount(b) && !b.tip.receivedAt ? { tip: { ...b.tip, receivedAt: now, receivedBy: admin.email + ' (with payment)' } } : {};
   store.updateBooking(id, paid
-    ? { paidAt: new Date().toISOString(), paidBy: admin.email, paidRef: String(body.ref || '').slice(0, 80) }
+    ? { paidAt: now, paidBy: admin.email, paidRef: String(body.ref || '').slice(0, 80), ...tipPatch }
     : { paidAt: null, paidBy: null, paidRef: '' });
   if (paid && !wasPaid) notifications.emit('payment_verified', store.getBooking(id), { variant: store.getBooking(id).paidAt });
   if (paid && process.env.TRANSPORTIFY_AUTO_DISPATCH === 'true' && transportify.configured() && !b.interisland && !(b.carrier && b.carrier.id)) {
@@ -1288,7 +1337,7 @@ function dispatchOrder(b, owner) {
     helpers: services.filter((x) => /helper/i.test(x.id)).length,
     notes: b.notes || '', cargo: { description: b.cargo || '', weight: b.cargoWeight || '', dimensions: b.cargoDimensions || '' },
     distanceKm: b.quote.distanceKm, durationMin: b.quote.durationMin, interisland: Boolean(b.interisland),
-    total: b.quote.total, lines: b.quote.lines, paymentMethod: PAY_LABEL[b.paymentMethod] || b.paymentMethod,
+    total: b.quote.total, lines: b.quote.lines, tip: tipAmount(b), paymentMethod: PAY_LABEL[b.paymentMethod] || b.paymentMethod,
     paymentStatus: paymentStatus(b), paymentStatusLabel: PAY_STATUS_LABEL[paymentStatus(b)] || '', paidAt: b.paidAt || null,
     paymentNotice: b.paymentNotice || null,
     requireSignatures: b.requireSignatures !== false,
@@ -2872,6 +2921,8 @@ const server = http.createServer(async (req, res) => {
         if (pathname === '/api/quotations') return await apiCreateQuotation(res, body, user);
         const cancelMatch = pathname.match(/^\/api\/bookings\/([A-Za-z0-9-]+)\/cancel$/);
         if (cancelMatch) return apiCancelBooking(res, cancelMatch[1], body, user);
+        const tipMatch = pathname.match(/^\/api\/bookings\/([A-Za-z0-9-]+)\/tip$/);
+        if (tipMatch) return apiAddTip(res, tipMatch[1], body, user);
         const payNotice = pathname.match(/^\/api\/bookings\/([A-Za-z0-9-]+)\/paid-notice$/);
         if (payNotice) {
           const b = store.getBooking(payNotice[1]);
@@ -2972,6 +3023,8 @@ const server = http.createServer(async (req, res) => {
           if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });
           return apiAdminSetStatus(res, statusMatch[1], body, user);
         }
+        const tipAdm = pathname.match(/^\/api\/admin\/bookings\/([A-Za-z0-9-]+)\/tip$/);
+        if (tipAdm) return apiAdminTip(res, tipAdm[1], body, user);
         const vehMatch = pathname.match(/^\/api\/admin\/bookings\/([A-Za-z0-9-]+)\/vehicle$/);
         if (vehMatch) {
           if (!isAdmin) return sendJson(res, 403, { error: 'Admins only.' });

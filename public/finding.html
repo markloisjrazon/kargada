@@ -24,6 +24,22 @@
     <p class="find-sub">We're matching your booking with the nearest available KARGADA driver.</p>
     <div class="find-timer" id="timer">0:00 elapsed</div>
     <p class="find-note">This usually takes <b>30 minutes to 1 hour</b> depending on driver availability in your area. You can close this page — we'll keep searching, and you can check back anytime from <b>Orders</b>.</p>
+    <div class="tip-card" id="tipCard" hidden>
+      <div class="tip-head">
+        <span class="tip-ico" aria-hidden="true">₱</span>
+        <div><b>Add a tip to help find a driver sooner</b>
+          <small>100% of your tip goes to the driver. It can make your booking more attractive to nearby drivers, but it doesn't guarantee a faster match.</small></div>
+      </div>
+      <div class="tip-now" id="tipNow" hidden></div>
+      <div class="tip-chips" role="group" aria-label="Tip amount">
+        <button type="button" class="tip-chip" data-tip="20">+₱20</button>
+        <button type="button" class="tip-chip" data-tip="50">+₱50</button>
+        <button type="button" class="tip-chip" data-tip="100">+₱100</button>
+        <label class="tip-custom"><span>₱</span><input id="tipCustom" type="number" inputmode="numeric" min="20" step="1" placeholder="Other"></label>
+      </div>
+      <button type="button" class="btn primary tip-add" id="tipAdd" disabled>Add tip</button>
+      <p class="tip-fine">Pay the tip to KARGADA together with your order — please don't hand cash to the driver. Tips can't be removed once added.</p>
+    </div>
   </section>
 
   <!-- DRIVER FOUND -->

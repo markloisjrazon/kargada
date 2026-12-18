@@ -2683,3 +2683,30 @@ body.tab-dispatch .admin-head { display: none; }
 .inv-acts { white-space: nowrap; } .inv-acts .btn + .btn { margin-left: 6px; }
 .inv-panel .pill.amber { background: #fff4e0; color: #b26a00; }
 .inv-audit { margin-top: 12px; } .inv-audit summary { cursor: pointer; font-weight: 700; font-size: 13px; color: #4a5468; }
+
+/* ---------- driver tip (finding a driver) ---------- */
+.tip-card { margin: 18px auto 0; max-width: 460px; text-align: left; background: #fff; border: 1px solid #e3e8f2; border-radius: 16px; padding: 16px; box-shadow: 0 6px 20px rgba(20, 35, 70, .06); }
+.tip-head { display: flex; gap: 12px; align-items: flex-start; }
+.tip-head b { display: block; font-size: 15px; color: #142046; }
+.tip-head small { display: block; color: #5b6478; font-size: 12.5px; line-height: 1.45; margin-top: 3px; }
+.tip-ico { flex: none; width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; font-weight: 800; color: #1d4ed8; background: #e8efff; }
+.tip-now { margin: 12px 0 0; padding: 8px 12px; border-radius: 10px; background: #ecfdf3; color: #067647; font-size: 13px; font-weight: 600; }
+.tip-chips { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 12px; }
+.tip-chip { border: 1px solid #d5dcea; background: #f8faff; border-radius: 10px; padding: 9px 0; font-weight: 700; color: #142046; cursor: pointer; }
+.tip-chip.on { border-color: #1d4ed8; background: #1d4ed8; color: #fff; }
+.tip-custom { display: flex; align-items: center; gap: 2px; border: 1px solid #d5dcea; border-radius: 10px; padding: 0 8px; background: #fff; }
+.tip-custom span { color: #5b6478; font-weight: 700; }
+.tip-custom input { width: 100%; border: 0; outline: 0; padding: 9px 0; font: inherit; font-weight: 700; min-width: 0; }
+.tip-custom:focus-within { border-color: #1d4ed8; }
+.tip-add { width: 100%; margin-top: 12px; }
+.tip-fine { margin: 8px 0 0; font-size: 11.5px; color: #7a8296; line-height: 1.4; }
+@media (max-width: 380px) { .tip-chips { grid-template-columns: repeat(2, 1fr); } }
+.tip-tag { display: inline-block; margin-top: 3px; padding: 1px 7px; border-radius: 999px; background: #fff4e0; color: #b26a00; font-weight: 700; font-size: 11px; }
+.tip-tag.done { background: #ecfdf3; color: #067647; }
+.tip-admin { margin: 10px 0; padding: 12px; border: 1px solid #f3d9a8; background: #fffaf0; border-radius: 12px; font-size: 13px; }
+.tip-admin small { color: #6b7280; display: block; margin-top: 2px; }
+.tip-admin ol { margin: 8px 0; padding-left: 18px; }
+.tip-admin li { margin: 3px 0; color: #4a5468; }
+.tip-admin li.ok { color: #067647; }
+.tip-admin li.ok::marker { content: '✓ '; }
+.tip-admin-btns { display: flex; gap: 8px; flex-wrap: wrap; }

@@ -1502,7 +1502,7 @@
     awaiting_transfer: ['Not paid yet — bank transfer', 'wait', (b) => {
       const P = payInfoCache || {};
       const acct = P.bankName && P.accountNo ? `<b>${esc(P.bankName)}</b> · ${esc(P.accountName || '')} · <b>${esc(P.accountNo)}</b>` : 'KARGADA\'s bank account (details in Orders)';
-      return `No payment was taken at checkout. Send <b>${peso(b.quote.total)}</b> to ${acct} with <b>${esc(b.id)}</b> as the reference, then tap <b>I've paid</b> in Orders. Never pay the driver.`;
+      return `No payment was taken at checkout. Send <b>${peso(b.quote.total + ((b.tip && b.tip.amount) || 0))}</b> to ${acct} with <b>${esc(b.id)}</b> as the reference, then tap <b>I've paid</b> in Orders. Never pay the driver.`;
     }],
     cancelled: ['Cancelled', 'info', () => 'This order was cancelled.']
   };
@@ -1787,11 +1787,13 @@
   let payInfoCache = null;
   function payPanel(b) {
     if (b.status === 'CANCELLED') return '';
+    const tipDue = b.tip && b.tip.amount && !b.tip.receivedAt ? b.tip.amount : 0;
+    if (b.paidAt && tipDue) return `<div class="order-pay wait">✓ Order paid. Your driver tip of <b>${peso(tipDue)}</b> is still to send — use <b>${esc(b.id)}</b> as the reference. It goes 100% to your driver.</div>`;
     if (b.paidAt) return '<div class="order-pay paid">✓ Paid — thank you!</div>';
     if (b.paymentMethod === 'billed') return '<div class="order-pay">Pay after trip — KARGADA will send your bill once the delivery is done.</div>';
     if (b.paymentNotice) return `<div class="order-pay wait">⏳ Payment sent (ref <b>${esc(b.paymentNotice.ref)}</b>). We're confirming it — your truck is dispatched once confirmed.</div>`;
     const P = payInfoCache || {};
-    const amount = peso(b.quote.total);
+    const amount = peso(b.quote.total + tipDue);
     const bank = P.accountNo
       ? `<div class="pay-bank"><span>${esc(P.bankName || 'Bank')}</span><b>${esc(P.accountNo)}</b><span>${esc(P.accountName || '')}</span></div>`
       : '<p class="small">KARGADA will send you our bank details by message.</p>';
@@ -2002,7 +2004,7 @@
           <div class="order-top">
             <span class="order-id">${esc(b.id)}</span>
             <span class="badge s-${esc(b.status.toLowerCase())}">${esc(STATUS_LABEL[b.status] || b.status)}</span>
-            <span class="order-total">${peso(b.quote.total)}</span>
+            <span class="order-total">${peso(b.quote.total + ((b.tip && b.tip.amount) || 0))}${b.tip && b.tip.amount ? `<small class="tip-tag" title="Driver tip, included in the amount">incl. ₱${b.tip.amount} tip</small>` : ''}</span>
           </div>
           ${b.quote.discount ? `<div class="order-coupon used">🎟 Coupon <b>${esc(b.quote.discount.code)}</b> — ${b.quote.discount.pct}% off (−${peso(b.quote.discount.amount)}) is on your invoice</div>`
             : (b.status === 'SEARCHING' || b.status === 'CONFIRMED') ? `<form class="order-coupon" data-coupon-order="${esc(b.id)}">
