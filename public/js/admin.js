@@ -381,7 +381,7 @@
           <button class="btn primary sm" data-act="ETA_SET" data-id="${esc(b.id)}">Start countdown</button>
           ${b.confirmEta ? `<button class="btn ghost sm" data-act="ETA_CLEAR" data-id="${esc(b.id)}">Hide</button>` : ''}
         </div>
-        <label class="eta-inc"><input type="checkbox" data-act="INCENTIVE" data-id="${esc(b.id)}" ${b.incentive ? 'checked' : ''}> Incentive applied on the partner's booking — show “We've added an incentive to help confirm your driver sooner.”</label>
+        <label class="eta-inc"><input type="checkbox" data-act="INCENTIVE" data-id="${esc(b.id)}" ${b.incentive ? 'checked' : ''}> Only tick this if the partner shows high volume / a special incentive on this booking — the customer sees “Due to high volume, we are applying special incentives to speed up your assignment.”</label>
       </div>` : ''}
       ${b.tip && b.tip.amount ? `<div class="tip-admin">
         <div><b>Customer tip: ${peso(b.tip.amount)}</b> <small>100% for the driver · total to collect ${peso(b.quote.total + b.tip.amount)}</small></div>
