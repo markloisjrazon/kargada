@@ -1509,6 +1509,7 @@
 
   /** Booking reference + current status. Stays until "Start new booking". */
   async function showConfirmation(view) {
+    clearDraft();
     const b = view.booking;
     if (!b) return;
     state.ckView = view;
@@ -1563,6 +1564,7 @@
     const v = state.ckView;
     if (v && v.id) { try { await api('/api/checkouts/' + encodeURIComponent(v.id) + '/dismiss', { method: 'POST', body: '{}' }); } catch (e) { /* reset locally anyway */ } }
     try { localStorage.removeItem(CK_KEY); } catch (e) { /* ignore */ }
+    clearDraft();
     location.replace('/');
   }
 
@@ -3040,6 +3042,105 @@
   }
 
   // -------------------------------------------------------------- boot --
+
+  // ------------------------------------------------- booking draft (survives refresh) --
+  // Everything the customer typed or pinned on the Book page is kept in this browser
+  // so a refresh, a closed tab or a dropped connection doesn't erase it. Cleared when
+  // the order is placed or "Start new booking" is tapped. Expires after 24 hours.
+  const DRAFT_TTL = 24 * 3600e3;
+  const DRAFT_FIELDS = ['senderName', 'senderPhone', 'senderEmail', 'senderCompany', 'senderAddress', 'senderTin', 'notes', 'assignDriver'];
+  const draftKey = () => 'kargada.draft.' + ((state.user && state.user.id) || 'me');
+  const okSpot = (p) => p && typeof p.label === 'string' && Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng));
+  let draftLast = '';
+  let draftOn = false;
+
+  function draftSnapshot() {
+    const typedStops = $$('#destinations .stop-input').map((i) => i.value);
+    const fields = {};
+    DRAFT_FIELDS.forEach((id) => { const el = document.getElementById(id); if (el) fields[id] = el.value; });
+    const sig = document.getElementById('requireSig');
+    return {
+      v: 1, at: Date.now(),
+      pickup: state.pickup, destinations: state.destinations,
+      vehicleId: state.vehicleId, services: state.services, driverPreference: state.driverPreference,
+      schedulingMode: state.schedulingMode, quickOption: state.quickOption, schedAt: state.schedAt, fullDayAt: state.fullDayAt,
+      paymentMethod: state.paymentMethod, step: state.step, recommender: state.recommender,
+      typed: { pickup: ($('#pickupInput') || {}).value || '', stops: typedStops },
+      fields, requireSig: sig ? sig.checked : true
+    };
+  }
+  function draftHasContent(d) {
+    return Boolean(d.pickup || d.destinations.some(Boolean) || d.typed.pickup.trim() || d.typed.stops.some((t) => t && t.trim()));
+  }
+  function saveDraft() {
+    if (!draftOn || state.ckView) return;
+    let d; try { d = draftSnapshot(); } catch (e) { return; }
+    const body = JSON.stringify({ ...d, at: 0 });
+    if (body === draftLast) return;
+    draftLast = body;
+    try {
+      if (draftHasContent(d)) localStorage.setItem(draftKey(), JSON.stringify(d));
+      else localStorage.removeItem(draftKey());
+    } catch (e) { /* storage full or off: nothing to keep */ }
+  }
+  function clearDraft() {
+    draftOn = false;
+    try { localStorage.removeItem(draftKey()); } catch (e) { /* ignore */ }
+  }
+  function readDraft() {
+    try {
+      const d = JSON.parse(localStorage.getItem(draftKey()) || 'null');
+      if (!d || d.v !== 1 || Date.now() - d.at > DRAFT_TTL) return null;
+      return d;
+    } catch (e) { return null; }
+  }
+  /** Put a saved draft back into the form state (before the form is drawn). */
+  function applyDraft(d) {
+    const ids = new Set(((state.config && state.config.fleet) || []).map((v) => v.id));
+    const svc = new Set(((state.config && state.config.services) || []).map((x) => x.id));
+    state.pickup = okSpot(d.pickup) ? d.pickup : null;
+    const dests = Array.isArray(d.destinations) ? d.destinations.slice(0, MAX_STOPS).map((x) => (okSpot(x) ? x : null)) : [null];
+    state.destinations = dests.length ? dests : [null];
+    if (d.vehicleId && ids.has(d.vehicleId)) state.vehicleId = d.vehicleId;
+    if (Array.isArray(d.services)) {
+      const locked = state.config.services.filter((x) => x.locked && x.included).map((x) => x.id);
+      state.services = Array.from(new Set([...locked, ...d.services.filter((x) => svc.has(x))]));
+    }
+    if (d.driverPreference) state.driverPreference = d.driverPreference;
+    if (d.paymentMethod) state.paymentMethod = d.paymentMethod;
+    if (d.recommender) state.recommender = Object.assign(state.recommender, d.recommender);
+    // Times in the past are dropped: the customer picks again.
+    const now = Date.now();
+    if (d.schedulingMode === 'schedule' && d.schedAt > now) { state.schedulingMode = 'schedule'; state.schedAt = d.schedAt; }
+    else if (d.schedulingMode === 'fullday' && d.fullDayAt > now) { state.schedulingMode = 'fullday'; state.fullDayAt = d.fullDayAt; }
+    else if (d.schedulingMode === 'quick') { state.schedulingMode = 'quick'; state.quickOption = Number(d.quickOption) || 0; }
+    return d;
+  }
+  /** After the form is drawn: typed text, contact fields, then the route and price. */
+  async function finishDraftRestore(d) {
+    if (!state.pickup && d.typed && d.typed.pickup) $('#pickupInput').value = d.typed.pickup;
+    if (state.pickup) $('#pickupInput').value = state.pickup.label;
+    const stops = $$('#destinations .stop-input');
+    ((d.typed && d.typed.stops) || []).forEach((t, i) => { if (stops[i] && !state.destinations[i] && t) stops[i].value = t; });
+    Object.entries(d.fields || {}).forEach(([id, v]) => { const el = document.getElementById(id); if (el && v) el.value = v; });
+    const sig = document.getElementById('requireSig'); if (sig && typeof d.requireSig === 'boolean') sig.checked = d.requireSig;
+    renderServices(); renderDriverPrefs(); renderTimeMode();
+    if (state.pickup && state.destinations.some(Boolean)) await refreshRoute();
+    if (state.vehicleId) await selectVehicle(state.vehicleId);
+    refreshSteps();
+    if (state.pickup || state.destinations.some(Boolean)) {
+      toast(d.step > 1 ? 'We kept your booking details — tap Continue to pick up where you left off.' : 'We kept your booking details.');
+    }
+  }
+  function wireDraft() {
+    draftOn = true;
+    const view = document.getElementById('view-book');
+    if (view) ['input', 'change', 'click'].forEach((ev) => view.addEventListener(ev, () => setTimeout(saveDraft, 0), true));
+    setInterval(saveDraft, 1500);                       // catches map pins and async picks
+    window.addEventListener('pagehide', saveDraft);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveDraft(); });
+  }
+
   async function boot() {
     try {
       const me = await api('/api/auth/me');
@@ -3068,6 +3169,8 @@
     }
     state.services = state.config.services.filter((s) => s.included).map((s) => s.id);
     state.pickupAt = new Date(Date.now() + 30 * 60000).toISOString();
+    const draft = readDraft();
+    if (draft) { try { applyDraft(draft); } catch (e) { console.warn('[kargada] draft ignored', e); } }
 
     // The form comes first so it works even if the map can't start.
     renderDestinations();
@@ -3099,6 +3202,10 @@
 
     wireConfirm();
     await recoverCheckout();
+    if (!state.ckView) {
+      if (draft) { try { await finishDraftRestore(draft); } catch (e) { console.warn('[kargada] draft restore failed', e); } }
+      wireDraft();
+    }
 
     // Bring back the live card for any order still searching or in progress.
     resumeLiveOrder();
