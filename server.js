@@ -40,20 +40,22 @@ const schedule = require('./lib/schedule');
  * file changes, a new deploy is fetched under a new URL and can never be
  * served from a stale cache entry.
  */
+/** Build id = hash of the app's files (public/ + server code), so it changes exactly
+ *  when a deploy changes something — independent of file timestamps, which some
+ *  build systems reset. Railway's commit id is used when it is available. */
 function computeBuildId(dir) {
-  let newest = 0;
+  const sha = process.env.RAILWAY_GIT_COMMIT_SHA || process.env.SOURCE_COMMIT || '';
+  if (sha) return sha.slice(0, 10);
+  const h = crypto.createHash('sha1');
   const walk = (d) => {
-    for (const entry of fs.readdirSync(d, { withFileTypes: true })) {
+    for (const entry of fs.readdirSync(d, { withFileTypes: true }).sort((x, y) => (x.name < y.name ? -1 : 1))) {
       const full = path.join(d, entry.name);
       if (entry.isDirectory()) walk(full);
-      else {
-        const st = fs.statSync(full);
-        if (st.mtimeMs > newest) newest = st.mtimeMs;
-      }
+      else { h.update(entry.name); h.update(fs.readFileSync(full)); }
     }
   };
-  try { walk(dir); } catch (e) { /* fall back to start time */ }
-  return String(Math.round(newest || Date.now())).slice(-9);
+  try { walk(dir); h.update(fs.readFileSync(__filename)); } catch (e) { h.update(String(Date.now())); }
+  return h.digest('hex').slice(0, 10);
 }
 
 const PORT = process.env.PORT || 3000;
@@ -2552,6 +2554,14 @@ async function apiCreateInterisland(req, res, body, user) {
 
 const COMPRESSIBLE = new Set(['.html', '.css', '.js', '.json', '.svg', '.webmanifest', '.ttf', '.txt']);
 
+/** Version-stamp a page: its /js and /css files get ?v=<build>, and the page records
+ *  its build so an open tab can notice an update (js/update.js). */
+function stampHtml(buf) {
+  return Buffer.from(buf.toString('utf8')
+    .replace(/(src|href)="(\/(?:js|css)\/[^"?]+)"/g, `$1="$2?v=${BUILD_ID}"`)
+    .replace('<head>', `<head>\n<meta name="kg-build" content="${BUILD_ID}">`), 'utf8');
+}
+
 function serveStatic(req, res, pathname) {
   let rel = pathname === '/' ? '/index.html' : pathname;
   rel = decodeURIComponent(rel);
@@ -2567,18 +2577,13 @@ function serveStatic(req, res, pathname) {
       return fs.readFile(path.join(PUBLIC_DIR, 'index.html'), (e2, html) => {
         if (e2) return sendText(res, 404, 'Not found');
         res.writeHead(200, { 'Content-Type': MIME['.html'], 'Cache-Control': 'no-cache' });
-        res.end(html);
+        res.end(stampHtml(html));
       });
     }
 
     const ext = path.extname(filePath).toLowerCase();
 
-    if (ext === '.html') {
-      const stamped = data
-        .toString('utf8')
-        .replace(/(src|href)="(\/(?:js|css)\/[^"?]+)"/g, `$1="$2?v=${BUILD_ID}"`);
-      data = Buffer.from(stamped, 'utf8');
-    }
+    if (ext === '.html') data = stampHtml(data);
 
     // Content-derived ETag with revalidation: the browser keeps the file but
     // always checks, so a deploy is visible immediately and an unchanged
@@ -2793,6 +2798,7 @@ const server = http.createServer(async (req, res) => {
       return await handleDrive(req, res, pathname, user);
     }
 
+    if (pathname === '/api/version') { res.setHeader('Cache-Control', 'no-store'); return sendJson(res, 200, { build: BUILD_ID }); }
     if (pathname.startsWith('/api/')) {
       if (!user) return sendJson(res, 401, { error: 'Please log in.' });
       const isAdmin = isTeam(user);           // dashboard access (admin or staff)
