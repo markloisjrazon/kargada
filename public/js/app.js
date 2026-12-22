@@ -325,8 +325,39 @@
   function attachAutocomplete(input, box, onPick, opts = {}) {
     let timer = null;
     let results = [];
+    let resultsFor = '';             // the text those results were looked up for
+    let dirty = false;               // typed since the last pick
     let seq = 0;                     // ignore answers that arrive after a newer keystroke
     const close = () => box.classList.remove('open');
+    const isAddress = (r) => r && !r.recent && Number.isFinite(Number(r.lat));
+
+    function pick(r, note) {
+      const picked = { label: r.label, name: r.name, region: r.region, lat: r.lat, lng: r.lng, source: r.source };
+      input.value = picked.label;
+      dirty = false;
+      close();
+      places.remember(picked);
+      onPick(picked);
+      if (note) toast('Using “' + (picked.name || picked.label) + '” — check the pin on the map.');
+    }
+    async function lookup(q) {
+      const ref = state.pickup && input.id !== 'pickupInput' ? state.pickup : null;
+      const near = ref ? '&lat=' + ref.lat + '&lng=' + ref.lng : '';
+      const data = await api('/api/geocode?q=' + encodeURIComponent(q) + near);
+      return data.results || [];
+    }
+    /** Typed but not chosen → use the best match (Enter, or leaving the box). */
+    async function commitTyped(note) {
+      const q = input.value.trim();
+      if (!dirty || q.length < 2) return;
+      let top = resultsFor === q ? results.find((r) => isAddress(r) || r.recent) : null;
+      if (!top) {
+        try { const found = await lookup(q); if (input.value.trim() !== q || !dirty) return; top = found[0]; }
+        catch (e) { return; }
+      }
+      if (top) pick(top, note);
+      else toast('We couldn’t find “' + q + '”. Choose a place from the list or pin it on the map.', true);
+    }
 
     const row = (r, i) => `<button type="button" class="suggestion${r.recent ? ' recent' : ''}" data-i="${i}">
         ${r.recent ? ICON_CLOCK : ICON_PIN}
@@ -362,18 +393,18 @@
 
     input.addEventListener('input', () => {
       const q = input.value.trim();
+      dirty = true;
       clearTimeout(timer);
       if (q.length < 2) { showRecent(); return; }
       timer = setTimeout(async () => {
         try {
           // Bias to the pick-up (or the user's area) so nearby barangays come first.
-          const ref = state.pickup && input.id !== 'pickupInput' ? state.pickup : null;
-          const near = ref ? '&lat=' + ref.lat + '&lng=' + ref.lng : '';
           const mine = ++seq;
-          const data = await api('/api/geocode?q=' + encodeURIComponent(q) + near);
+          const found = await lookup(q);
           if (mine !== seq) return;
           const recent = recentFor(q);
-          results = [...recent, ...(data.results || []).filter((r) => !recent.some((p) => places.same(p, r)))];
+          results = [...recent, ...found.filter((r) => !recent.some((p) => places.same(p, r)))];
+          resultsFor = q;
           if (!results.length) {
             box.innerHTML = '<div class="suggest-empty">No match yet — try the store or landmark name with the town, e.g. “WalterMart San Jose”.</div>' + pinFoot();
             box.classList.add('open');
@@ -412,15 +443,18 @@
       const el = e.target.closest('.suggestion');
       if (!el) return;
       e.preventDefault();
-      const r = results[Number(el.dataset.i)];
-      const picked = { label: r.label, name: r.name, region: r.region, lat: r.lat, lng: r.lng, source: r.source };
-      input.value = picked.label;
-      close();
-      places.remember(picked);
-      onPick(picked);
+      pick(results[Number(el.dataset.i)]);
     });
 
-    input.addEventListener('blur', () => setTimeout(close, 150));
+    input.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      clearTimeout(timer);
+      commitTyped(false);
+    });
+    // Leaving the box with a typed address that wasn't chosen: use the best match,
+    // so the price always follows what the box shows.
+    input.addEventListener('blur', () => setTimeout(() => { close(); if (dirty) commitTyped(true); }, 200));
   }
 
   /**
@@ -557,6 +591,12 @@
         const prev = state.destinations[i];
         state.destinations[i] = prev ? Object.assign(spot, { details: prev.details, contactName: prev.contactName, contactPhone: prev.contactPhone }) : spot;
       }));
+
+      // Editing the address drops the old point at once, so no price for the old place stays on screen.
+      input.addEventListener('input', () => {
+        const d = state.destinations[i];
+        if (d && input.value !== d.label) { state.destinations[i] = null; refreshRoute(); }
+      });
 
       $('.locate-drop', row).addEventListener('click', (e) => {
         useMyLocation(e.currentTarget, input, (spot) => {
@@ -2885,6 +2925,9 @@
       state.pickup = picked;
       refreshRoute();
     }, spotOptions($('#pickupInput'), $('#locateBtn'), 'Pin your pick-up', () => state.pickup, (spot) => { state.pickup = spot; }));
+    $('#pickupInput').addEventListener('input', () => {
+      if (state.pickup && $('#pickupInput').value !== state.pickup.label) { state.pickup = null; refreshRoute(); }
+    });
     wirePinMap();
 
     $('#addStopBtn').addEventListener('click', () => {
