@@ -143,15 +143,20 @@ async function fetchWithTimeout(url, options = {}) {
 
 // ------------------------------------------------------------ api handlers --
 
+/** The base map. With MAPTILER_KEY set: MapTiler Streets (has 3D buildings).
+ *  Without it: OpenFreeMap (no key needed). MAP_STYLE_LIGHT overrides both. */
+function mapStyle() {
+  if (process.env.MAP_STYLE_LIGHT) return process.env.MAP_STYLE_LIGHT;
+  const key = String(process.env.MAPTILER_KEY || '').trim();
+  const name = process.env.MAPTILER_STYLE || 'streets-v2';
+  if (key) return `https://api.maptiler.com/maps/${encodeURIComponent(name)}/style.json?key=${encodeURIComponent(key)}`;
+  return 'https://tiles.openfreemap.org/styles/positron';
+}
+
 function apiConfig(res) {
   sendJson(res, 200, {
     app: { name: 'KARGADA', tagline: 'Freight, quoted in seconds.', currency: 'PHP' },
-    map: {
-      // OpenFreeMap serves OSM vector tiles with no API key and no request
-      // limits. Override to self-host or move to a commercial provider.
-      styleDark: process.env.MAP_STYLE_DARK || 'https://tiles.openfreemap.org/styles/dark',
-      styleLight: process.env.MAP_STYLE_LIGHT || 'https://tiles.openfreemap.org/styles/positron'
-    },
+    map: { styleLight: mapStyle(), styleDark: process.env.MAP_STYLE_DARK || mapStyle(), provider: process.env.MAPTILER_KEY ? 'maptiler' : 'openfreemap' },
     fleet: fleet.FLEET,
     services: fleet.SERVICES,
     driverPreferences: fleet.DRIVER_PREFERENCES,
@@ -2559,7 +2564,7 @@ const COMPRESSIBLE = new Set(['.html', '.css', '.js', '.json', '.svg', '.webmani
 function stampHtml(buf) {
   return Buffer.from(buf.toString('utf8')
     .replace(/(src|href)="(\/(?:js|css)\/[^"?]+)"/g, `$1="$2?v=${BUILD_ID}"`)
-    .replace('<head>', `<head>\n<meta name="kg-build" content="${BUILD_ID}">`), 'utf8');
+    .replace('<head>', `<head>\n<meta name="kg-build" content="${BUILD_ID}">\n<meta name="kg-map" content="${mapStyle().replace(/"/g, '&quot;')}">`), 'utf8');
 }
 
 function serveStatic(req, res, pathname) {
@@ -2634,7 +2639,7 @@ const CSP = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data:",
-  "connect-src 'self' https://tiles.openfreemap.org" + (process.env.MAP_CONNECT_SRC ? ' ' + process.env.MAP_CONNECT_SRC : ''),
+  "connect-src 'self' https://tiles.openfreemap.org https://api.maptiler.com" + (process.env.MAP_CONNECT_SRC ? ' ' + process.env.MAP_CONNECT_SRC : ''),
   "frame-ancestors 'none'",
   "base-uri 'self'",
   "form-action 'self'",

@@ -95,7 +95,7 @@
 
   function styleUrl() {
     const cfg = (state.config && state.config.map) || {};
-    return cfg.styleLight || 'https://tiles.openfreemap.org/styles/positron';
+    return cfg.styleLight || (window.KG_MAP ? window.KG_MAP.style() : 'https://tiles.openfreemap.org/styles/positron');
   }
 
   /** A teardrop pin. Pickup is the brand colour; drop-offs are dark and numbered. */
@@ -169,7 +169,9 @@
       return null;
     }
     try {
-      return new maplibregl.Map({ container: el, style: styleUrl(), attributionControl: { compact: true }, ...options });
+      const m = new maplibregl.Map({ container: el, style: styleUrl(), attributionControl: { compact: true },
+        pitch: window.KG_MAP ? window.KG_MAP.PITCH : 0, maxPitch: 70, ...options });
+      return window.KG_MAP ? window.KG_MAP.enhance(m) : m;
     } catch (err) {
       console.error('[kargada] map failed to start', err);
       mapUnavailable(el, 'The map couldn\'t start in this browser. Restarting the browser usually fixes it.');
@@ -180,7 +182,7 @@
   function initMap() {
     map = createMap('map', { center: [121.0, 14.6], zoom: 10 });
     if (!map) return;
-    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
+    map.addControl(new maplibregl.NavigationControl({ showCompass: true, visualizePitch: true }), 'bottom-right');
     map.on('load', () => {
       addRouteLayers(map, 'route');
       mapReady = true;
@@ -513,7 +515,7 @@
     if (!pinMap) {
       pinMap = createMap('pinMap', { center: centre, zoom });
       if (!pinMap) { closeModal($('#pinSheet')); return toast('The map could not load here. Please type the address.', true); }
-      pinMap.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
+      pinMap.addControl(new maplibregl.NavigationControl({ showCompass: true, visualizePitch: true }), 'bottom-right');
       pinMap.on('movestart', () => $('#pinSheet').classList.add('moving'));
       pinMap.on('moveend', () => { $('#pinSheet').classList.remove('moving'); lookUpPin(); });
       if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => pinMap.resize()).observe($('#pinMap'));

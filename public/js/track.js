@@ -19,9 +19,11 @@
 
   function initMap(d) {
     if (map || !window.maplibregl || !d.pickup) return;
-    map = new maplibregl.Map({ container: 'trkMap', style: 'https://tiles.openfreemap.org/styles/positron',
-      center: [d.pickup.lng, d.pickup.lat], zoom: 10, attributionControl: { compact: true } });
-    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+    const K = window.KG_MAP;
+    map = new maplibregl.Map(Object.assign(K ? K.options() : { style: 'https://tiles.openfreemap.org/styles/positron' },
+      { container: 'trkMap', center: [d.pickup.lng, d.pickup.lat], zoom: 10, attributionControl: { compact: true } }));
+    if (K) K.enhance(map);
+    map.addControl(new maplibregl.NavigationControl({ showCompass: true, visualizePitch: true }), 'top-right');
     map.on('load', () => {
       new maplibregl.Marker({ element: pin('pick') }).setLngLat([d.pickup.lng, d.pickup.lat]).addTo(map);
       d.stops.forEach((s, i) => new maplibregl.Marker({ element: pin('drop', d.stops.length > 1 ? i + 1 : '') }).setLngLat([s.lng, s.lat]).addTo(map));
