@@ -3082,6 +3082,19 @@ const server = http.createServer(async (req, res) => {
           if (expDel) return store.deleteExpense(expDel[1]) ? sendJson(res, 200, { ok: true }) : sendJson(res, 404, { error: 'Expense not found.' });
           return apiAdminAddExpense(res, body, user);
         }
+        if (pathname === '/api/admin/vouchers/personal') {
+          if (!isOwner) return sendJson(res, 403, { error: 'Only the Admin (owner) can issue personal vouchers.' });
+          const email = String(body.email || '').trim().toLowerCase();
+          const target = store.listUsers ? store.listUsers().find((u) => String(u.email || '').toLowerCase() === email) : null;
+          if (!target) return sendJson(res, 404, { error: 'No account with that email.' });
+          const pct = Number(body.pct) || 0, fixed = Number(body.fixed) || 0, days = Number(body.days) || 30;
+          if (!((pct > 0 && pct <= 50) || (fixed > 0 && fixed <= 5000))) return sendJson(res, 400, { error: 'Give 1–50 % or ₱1–5,000 off.' });
+          if (!(days >= 1 && days <= 365)) return sendJson(res, 400, { error: 'Valid for 1–365 days.' });
+          const v = promo.issuePersonal({ userId: target.id, pct, fixed, cap: Number(body.cap) || 0, days, scope: body.scope || 'all',
+            title: String(body.title || 'Personal Voucher').slice(0, 40), noGuard: body.skipProfitGuard === true, note: String(body.note || '').slice(0, 200), by: user.email });
+          console.log('[voucher] personal', v.code, (pct ? pct + '%' : '₱' + fixed), 'for', target.id, 'by', user.email, body.skipProfitGuard ? '(no profit guard)' : '');
+          return sendJson(res, 200, { voucher: v, for: target.email });
+        }
         const userRoleMatch = pathname.match(/^\/api\/admin\/users\/([A-Za-z0-9]+)\/(role|delete|paylater)$/);
         if (userRoleMatch) {
           if (!isOwner) return sendJson(res, 403, { error: 'Only an Admin can change roles, pay-after-trip or delete accounts.' });
