@@ -2561,10 +2561,19 @@ const COMPRESSIBLE = new Set(['.html', '.css', '.js', '.json', '.svg', '.webmani
 
 /** Version-stamp a page: its /js and /css files get ?v=<build>, and the page records
  *  its build so an open tab can notice an update (js/update.js). */
+/** Google Maps mode: a browser key (restricted to kargadaph.com) and an optional Map ID. */
+function googleMeta() {
+  const key = String(process.env.GOOGLE_MAPS_BROWSER_KEY || '').trim();
+  if (!key || process.env.GOOGLE_MAPS_OFF === '1') return '';
+  const esc = (v) => v.replace(/[^A-Za-z0-9_\-]/g, '');
+  const id = String(process.env.GOOGLE_MAP_ID || '').trim();
+  return `\n<meta name="kg-gmaps" content="${esc(key)}">` + (id ? `\n<meta name="kg-gmapid" content="${esc(id)}">` : '');
+}
+
 function stampHtml(buf) {
   return Buffer.from(buf.toString('utf8')
     .replace(/(src|href)="(\/(?:js|css)\/[^"?]+)"/g, `$1="$2?v=${BUILD_ID}"`)
-    .replace('<head>', `<head>\n<meta name="kg-build" content="${BUILD_ID}">\n<meta name="kg-map" content="${mapStyle().replace(/"/g, '&quot;')}">`), 'utf8');
+    .replace('<head>', `<head>\n<meta name="kg-build" content="${BUILD_ID}">\n<meta name="kg-map" content="${mapStyle().replace(/"/g, '&quot;')}">` + googleMeta()), 'utf8');
 }
 
 function serveStatic(req, res, pathname) {
@@ -2631,15 +2640,19 @@ function serveStatic(req, res, pathname) {
 /** Strict CSP: no inline or third-party scripts, so injected markup cannot run.
     The map needs blob: workers and its tile host; images may come from https
     (e.g. the BIR certificate image URL). */
+// Google Maps mode needs Google's hosts (their published allowlist); otherwise stay strict.
+const GMAPS = Boolean(String(process.env.GOOGLE_MAPS_BROWSER_KEY || '').trim()) && process.env.GOOGLE_MAPS_OFF !== '1';
+const G_HOSTS = 'https://*.googleapis.com https://*.gstatic.com https://*.google.com https://*.ggpht.com https://*.googleusercontent.com';
 const CSP = [
   "default-src 'self'",
-  "script-src 'self'",
+  "script-src 'self'" + (GMAPS ? " 'unsafe-eval' blob: " + G_HOSTS : ''),
   "worker-src 'self' blob:",
   "child-src 'self' blob:",
-  "style-src 'self' 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline'" + (GMAPS ? ' https://fonts.googleapis.com' : ''),
   "img-src 'self' data: blob: https:",
-  "font-src 'self' data:",
-  "connect-src 'self' https://tiles.openfreemap.org https://api.maptiler.com" + (process.env.MAP_CONNECT_SRC ? ' ' + process.env.MAP_CONNECT_SRC : ''),
+  "font-src 'self' data:" + (GMAPS ? ' https://fonts.gstatic.com' : ''),
+  "connect-src 'self' https://tiles.openfreemap.org https://api.maptiler.com" + (GMAPS ? ' data: blob: ' + G_HOSTS : '') + (process.env.MAP_CONNECT_SRC ? ' ' + process.env.MAP_CONNECT_SRC : ''),
+  ...(GMAPS ? ['frame-src https://*.google.com'] : []),
   "frame-ancestors 'none'",
   "base-uri 'self'",
   "form-action 'self'",

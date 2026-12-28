@@ -22,7 +22,7 @@
     const K = window.KG_MAP;
     map = new maplibregl.Map(Object.assign(K ? K.options() : { style: 'https://tiles.openfreemap.org/styles/positron' },
       { container: 'trkMap', center: [d.pickup.lng, d.pickup.lat], zoom: 10, attributionControl: { compact: true } }));
-    if (K) K.enhance(map);
+    if (K && !maplibregl.google) K.enhance(map);
     map.addControl(new maplibregl.NavigationControl({ showCompass: true, visualizePitch: true }), 'top-right');
     map.on('load', () => {
       new maplibregl.Marker({ element: pin('pick') }).setLngLat([d.pickup.lng, d.pickup.lat]).addTo(map);
@@ -73,6 +73,7 @@
   }
 
   async function load() {
+    if (window.KG_GMAPS) { try { await Promise.race([window.KG_GMAPS.ready, new Promise((r) => setTimeout(r, 6000))]); } catch (e) { /* standard map */ } }
     try {
       const r = await fetch('/api/track/' + encodeURIComponent(token), { headers: { Accept: 'application/json' } });
       const j = await r.json();

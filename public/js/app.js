@@ -171,7 +171,7 @@
     try {
       const m = new maplibregl.Map({ container: el, style: styleUrl(), attributionControl: { compact: true },
         pitch: window.KG_MAP ? window.KG_MAP.PITCH : 0, maxPitch: 70, ...options });
-      return window.KG_MAP ? window.KG_MAP.enhance(m) : m;
+      return window.KG_MAP && !(window.maplibregl && window.maplibregl.google) ? window.KG_MAP.enhance(m) : m;
     } catch (err) {
       console.error('[kargada] map failed to start', err);
       mapUnavailable(el, 'The map couldn\'t start in this browser. Restarting the browser usually fixes it.');
@@ -331,22 +331,38 @@
     let dirty = false;               // typed since the last pick
     let seq = 0;                     // ignore answers that arrive after a newer keystroke
     const close = () => box.classList.remove('open');
-    const isAddress = (r) => r && !r.recent && Number.isFinite(Number(r.lat));
+    const isAddress = (r) => r && !r.recent && (Number.isFinite(Number(r.lat)) || r.source === 'google');
+    const G = () => window.KG_GMAPS && window.KG_GMAPS.on && window.KG_GMAPS.suggest;
 
-    function pick(r, note) {
+    async function pick(r, note) {
+      if (r.source === 'google' && !Number.isFinite(Number(r.lat))) {
+        try { r = await window.KG_GMAPS.resolve(r); }
+        catch (e) { toast('Couldn’t get that place from Google. Try again or pin it on the map.', true); return; }
+      }
       const picked = { label: r.label, name: r.name, region: r.region, lat: r.lat, lng: r.lng, source: r.source };
       input.value = picked.label;
       dirty = false;
       close();
-      places.remember(picked);
+      if (r.source !== 'google') places.remember(picked);     // Google's coordinates aren't kept in "recent places"
       onPick(picked);
       if (note) toast('Using “' + (picked.name || picked.label) + '” — check the pin on the map.');
     }
+    /** Our free search first; Google adds shops and businesses (skipped when the
+     *  text is plainly a barangay/town we already know, to save Google searches). */
     async function lookup(q) {
       const ref = state.pickup && input.id !== 'pickupInput' ? state.pickup : null;
       const near = ref ? '&lat=' + ref.lat + '&lng=' + ref.lng : '';
       const data = await api('/api/geocode?q=' + encodeURIComponent(q) + near);
-      return data.results || [];
+      const ours = data.results || [];
+      if (!G() || q.length < 3) return ours;
+      const head = q.split(',')[0].trim().toLowerCase();
+      const knownArea = ours[0] && ours[0].source === 'psgc' && ours[0].name.toLowerCase().startsWith(head) && q.split(/\s+/).length <= 3;
+      if (knownArea) return ours;
+      let g = [];
+      try { g = await window.KG_GMAPS.suggest(q, ref || state.pickup); } catch (e) { return ours; }   // quota reached / offline
+      if (!g.length) return ours;
+      const official = ours.filter((r) => r.source === 'psgc' && !g.some((x) => x.name.toLowerCase() === r.name.toLowerCase()));
+      return [...g, ...official.slice(0, 3)];
     }
     /** Typed but not chosen → use the best match (Enter, or leaving the box). */
     async function commitTyped(note) {
@@ -363,7 +379,7 @@
 
     const row = (r, i) => `<button type="button" class="suggestion${r.recent ? ' recent' : ''}" data-i="${i}">
         ${r.recent ? ICON_CLOCK : ICON_PIN}
-        <span><b>${esc(r.name)}</b><small>${esc(r.recent ? r.label : r.source === 'psgc' ? r.region : r.label)}</small></span>
+        <span><b>${esc(r.name)}</b><small>${esc(r.recent ? r.label : (r.source === 'psgc' || r.source === 'google') ? r.region : r.label)}</small></span>
         ${r.recent && r.saved ? `<span class="forget" data-forget="${r.savedIndex}" title="Remove from recent places" role="button">✕</span>` : ''}
       </button>`;
 
@@ -412,7 +428,8 @@
             box.classList.add('open');
             return;
           }
-          box.innerHTML = results.map(row).join('') + pinFoot();
+          box.innerHTML = results.map(row).join('') +
+            (results.some((r) => r.source === 'google') ? '<div class="suggest-google">Powered by Google</div>' : '') + pinFoot();
           box.classList.add('open');
         } catch (err) {
           close();
@@ -3225,6 +3242,7 @@
     renderFleetPage();
     updateFooter();
     wireUI();
+    if (window.KG_GMAPS) { try { await Promise.race([window.KG_GMAPS.ready, new Promise((r) => setTimeout(r, 6000))]); } catch (e) { /* standard map */ } }
     try { initMap(); } catch (err) { console.error('[kargada] map init failed', err); }
 
     // Links from the invoice / finding pages: /#track=KG-… or /#orders
