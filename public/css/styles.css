@@ -2751,3 +2751,15 @@ body.tab-dispatch .admin-head { display: none; }
 .wait-grid label small { font-weight: 400; color: #6b7280; }
 .order-wait { margin: 8px 0 0; padding: 8px 10px; border-radius: 10px; background: #fff7ed; border: 1px solid #fed7aa; font-size: 13px; }
 .order-wait small { display: block; color: #6b7280; margin-top: 2px; }
+.wait-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; padding-bottom: 10px; border-bottom: 1px dashed #d6ddf0; }
+.wait-row.manual .wait-head small { display: block; }
+.wait-now-fixed { margin: 6px 0; }
+.wait-fee { display: flex; flex-direction: column; gap: 12px; }
+.wait-fee label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; color: #374151; }
+.wait-fee label small { font-weight: 400; color: #6b7280; }
+.wait-fee-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.wait-fee-total { padding: 12px; border-radius: 12px; background: #f7f9ff; border: 1px solid #dbe4ff; font-size: 14px; display: flex; flex-direction: column; gap: 6px; }
+.wait-fee-total div { display: flex; justify-content: space-between; gap: 10px; }
+.wait-fee-total div:last-child b { font-size: 16px; }
+@media (max-width: 520px) { .wait-fee-row { grid-template-columns: 1fr; } .wait-top { flex-direction: column; align-items: stretch; } }
+#waitFeeSheet { z-index: 60; }

@@ -532,12 +532,15 @@ function waitDefaults(b) {
 }
 const WAITABLE = new Set(['CONFIRMED', 'COMPLETED']);
 function stopName(b, stop) {
+  if (stop === -1) return 'All stops';
   if (stop === 0) return 'Pick-up';
   const n = (b.destinations || []).length;
   return n > 1 ? 'Drop-off ' + stop : 'Drop-off';
 }
 /** One wait's time and charge right now (or at its end / the order's end). */
 function waitCalc(b, w, now = Date.now()) {
+  // Typed-in fee: the hours and the hourly rate are set by hand, no clock.
+  if (w.mode === 'manual') return { minutes: Math.round(w.hours * 60), billableMinutes: Math.round(w.hours * 60), hours: w.hours, amount: r2(w.hours * w.ratePerHour), running: false };
   const start = Date.parse(w.startedAt);
   const orderEnd = b.completedAt || b.cancelledAt;
   let end = w.endedAt ? Date.parse(w.endedAt) : now;
@@ -551,7 +554,7 @@ function waitView(b) {
   const vat = (b.vatType || 'vatable') === 'vatable';
   return (b.waits || []).map((w) => {
     const c = waitCalc(b, w);
-    return { id: w.id, stop: w.stop, stopName: stopName(b, w.stop), startedAt: w.startedAt, endedAt: w.endedAt || null,
+    return { id: w.id, mode: w.mode || 'timed', note: w.note || '', stop: w.stop, stopName: stopName(b, w.stop), startedAt: w.startedAt || null, endedAt: w.endedAt || null,
       ratePerHour: w.ratePerHour, freeMinutes: w.freeMinutes, ...c, charged: vat ? c.amount : r2(c.amount / 1.12) };
   });
 }
@@ -569,7 +572,7 @@ function withWaitLines(q, b, waits) {
     const unit = vatable ? w.ratePerHour : r2(w.ratePerHour / 1.12);
     add = r2(add + amount);
     lines.push({ code: 'WAITING', waitId: w.id, qty: c.hours, unit, amount,
-      label: `Waiting time — ${stopName(b, w.stop)}, ${c.hours} h × ₱${unit.toLocaleString('en-PH')}` + (w.freeMinutes ? ` (after ${w.freeMinutes >= 60 && w.freeMinutes % 60 === 0 ? w.freeMinutes / 60 + ' h' : w.freeMinutes + ' min'} free)` : '') });
+      label: `Waiting time — ${stopName(b, w.stop)}, ${c.hours} h × ₱${unit.toLocaleString('en-PH')}` + (w.mode !== 'manual' && w.freeMinutes ? ` (after ${w.freeMinutes >= 60 && w.freeMinutes % 60 === 0 ? w.freeMinutes / 60 + ' h' : w.freeMinutes + ' min'} free)` : '') });
   }
   const total = r2((q.total || 0) - old + add);
   const vatableSales = vatable ? r2(total / 1.12) : total;
@@ -591,7 +594,7 @@ function refreshWaiting(id) {
 // A running wait goes up one hour at a time; check often so the total never lags.
 setInterval(() => {
   try {
-    for (const b of store.listBookings(100000, (x) => (x.waits || []).some((w) => !w.endedAt) && !x.cancelledAt)) refreshWaiting(b.id);
+    for (const b of store.listBookings(100000, (x) => (x.waits || []).some((w) => !w.endedAt && w.mode !== 'manual') && !x.cancelledAt)) refreshWaiting(b.id);
   } catch (e) { console.error('[waiting] tick', e.message); }
 }, 20 * 1000).unref();
 
@@ -616,12 +619,27 @@ function apiAdminWaiting(res, id, body, user) {
     note = 'removed ' + stopName(b, waits[idx].stop);
     waits.splice(idx, 1);
   } else if (action === 'stop') {
+    if (waits[idx].mode === 'manual') return sendJson(res, 400, { error: 'A typed-in waiting fee has no clock to stop.' });
     const end = body.endedAt ? time(body.endedAt) : Date.now();
     if (!Number.isFinite(end)) return sendJson(res, 400, { error: 'Enter a valid end time.' });
     if (end <= time(waits[idx].startedAt)) return sendJson(res, 400, { error: 'The end time must be after the start time.' });
     if (end > Date.now() + 5 * 60000) return sendJson(res, 400, { error: 'The end time can\'t be in the future.' });
     waits[idx] = { ...waits[idx], endedAt: new Date(end).toISOString(), endedBy: user.email };
     note = 'stopped ' + stopName(b, waits[idx].stop);
+  } else if (action === 'manual') {
+    // Typed-in waiting fee: hours × hourly rate, added to the order (and its invoice) as is.
+    const stop = Number(body.stop);
+    if (!Number.isInteger(stop) || stop < -1 || stop > (b.destinations || []).length) return sendJson(res, 400, { error: 'Choose the stop for this waiting fee.' });
+    const hours = Math.round(Number(body.hours) * 100) / 100;
+    if (!(hours > 0 && hours <= 240)) return sendJson(res, 400, { error: 'Enter the waiting hours, from 0.25 to 240.' });
+    const rate = Math.round(Number(body.ratePerHour) * 100) / 100;
+    if (!(rate > 0 && rate <= 5000)) return sendJson(res, 400, { error: 'Enter a rate per hour from ₱1 to ₱5,000.' });
+    if (idx >= 0 && waits[idx].mode !== 'manual') return sendJson(res, 400, { error: 'That one uses start and end times. Edit it there instead.' });
+    const w = { ...(idx >= 0 ? waits[idx] : { id: 'w' + crypto.randomBytes(4).toString('hex'), createdAt: at, createdBy: user.email }),
+      mode: 'manual', stop, hours, ratePerHour: rate, freeMinutes: 0, startedAt: null, endedAt: null,
+      note: String(body.note || '').trim().slice(0, 200), updatedAt: at, updatedBy: user.email };
+    if (idx >= 0) waits[idx] = w; else waits.push(w);
+    note = (idx >= 0 ? 'edited typed-in fee ' : 'added typed-in fee ') + stopName(b, stop) + ` ${hours} h × ₱${rate}`;
   } else if (action === 'save') {
     const stop = Number(body.stop);
     if (!Number.isInteger(stop) || stop < 0 || stop > (b.destinations || []).length) return sendJson(res, 400, { error: 'Choose the stop where the truck is waiting.' });
@@ -640,10 +658,11 @@ function apiAdminWaiting(res, id, body, user) {
     if (!(rate > 0 && rate <= 5000)) return sendJson(res, 400, { error: 'Enter an hourly rate from ₱1 to ₱5,000.' });
     const free = Number(body.freeMinutes == null || body.freeMinutes === '' ? 0 : body.freeMinutes);
     if (!Number.isInteger(free) || free < 0 || free > 1440) return sendJson(res, 400, { error: 'Free time must be 0 to 1,440 minutes.' });
-    if (idx < 0 && waits.some((w) => w.stop === stop)) return sendJson(res, 409, { error: stopName(b, stop) + ' already has a waiting time. Edit that one instead.' });
+    if (idx < 0 && waits.some((w) => w.stop === stop && w.mode !== 'manual')) return sendJson(res, 409, { error: stopName(b, stop) + ' already has a waiting time. Edit that one instead.' });
     const w = { ...(idx >= 0 ? waits[idx] : { id: 'w' + crypto.randomBytes(4).toString('hex'), createdAt: at, createdBy: user.email }),
       stop, startedAt: new Date(start).toISOString(), endedAt: end ? new Date(end).toISOString() : null,
       ratePerHour: rate, freeMinutes: free, updatedAt: at, updatedBy: user.email };
+    if (idx >= 0 && waits[idx].mode === 'manual') return sendJson(res, 400, { error: 'That one is a typed-in fee. Edit it with Add waiting fee.' });
     if (idx >= 0) waits[idx] = w; else waits.push(w);
     note = (idx >= 0 ? 'edited ' : 'started ') + stopName(b, stop);
   } else return sendJson(res, 400, { error: 'Unknown action.' });

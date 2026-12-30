@@ -1,0 +1,2 @@
+    pg.locator('[data-act=WAIT_FEE]').first.click(); pg.wait_for_timeout(500)
+    print('dbg', pg.evaluate("[document.querySelector('

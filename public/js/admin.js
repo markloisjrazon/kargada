@@ -97,6 +97,66 @@
   }
   const tickWaits = () => document.querySelectorAll('[data-wait-start]').forEach((el) => { const t = waitNow(el); if (el.innerHTML !== t) el.innerHTML = t; });
   setInterval(tickWaits, 15000);
+  const hrs = (h) => { const n = Number(h); return (Number.isInteger(n) ? n : n.toFixed(2).replace(/0$/, '')) + (n === 1 ? ' hour' : ' hours'); };
+  function openWaitFee(id, wid) {
+    const b = state.bookings.find((x) => x.id === id);
+    if (!b) return;
+    const w = wid ? (b.waitInfo || []).find((x) => x.id === wid) : null;
+    const def = b.waitDefaults || { ratePerHour: 100 };
+    const f = $('#waitFeeForm');
+    f.dataset.order = id;
+    f.id.value = w ? w.id : '';
+    const stops = [[0, 'Pick-up']].concat((b.destinations || []).map((d, i) => [i + 1, b.destinations.length > 1 ? 'Drop-off ' + (i + 1) : 'Drop-off']), [[-1, 'All stops (whole trip)']]);
+    f.stop.innerHTML = stops.map(([n, t]) => `<option value="${n}">${t}</option>`).join('');
+    const lastStop = (b.destinations || []).length;
+    f.stop.value = String(w ? w.stop : lastStop);
+    f.ratePerHour.value = w ? w.ratePerHour : def.ratePerHour;
+    f.hours.value = w ? w.hours : '';
+    f.note.value = w ? w.note || '' : '';
+    $('#waitFeeOrder').textContent = 'Order ' + id;
+    $('#waitFeeTitle').textContent = w ? 'Edit waiting fee' : 'Add waiting fee';
+    $('#waitFeeSave').textContent = w ? 'Save changes' : 'Add to invoice';
+    $('#waitFeeError').textContent = '';
+    waitFeeTotal();
+    openModal($('#waitFeeSheet'));
+    setTimeout(() => (w ? f.ratePerHour : f.hours).focus(), 50);
+  }
+  function waitFeeTotal() {
+    const f = $('#waitFeeForm');
+    const b = state.bookings.find((x) => x.id === f.dataset.order);
+    const rate = Number(f.ratePerHour.value), h = Number(f.hours.value);
+    const fee = rate > 0 && h > 0 ? Math.round(rate * h * 100) / 100 : 0;
+    const old = f.id.value && b ? ((b.waitInfo || []).find((x) => x.id === f.id.value) || {}).charged || 0 : 0;
+    const vat = !b || (b.vatType || 'vatable') === 'vatable';
+    const add = vat ? fee : Math.round(fee / 1.12 * 100) / 100;
+    $('#waitFeeTotal').innerHTML = fee
+      ? `<div><span>Waiting fee</span><b>${hrs(h)} × ${peso(rate)} = ${peso(fee)}</b></div>` +
+        (vat ? '' : `<div><span>Without VAT (${esc(b.vatType.replace('_', '-'))})</span><b>${peso(add)}</b></div>`) +
+        (b ? `<div><span>New order total</span><b>${peso(b.quote.total - old + add)}</b></div>` : '')
+      : '<span class="muted">Enter the rate and the hours to see the fee.</span>';
+  }
+  document.addEventListener('input', (e) => { if (e.target.closest('#waitFeeForm')) waitFeeTotal(); });
+  document.addEventListener('submit', async (e) => {
+    const f = e.target.closest('#waitFeeForm');
+    if (!f) return;
+    e.preventDefault();
+    const rate = Number(f.ratePerHour.value), h = Number(f.hours.value);
+    if (!(rate > 0)) { $('#waitFeeError').textContent = 'Enter the waiting fee per hour.'; f.ratePerHour.focus(); return; }
+    if (!(h > 0)) { $('#waitFeeError').textContent = 'Enter the hours of waiting.'; f.hours.focus(); return; }
+    $('#waitFeeSave').disabled = true;
+    try {
+      const id = f.dataset.order;
+      const updated = await api('/api/admin/bookings/' + encodeURIComponent(id) + '/waiting', { method: 'POST',
+        body: JSON.stringify({ action: 'manual', id: f.id.value || undefined, stop: Number(f.stop.value), hours: h, ratePerHour: rate, note: f.note.value }) });
+      const i = state.bookings.findIndex((b) => b.id === id);
+      if (i >= 0) state.bookings[i] = updated;
+      closeModal($('#waitFeeSheet'));
+      render();
+      if ($('#detailSheet').classList.contains('open')) openDetail(id);
+      toast((f.id.value ? 'Waiting fee updated.' : 'Waiting fee added to the invoice.') + ' Total now ' + peso(updated.quote.total) + '.');
+    } catch (err) { $('#waitFeeError').textContent = err.message; }
+    finally { $('#waitFeeSave').disabled = false; }
+  });
   const localInput = (iso) => { if (!iso) return ''; const d = new Date(iso); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
 
   function waitBlock(b) {
@@ -104,11 +164,18 @@
     const waits = b.waitInfo || [];
     const def = b.waitDefaults || { freeMinutes: 60, ratePerHour: 100 };
     const stops = [[0, 'Pick-up']].concat((b.destinations || []).map((d, i) => [i + 1, b.destinations.length > 1 ? 'Drop-off ' + (i + 1) : 'Drop-off']));
-    const free = stops.filter(([n]) => !waits.some((w) => w.stop === n));
+    const free = stops.filter(([n]) => !waits.some((w) => w.stop === n && w.mode !== 'manual'));
     const total = waits.reduce((t, w) => t + (w.charged || 0), 0);
     return `<h4 class="mini-title">Waiting time</h4>
       <div class="wait-admin" data-wait-order="${esc(b.id)}">
-        ${waits.map((w) => `<div class="wait-row${w.running ? ' running' : ''}">
+        <div class="wait-top"><span class="muted small">Type the hours and rate, or record start and end times below.</span><button class="btn primary sm" type="button" data-act="WAIT_FEE" data-id="${esc(b.id)}">+ Add waiting fee</button></div>
+        ${waits.map((w) => w.mode === 'manual' ? `<div class="wait-row manual">
+          <div class="wait-head"><b>${esc(w.stopName)}</b> <span class="wait-done">Typed-in fee</span>${w.note ? `<small>${esc(w.note)}</small>` : ''}</div>
+          <div class="wait-now-fixed"><b>${hrs(w.hours)}</b> × ${peso(w.ratePerHour)}/hour = <b>${peso(w.hours * w.ratePerHour)}</b></div>
+          <div class="wait-btns">
+            <button class="btn secondary sm" data-act="WAIT_FEE" data-id="${esc(b.id)}" data-wait="${esc(w.id)}">Edit</button>
+            <button class="btn ghost-danger sm" data-act="WAIT_REMOVE" data-id="${esc(b.id)}" data-wait="${esc(w.id)}">Remove</button>
+          </div></div>` : `<div class="wait-row${w.running ? ' running' : ''}">
           <div class="wait-head"><b>${esc(w.stopName)}</b> ${w.running ? '<span class="wait-live">● Waiting now</span>' : '<span class="wait-done">Ended</span>'}
             <small>${when(w.startedAt)}${w.endedAt ? ' → ' + when(w.endedAt) : ''} · ${peso(w.ratePerHour)}/hour${w.freeMinutes ? ' after ' + hm(w.freeMinutes) + ' free' : ', no free time'}</small></div>
           <div class="wait-now" data-wait-start="${esc(w.startedAt)}" data-wait-end="${esc(w.endedAt || (w.running ? '' : (b.completedAt || '')))}" data-wait-free="${w.freeMinutes}" data-wait-rate="${w.ratePerHour}"></div>
@@ -1779,6 +1846,7 @@
       else if (btn.dataset.act === 'ETA_CLEAR') setFinding(btn.dataset.id, { etaMinutes: null });
       else if (btn.dataset.act === 'WAIT_STOP') sendWait(btn.dataset.id, { action: 'stop', id: btn.dataset.wait }, 'Waiting time stopped.');
       else if (btn.dataset.act === 'WAIT_REMOVE') { if (confirm('Remove this waiting time and its charge from the order?')) sendWait(btn.dataset.id, { action: 'remove', id: btn.dataset.wait }, 'Waiting time removed.'); }
+      else if (btn.dataset.act === 'WAIT_FEE') openWaitFee(btn.dataset.id, btn.dataset.wait);
       else if (btn.dataset.act === 'WAIT_EDIT') waitEdit(btn.dataset.id, btn.dataset.wait);
       else if (btn.dataset.act === 'WAIT_CANCEL') openDetail(btn.dataset.id);
       else if (btn.dataset.act === 'TIP_RECEIVED' || btn.dataset.act === 'TIP_FORWARDED') markTip(btn.dataset.id, btn.dataset.act === 'TIP_RECEIVED' ? 'received' : 'forwarded');
@@ -1828,7 +1896,7 @@
     $('#detailFoot').addEventListener('click', onAction);
     $('#detailBody').addEventListener('click', (e) => {
       const btn = e.target.closest('[data-act]');
-      if (btn && ['ETA_SET', 'ETA_CLEAR', 'TIP_RECEIVED', 'TIP_FORWARDED'].includes(btn.dataset.act)) onAction(e);
+      if (btn && (['ETA_SET', 'ETA_CLEAR', 'TIP_RECEIVED', 'TIP_FORWARDED'].includes(btn.dataset.act) || btn.dataset.act.startsWith('WAIT_'))) onAction(e);
     });
     $('#detailBody').addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && e.target.id === 'etaMin') { e.preventDefault(); const b = $('[data-act="ETA_SET"]'); if (b) b.click(); }
