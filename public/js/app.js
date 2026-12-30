@@ -2072,6 +2072,9 @@
               <span>Have a promo coupon?</span>
               <input class="input coupon-input" name="code" placeholder="KRG-XXXX-XXXX" maxlength="20" autocomplete="off" spellcheck="false">
               <button class="btn secondary sm" type="submit">Apply to this order</button></form>` : ''}
+          ${(b.waits || []).map((w) => `<div class="order-wait">⏱ <b>Waiting time at ${esc(w.stopName)}</b> — ${w.running ? 'the truck has been waiting since' : 'from'} ${new Date(w.startedAt).toLocaleString('en-PH', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}${w.endedAt ? ' to ' + new Date(w.endedAt).toLocaleTimeString('en-PH', { hour: 'numeric', minute: '2-digit' }) : ''}.
+            ${w.hours ? `${w.hours} h × ${peso(w.ratePerHour)} = <b>${peso(w.charged)}</b>, included in your total.` : `Still within the free ${w.freeMinutes >= 60 && w.freeMinutes % 60 === 0 ? w.freeMinutes / 60 + ' h' : w.freeMinutes + ' min'}.`}
+            <small>${w.freeMinutes ? 'After ' + (w.freeMinutes >= 60 && w.freeMinutes % 60 === 0 ? w.freeMinutes / 60 + ' h' : w.freeMinutes + ' min') + ' free, ' : ''}waiting is ${peso(w.ratePerHour)} per started hour${w.running ? ', and the amount updates each hour while the truck waits' : ''}.</small></div>`).join('')}
           ${payPanel(b)}
           <div class="order-route">
             <div class="sum-stop"><span class="stop-dot pickup"></span><span>${esc(b.pickup.label)}</span></div>

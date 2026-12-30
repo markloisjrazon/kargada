@@ -81,6 +81,98 @@
       if ($('#detailSheet').classList.contains('open')) openDetail(id);
     } catch (err) { toast(err.message, true); }
   }
+  // ---------------------------------------------------------- waiting time --
+  const hm = (min) => (min >= 60 ? Math.floor(min / 60) + ' h' + (min % 60 ? ' ' + (min % 60) + ' min' : '') : min + ' min');
+  /** Same rule as the server: free time first, then every started hour at the hourly rate. */
+  function waitNow(el) {
+    const start = Date.parse(el.dataset.waitStart);
+    const end = el.dataset.waitEnd ? Date.parse(el.dataset.waitEnd) : Date.now();
+    const minutes = Math.max(0, Math.floor((end - start) / 60000));
+    const free = Number(el.dataset.waitFree) || 0;
+    const hours = Math.ceil(Math.max(0, minutes - free) / 60);
+    const rate = Number(el.dataset.waitRate) || 0;
+    const left = free - minutes;
+    return `<b>${hm(minutes)}</b> waited · ` + (hours ? `${hours} h billed × ${peso(rate)} = <b>${peso(hours * rate)}</b>` : `free time${left > 0 ? ' — ' + hm(left) + ' left' : ''}`) +
+      (!el.dataset.waitEnd && hours ? ` <small>· next hour at ${hm(free + hours * 60)}</small>` : '');
+  }
+  const tickWaits = () => document.querySelectorAll('[data-wait-start]').forEach((el) => { const t = waitNow(el); if (el.innerHTML !== t) el.innerHTML = t; });
+  setInterval(tickWaits, 15000);
+  const localInput = (iso) => { if (!iso) return ''; const d = new Date(iso); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
+
+  function waitBlock(b) {
+    if (b.interisland || !(b.status === 'CONFIRMED' || b.status === 'COMPLETED')) return '';
+    const waits = b.waitInfo || [];
+    const def = b.waitDefaults || { freeMinutes: 60, ratePerHour: 100 };
+    const stops = [[0, 'Pick-up']].concat((b.destinations || []).map((d, i) => [i + 1, b.destinations.length > 1 ? 'Drop-off ' + (i + 1) : 'Drop-off']));
+    const free = stops.filter(([n]) => !waits.some((w) => w.stop === n));
+    const total = waits.reduce((t, w) => t + (w.charged || 0), 0);
+    return `<h4 class="mini-title">Waiting time</h4>
+      <div class="wait-admin" data-wait-order="${esc(b.id)}">
+        ${waits.map((w) => `<div class="wait-row${w.running ? ' running' : ''}">
+          <div class="wait-head"><b>${esc(w.stopName)}</b> ${w.running ? '<span class="wait-live">● Waiting now</span>' : '<span class="wait-done">Ended</span>'}
+            <small>${when(w.startedAt)}${w.endedAt ? ' → ' + when(w.endedAt) : ''} · ${peso(w.ratePerHour)}/hour${w.freeMinutes ? ' after ' + hm(w.freeMinutes) + ' free' : ', no free time'}</small></div>
+          <div class="wait-now" data-wait-start="${esc(w.startedAt)}" data-wait-end="${esc(w.endedAt || (w.running ? '' : (b.completedAt || '')))}" data-wait-free="${w.freeMinutes}" data-wait-rate="${w.ratePerHour}"></div>
+          <div class="wait-btns">
+            ${w.running ? `<button class="btn primary sm" data-act="WAIT_STOP" data-id="${esc(b.id)}" data-wait="${esc(w.id)}">Stop now</button>` : ''}
+            <button class="btn secondary sm" data-act="WAIT_EDIT" data-id="${esc(b.id)}" data-wait="${esc(w.id)}">Edit</button>
+            <button class="btn ghost-danger sm" data-act="WAIT_REMOVE" data-id="${esc(b.id)}" data-wait="${esc(w.id)}">Remove</button>
+          </div></div>`).join('')}
+        ${total ? `<p class="wait-sum">Waiting fee on this order: <b>${peso(total)}</b> — already in the total below.${b.paidAt ? ' <b class="neg">The order was marked paid before this — collect the waiting fee from the customer.</b>' : ''}</p>` : ''}
+        ${free.length || waits.length ? `<form class="wait-form" data-wait-form="${esc(b.id)}" ${free.length ? '' : 'hidden'}>
+          <input type="hidden" name="id" value="">
+          <div class="wait-grid">
+            <label>Stop<select class="input sm" name="stop">${stops.map(([n, t]) => `<option value="${n}"${free.some(([f]) => f === n) ? '' : ' disabled'}>${t}</option>`).join('')}</select></label>
+            <label>Waiting started<input class="input sm" type="datetime-local" name="startedAt" value="${localInput(new Date().toISOString())}" required></label>
+            <label>Ended <small>(blank = still waiting)</small><input class="input sm" type="datetime-local" name="endedAt"></label>
+            <label>Rate per hour (₱)<input class="input sm" type="number" name="ratePerHour" min="1" max="5000" step="1" value="${def.ratePerHour}"></label>
+            <label>Free time (minutes)<input class="input sm" type="number" name="freeMinutes" min="0" max="1440" step="1" value="${def.freeMinutes}"></label>
+          </div>
+          <div class="wait-btns"><button class="btn primary sm" type="submit" data-wait-submit>Start waiting time</button>
+            <button class="btn ghost sm" type="button" data-act="WAIT_CANCEL" data-id="${esc(b.id)}" hidden>Cancel edit</button></div>
+          <p class="muted small">Every started hour after the free time is charged and added to the order total, the customer's Orders page and the invoice. While it's still waiting, the charge goes up by itself each hour.</p>
+        </form>` : ''}
+      </div>`;
+  }
+
+  async function sendWait(id, payload, msg) {
+    try {
+      const updated = await api('/api/admin/bookings/' + encodeURIComponent(id) + '/waiting', { method: 'POST', body: JSON.stringify(payload) });
+      const i = state.bookings.findIndex((b) => b.id === id);
+      if (i >= 0) state.bookings[i] = updated;
+      render();
+      toast(msg + ' Total now ' + peso(updated.quote.total) + '.');
+      if ($('#detailSheet').classList.contains('open')) openDetail(id);
+    } catch (err) { toast(err.message, true); }
+  }
+  function waitEdit(id, wid) {
+    const b = state.bookings.find((x) => x.id === id);
+    const w = b && (b.waitInfo || []).find((x) => x.id === wid);
+    const f = document.querySelector(`[data-wait-form="${CSS.escape(id)}"]`);
+    if (!w || !f) return;
+    f.hidden = false;
+    f.id.value = w.id;
+    [...f.stop.options].forEach((o) => { o.disabled = Number(o.value) !== w.stop && o.disabled; });
+    f.stop.querySelector(`option[value="${w.stop}"]`).disabled = false;
+    f.stop.value = String(w.stop);
+    f.startedAt.value = localInput(w.startedAt);
+    f.endedAt.value = localInput(w.endedAt);
+    f.ratePerHour.value = w.ratePerHour;
+    f.freeMinutes.value = w.freeMinutes;
+    f.querySelector('[data-wait-submit]').textContent = 'Save changes';
+    f.querySelector('[data-act="WAIT_CANCEL"]').hidden = false;
+    f.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+  document.addEventListener('submit', (e) => {
+    const f = e.target.closest('[data-wait-form]');
+    if (!f) return;
+    e.preventDefault();
+    const iso = (v) => (v ? new Date(v).toISOString() : '');
+    if (!f.startedAt.value) { toast('Enter the time the waiting started.', true); return; }
+    sendWait(f.dataset.waitForm, { action: 'save', id: f.id.value || undefined, stop: Number(f.stop.value),
+      startedAt: iso(f.startedAt.value), endedAt: iso(f.endedAt.value), ratePerHour: Number(f.ratePerHour.value), freeMinutes: Number(f.freeMinutes.value) },
+      f.id.value ? 'Waiting time updated.' : 'Waiting time started.');
+  });
+
   document.addEventListener('change', (e) => {
     const c = e.target.closest('input[data-act="INCENTIVE"]');
     if (c) setFinding(c.dataset.id, { incentive: c.checked });
@@ -428,6 +520,7 @@
       <h4 class="mini-title">Live tracking</h4>
       <div id="adminTrack">${trackBlock(b)}</div>
       </div><div class="dt-col">
+      ${waitBlock(b)}
       <h4 class="mini-title">Charges</h4>
       ${b.pricingInfo && b.pricingInfo.cost ? `<div class="kv admin-only"><span>Your cost · margin</span><span>${peso(b.pricingInfo.cost)} · <b class="${b.pricingInfo.margin < 0 ? 'neg' : 'pos'}">${peso(b.pricingInfo.margin)}</b> (${b.pricingInfo.markupPct}%)</span></div>` : ''}
       ${(b.pricingInfo && b.pricingInfo.history || []).map((h) => `<div class="kv admin-only"><span>Price changed ${when(h.at)}</span><span>${peso(h.from)} → ${peso(h.to)} · ${esc(h.by)}</span></div>`).join('')}
@@ -458,6 +551,7 @@
       <div id="adminChat"></div>
       </div></div>`;
     $('#detailFoot').innerHTML = actionButtons(b, true);
+    tickWaits();
     wireTrack(b);
     wireCarrier(b);
     wirePay(b);
@@ -1683,6 +1777,10 @@
       else if (btn.dataset.act === 'LIVE') openLive(btn.dataset.id);
       else if (btn.dataset.act === 'ETA_SET') setFinding(btn.dataset.id, { etaMinutes: Number(($('#etaMin') || {}).value) });
       else if (btn.dataset.act === 'ETA_CLEAR') setFinding(btn.dataset.id, { etaMinutes: null });
+      else if (btn.dataset.act === 'WAIT_STOP') sendWait(btn.dataset.id, { action: 'stop', id: btn.dataset.wait }, 'Waiting time stopped.');
+      else if (btn.dataset.act === 'WAIT_REMOVE') { if (confirm('Remove this waiting time and its charge from the order?')) sendWait(btn.dataset.id, { action: 'remove', id: btn.dataset.wait }, 'Waiting time removed.'); }
+      else if (btn.dataset.act === 'WAIT_EDIT') waitEdit(btn.dataset.id, btn.dataset.wait);
+      else if (btn.dataset.act === 'WAIT_CANCEL') openDetail(btn.dataset.id);
       else if (btn.dataset.act === 'TIP_RECEIVED' || btn.dataset.act === 'TIP_FORWARDED') markTip(btn.dataset.id, btn.dataset.act === 'TIP_RECEIVED' ? 'received' : 'forwarded');
       else setStatus(btn.dataset.id, btn.dataset.act);
       return true;

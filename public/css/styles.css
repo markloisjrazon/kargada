@@ -2733,3 +2733,21 @@ body.tab-dispatch .admin-head { display: none; }
 .eta-pill.mini { display: inline-block; margin-top: 3px; font-size: 11px; padding: 1px 7px; font-variant-numeric: tabular-nums; }
 .eta-by { color: #6b7280; font-size: 12px; }
 .suggest-google { padding: 6px 14px 8px; text-align: right; font: 600 11px/1 Inter, system-ui, sans-serif; color: #70757a; letter-spacing: .1px; }
+
+/* Waiting time (admin order panel + customer Orders) */
+.wait-admin { margin: 6px 0 14px; padding: 12px; border: 1px solid #dbe4ff; background: #f7f9ff; border-radius: 12px; font-size: 13px; }
+.wait-row { padding: 10px 0; border-bottom: 1px dashed #d6ddf0; }
+.wait-row:first-child { padding-top: 0; }
+.wait-head small { display: block; color: #6b7280; margin-top: 2px; }
+.wait-live { color: #c2410c; font-weight: 600; font-size: 12px; margin-left: 6px; }
+.wait-done { color: #6b7280; font-size: 12px; margin-left: 6px; }
+.wait-now { margin: 6px 0; }
+.wait-now small { color: #6b7280; }
+.wait-btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+.wait-sum { margin: 10px 0 4px; }
+.wait-form { margin-top: 10px; }
+.wait-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px 10px; }
+.wait-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #374151; font-weight: 600; }
+.wait-grid label small { font-weight: 400; color: #6b7280; }
+.order-wait { margin: 8px 0 0; padding: 8px 10px; border-radius: 10px; background: #fff7ed; border: 1px solid #fed7aa; font-size: 13px; }
+.order-wait small { display: block; color: #6b7280; margin-top: 2px; }

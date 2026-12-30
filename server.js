@@ -442,6 +442,8 @@ function forCustomer(b, user) {
   rest.quote = hideCost(rest.quote);
   rest.confirmEta = b.confirmEta ? { at: b.confirmEta.at } : null;
   rest.incentive = Boolean(b.incentive);
+  rest.waits = waitView(b);
+  delete rest.waitLog;
   if (carrier) rest.carrier = { trackingUrl: carrier.trackingUrl || null, pod: carrier.pod || [], status: carrier.status || null };
   const shown = driver && (b.status === 'CONFIRMED' || b.status === 'COMPLETED');
   return {
@@ -513,6 +515,144 @@ function apiAddTip(res, id, body, user) {
   const updated = store.updateBooking(id, { tip });
   console.log('[tip]', id, '+₱' + add, '→ ₱' + total);
   sendJson(res, 200, forCustomer(updated, user));
+}
+
+// ------------------------------------------------------------ waiting time --
+// The dispatcher records when the truck started waiting at a stop (typed in by
+// hand) and, later, when it ended. After the free time, every started hour is
+// charged at the hourly rate and added to the order as a "Waiting time" line, so
+// the total the customer pays, the invoice and VAT all include it. While the
+// wait is still running the charge goes up on its own each new hour.
+// Defaults follow the partner's published rules: small vehicles 60 min free then
+// ₱100/hour (₱50 per 30 min); big trucks and wing vans 6 hours free then ₱200/hour.
+const WAIT_BIG = new Set(['open_truck_21', 'fwd_truck_6w', 'wing_van_32', 'wing_van_40']);
+function waitDefaults(b) {
+  const vid = b && b.quote && b.quote.vehicle && b.quote.vehicle.id;
+  return WAIT_BIG.has(vid) ? { freeMinutes: 360, ratePerHour: 200 } : { freeMinutes: 60, ratePerHour: 100 };
+}
+const WAITABLE = new Set(['CONFIRMED', 'COMPLETED']);
+function stopName(b, stop) {
+  if (stop === 0) return 'Pick-up';
+  const n = (b.destinations || []).length;
+  return n > 1 ? 'Drop-off ' + stop : 'Drop-off';
+}
+/** One wait's time and charge right now (or at its end / the order's end). */
+function waitCalc(b, w, now = Date.now()) {
+  const start = Date.parse(w.startedAt);
+  const orderEnd = b.completedAt || b.cancelledAt;
+  let end = w.endedAt ? Date.parse(w.endedAt) : now;
+  if (!w.endedAt && orderEnd) end = Math.min(end, Date.parse(orderEnd));
+  const minutes = Math.max(0, Math.floor((end - start) / 60000));
+  const billableMinutes = Math.max(0, minutes - (w.freeMinutes || 0));
+  const hours = Math.ceil(billableMinutes / 60);
+  return { minutes, billableMinutes, hours, amount: r2(hours * w.ratePerHour), running: !w.endedAt && !orderEnd };
+}
+function waitView(b) {
+  const vat = (b.vatType || 'vatable') === 'vatable';
+  return (b.waits || []).map((w) => {
+    const c = waitCalc(b, w);
+    return { id: w.id, stop: w.stop, stopName: stopName(b, w.stop), startedAt: w.startedAt, endedAt: w.endedAt || null,
+      ratePerHour: w.ratePerHour, freeMinutes: w.freeMinutes, ...c, charged: vat ? c.amount : r2(c.amount / 1.12) };
+  });
+}
+/** The quote with its "Waiting time" lines set from the order's waits (none = removed). */
+function withWaitLines(q, b, waits) {
+  const vatType = b.vatType || 'vatable';
+  const vatable = vatType === 'vatable';
+  const old = r2((q.lines || []).filter((l) => l.code === 'WAITING').reduce((t, l) => t + l.amount, 0));
+  const lines = (q.lines || []).filter((l) => l.code !== 'WAITING');
+  let add = 0;
+  for (const w of waits || []) {
+    const c = waitCalc(b, w);
+    if (!(c.amount > 0)) continue;
+    const amount = vatable ? c.amount : r2(c.amount / 1.12);
+    const unit = vatable ? w.ratePerHour : r2(w.ratePerHour / 1.12);
+    add = r2(add + amount);
+    lines.push({ code: 'WAITING', waitId: w.id, qty: c.hours, unit, amount,
+      label: `Waiting time — ${stopName(b, w.stop)}, ${c.hours} h × ₱${unit.toLocaleString('en-PH')}` + (w.freeMinutes ? ` (after ${w.freeMinutes >= 60 && w.freeMinutes % 60 === 0 ? w.freeMinutes / 60 + ' h' : w.freeMinutes + ' min'} free)` : '') });
+  }
+  const total = r2((q.total || 0) - old + add);
+  const vatableSales = vatable ? r2(total / 1.12) : total;
+  return { ...q, lines, total, breakdown: { ...(q.breakdown || {}), total, vatableSales, vat: vatable ? r2(total - vatableSales) : 0 } };
+}
+const stripWaiting = (q, b) => withWaitLines(q, b, []);
+const keepWaiting = (q, b) => ((b.waits || []).length ? withWaitLines(q, b, b.waits) : q);
+
+/** Bring the order's waiting lines up to date; returns the updated order when the total changed. */
+function refreshWaiting(id) {
+  const b = store.getBooking(id);
+  if (!b || !(b.waits || []).length) return b;
+  const quote = withWaitLines(b.quote, b, b.waits);
+  const sig = (q) => q.lines.filter((l) => l.code === 'WAITING').map((l) => l.waitId + ':' + l.amount).join('|') + '#' + q.total;
+  if (sig(quote) === sig(b.quote)) return b;
+  console.log('[waiting]', id, '₱' + b.quote.total, '→ ₱' + quote.total);
+  return store.updateBooking(id, { quote });
+}
+// A running wait goes up one hour at a time; check often so the total never lags.
+setInterval(() => {
+  try {
+    for (const b of store.listBookings(100000, (x) => (x.waits || []).some((w) => !w.endedAt) && !x.cancelledAt)) refreshWaiting(b.id);
+  } catch (e) { console.error('[waiting] tick', e.message); }
+}, 20 * 1000).unref();
+
+/**
+ * POST /api/admin/bookings/:id/waiting
+ *   { action: 'save', id?, stop, startedAt, endedAt?, ratePerHour, freeMinutes }
+ *   { action: 'stop', id, endedAt? }   { action: 'remove', id }
+ */
+function apiAdminWaiting(res, id, body, user) {
+  const b = store.getBooking(id);
+  if (!b) return sendJson(res, 404, { error: 'Order not found' });
+  if (b.interisland) return sendJson(res, 400, { error: 'Waiting time is not used on interisland orders.' });
+  if (!WAITABLE.has(b.status)) return sendJson(res, 409, { error: 'Waiting time can be added once a driver is assigned.' });
+  const waits = [...(b.waits || [])];
+  const at = new Date().toISOString();
+  const time = (v) => { const t = Date.parse(v); return Number.isFinite(t) ? t : NaN; };
+  const action = String(body.action || 'save');
+  const idx = body.id ? waits.findIndex((w) => w.id === body.id) : -1;
+  if ((action === 'stop' || action === 'remove' || body.id) && idx < 0) return sendJson(res, 404, { error: 'That waiting time was not found.' });
+  let note;
+  if (action === 'remove') {
+    note = 'removed ' + stopName(b, waits[idx].stop);
+    waits.splice(idx, 1);
+  } else if (action === 'stop') {
+    const end = body.endedAt ? time(body.endedAt) : Date.now();
+    if (!Number.isFinite(end)) return sendJson(res, 400, { error: 'Enter a valid end time.' });
+    if (end <= time(waits[idx].startedAt)) return sendJson(res, 400, { error: 'The end time must be after the start time.' });
+    if (end > Date.now() + 5 * 60000) return sendJson(res, 400, { error: 'The end time can\'t be in the future.' });
+    waits[idx] = { ...waits[idx], endedAt: new Date(end).toISOString(), endedBy: user.email };
+    note = 'stopped ' + stopName(b, waits[idx].stop);
+  } else if (action === 'save') {
+    const stop = Number(body.stop);
+    if (!Number.isInteger(stop) || stop < 0 || stop > (b.destinations || []).length) return sendJson(res, 400, { error: 'Choose the stop where the truck is waiting.' });
+    const start = time(body.startedAt);
+    if (!Number.isFinite(start)) return sendJson(res, 400, { error: 'Enter the time the waiting started.' });
+    if (start > Date.now() + 5 * 60000) return sendJson(res, 400, { error: 'The start time can\'t be in the future.' });
+    if (start < Date.now() - 14 * 86400000) return sendJson(res, 400, { error: 'The start time is more than 14 days ago.' });
+    let end = null;
+    if (body.endedAt) {
+      end = time(body.endedAt);
+      if (!Number.isFinite(end)) return sendJson(res, 400, { error: 'Enter a valid end time, or leave it blank while the truck is still waiting.' });
+      if (end <= start) return sendJson(res, 400, { error: 'The end time must be after the start time.' });
+      if (end > Date.now() + 5 * 60000) return sendJson(res, 400, { error: 'The end time can\'t be in the future.' });
+    }
+    const rate = Math.round(Number(body.ratePerHour) * 100) / 100;
+    if (!(rate > 0 && rate <= 5000)) return sendJson(res, 400, { error: 'Enter an hourly rate from ₱1 to ₱5,000.' });
+    const free = Number(body.freeMinutes == null || body.freeMinutes === '' ? 0 : body.freeMinutes);
+    if (!Number.isInteger(free) || free < 0 || free > 1440) return sendJson(res, 400, { error: 'Free time must be 0 to 1,440 minutes.' });
+    if (idx < 0 && waits.some((w) => w.stop === stop)) return sendJson(res, 409, { error: stopName(b, stop) + ' already has a waiting time. Edit that one instead.' });
+    const w = { ...(idx >= 0 ? waits[idx] : { id: 'w' + crypto.randomBytes(4).toString('hex'), createdAt: at, createdBy: user.email }),
+      stop, startedAt: new Date(start).toISOString(), endedAt: end ? new Date(end).toISOString() : null,
+      ratePerHour: rate, freeMinutes: free, updatedAt: at, updatedBy: user.email };
+    if (idx >= 0) waits[idx] = w; else waits.push(w);
+    note = (idx >= 0 ? 'edited ' : 'started ') + stopName(b, stop);
+  } else return sendJson(res, 400, { error: 'Unknown action.' });
+  const next = { ...b, waits };
+  const quote = withWaitLines(b.quote, next, waits);
+  const log = [...(b.waitLog || []), { at, by: user.email, note, from: b.quote.total, to: quote.total }];
+  store.updateBooking(id, { waits, quote, waitLog: log });
+  console.log('[waiting]', id, note, '₱' + b.quote.total, '→ ₱' + quote.total, 'by', user.email);
+  sendJson(res, 200, withCustomer(store.getBooking(id)));
 }
 
 /** POST /api/admin/bookings/:id/tip  { action: 'received' | 'forwarded' } */
@@ -624,7 +764,7 @@ const ADMIN_STATUSES = new Set(['SEARCHING', 'PENDING', 'CONFIRMED', 'COMPLETED'
 
 function withCustomer(b) {
   const u = b.userId ? store.getUser(b.userId) : null;
-  return { ...b, account: u ? auth.publicUser(u) : null, pricingInfo: pricingOf(b),
+  return { ...b, account: u ? auth.publicUser(u) : null, pricingInfo: pricingOf(b), waitInfo: waitView(b), waitDefaults: waitDefaults(b),
     consents: store.listConsents((c) => c.ref === b.id) };
 }
 
@@ -872,7 +1012,7 @@ function apiAdminSetVat(res, id, body, user) {
     return sendJson(res, 400, { error: 'Enter the basis for this treatment, e.g. the buyer\'s PEZA/BOI certificate number.' });
   }
   const from = booking.vatType || 'vatable';
-  const finalQuote = vatConvert(booking.quote, from, type);
+  const finalQuote = keepWaiting(vatConvert(stripWaiting(booking.quote, booking), from, type), { ...booking, vatType: type });
   store.updateBooking(id, { quote: finalQuote, vatType: type, vatReference: type === 'vatable' ? '' : reference,
     vatSetBy: user.email, vatSetAt: new Date().toISOString() });
   console.log('[vat]', id, from, '->', type, 'by', user.email);
@@ -957,6 +1097,7 @@ async function apiAdminChangeVehicle(res, id, body, user) {
     }
   }
   const vh = [...(b.vehicleHistory || []), { at, by: user.email, from: b.quote.vehicle && b.quote.vehicle.id, to: vehicleId }];
+  quote = keepWaiting(quote, b);
   store.updateBooking(id, { quote, pricing: pricing_, priceUpdatedAt: at, vehicleHistory: vh });
   notifications.emit('vehicle_changed', store.getBooking(id), { variant: vehicleId + '|' + at, extra: { previous_vehicle: fromName } });
   console.log('[vehicle]', id, fromName, '->', quote.vehicle.name, b.quote.total, '->', quote.total, 'by', user.email);
@@ -969,8 +1110,15 @@ function apiAdminSetPrice(res, id, body, user) {
   if (booking.status === 'CANCELLED' || booking.status === 'COMPLETED') {
     return sendJson(res, 409, { error: 'Prices can only be changed before the order is completed.' });
   }
-  const r = newPrice(booking, body, user);
+  // The total typed in is what the customer pays, waiting time included: price the rest, then add the waiting back.
+  const base = stripWaiting(booking.quote, booking);
+  const waitAmt = r2(booking.quote.total - base.total);
+  const body2 = waitAmt && body.mode !== 'markup' ? { ...body, total: r2(Number(body.total) - waitAmt) } : body;
+  const r = newPrice({ ...booking, quote: base }, body2, user);
   if (r.error) return sendJson(res, 400, { error: r.error });
+  r.quote = keepWaiting(r.quote, booking);
+  r.entry.to = r.quote.total;
+  if (waitAmt) r.entry.from = booking.quote.total;
   store.updateBooking(id, { quote: r.quote, pricing: r.pricing, priceUpdatedAt: r.entry.at });
   console.log('[price]', id, r.entry.from, '->', r.quote.total, 'by', user.email);
   sendJson(res, 200, withCustomer(store.getBooking(id)));
@@ -1257,7 +1405,7 @@ function apiAdminRebook(res, id, body, user) {
     }
     const copy = (x) => (x == null ? x : JSON.parse(JSON.stringify(x)));
     const fullDay = orig.fullDay ? { ...copy(orig.fullDay), endsAt: new Date(new Date(pickupAt).getTime() + (Number(orig.fullDay.hours) || 10) * 3600000).toISOString() } : null;
-    const quote = copy(orig.quote) || {};
+    const quote = (orig.waits || []).length ? stripWaiting(copy(orig.quote), orig) : (copy(orig.quote) || {});   // the old order's waiting time stays with it
     quote.pickupAt = pickupAt;
     if (!orig.interisland) quote.schedulingMode = fullDay ? 'fullday' : mode;
     if (fullDay && quote.fullDay) quote.fullDay = { ...quote.fullDay, endsAt: fullDay.endsAt };
@@ -2418,10 +2566,10 @@ function apiApplyCoupon(res, id, body, user) {
   }
   if (booking.quote.discount) return sendJson(res, 409, { error: 'This order already has a coupon.' });
   const kindB = booking.interisland ? 'interisland' : 'regular';
-  const r = promo.check(user, body.code, { kind: kindB, total: booking.quote.total, bookingId: id,
+  const r = promo.check(user, body.code, { kind: kindB, total: stripWaiting(booking.quote, booking).total, bookingId: id,
     max: kindB === 'interisland' ? promo.guardMax(booking.quote.total, booking.interisland.cost) : voucherMaxFor('regular', booking.quote) });
   if (!r.ok) return sendJson(res, 400, { error: r.error });
-  const quote = promo.applyDiscount(booking.quote, r.spec, booking.vatType);
+  const quote = keepWaiting(promo.applyDiscount(stripWaiting(booking.quote, booking), r.spec, booking.vatType), booking);
   store.updateBooking(id, { quote });
   promo.redeem(r.coupon.code, id);
   console.log('[promo] coupon', r.coupon.code, 'used on', id);
@@ -3075,6 +3223,8 @@ const server = http.createServer(async (req, res) => {
         }
         const findAdm = pathname.match(/^\/api\/admin\/bookings\/([A-Za-z0-9-]+)\/finding$/);
         if (findAdm) return apiAdminFinding(res, findAdm[1], body, user);
+        const waitAdm = pathname.match(/^\/api\/admin\/bookings\/([A-Za-z0-9-]+)\/waiting$/);
+        if (waitAdm) return apiAdminWaiting(res, waitAdm[1], body, user);
         const tipAdm = pathname.match(/^\/api\/admin\/bookings\/([A-Za-z0-9-]+)\/tip$/);
         if (tipAdm) return apiAdminTip(res, tipAdm[1], body, user);
         const vehMatch = pathname.match(/^\/api\/admin\/bookings\/([A-Za-z0-9-]+)\/vehicle$/);
